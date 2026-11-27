@@ -2,17 +2,19 @@
 import { AccountRequestError, message, request } from './account-request';
 
 import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
-import { Link2, Pause, Play, Plus, RefreshCw, Unplug, X } from 'lucide-react';
+import { MessageCircle, Plus, RefreshCw, X } from 'lucide-react';
 import { PageHead } from '@/app/_components/ui';
 import { ACCOUNT_ID, type AccountsPayload, type LinkSession, type WhatsAppAccount } from '@/src/lib/account-types';
 import type { LineSummary } from '@/src/domains/console';
-import { campaignTitle } from '@/src/lib/format';
 import { displayStamp } from '@/src/lib/timezone';
 import { useDisplayTimezone } from '@/app/_components/timezone-context';
 import { ConfirmDialog } from '@/app/_components/confirm-dialog';
 import { usePolling } from '@/app/_components/use-polling';
 import { createLineAction, setContactLineAction, syncLineNumberAction } from '@/app/lines/actions';
-import { FIRST_LINE_ID, lineRows, linkedNumberChange } from '@/src/domains/line-edit';
+import { FIRST_LINE_ID, lineRows } from '@/src/domains/line-edit';
+import { SettingsGroup } from '@/app/_components/settings-group';
+import { LineCard } from './line-card';
+import { ContactLineSetting } from './contact-line-setting';
 import { canCreateLine, canWrite } from '@/src/lib/write-capabilities';
 import type { WriteCapabilities } from '@/src/lib/types';
 
@@ -267,103 +269,88 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
   // The only place a held-back line's reason can still be read.
   const blockedReason = hidden.map((account) => account.startBlockedReason).find(Boolean) ?? null;
 
+  const lineCount = ids.length;
+  const connectedCount = unavailable ? null : ids.filter((id) => data?.accounts.find((a) => a.id === id)?.connected === true).length;
+  const contact = membership?.find((line) => line.isContact) ?? null;
+  const liveText = !available ? 'Updates paused while hidden or offline'
+    : readError ? 'Live status unavailable'
+      : data ? 'Live' : 'Loading live status…';
+  const liveTone = !available || readError ? ' is-off' : data ? ' is-live' : '';
+  // Pulses only while the five-second checks are actually running.
+
   return (
-    <>
+    <div className="lines-page">
       <PageHead title="WhatsApp lines" subtitle="Connect WhatsApp accounts and control when each line runs."
-        actions={<button className="account-button account-button-primary" disabled={disabled} onClick={addLine}><Plus size={16} /> Add line</button>} />
-      <div className="account-toolbar">
-        <span role="status">{!available ? 'Updates paused while hidden or offline.' : readError ? 'Live status unavailable.' : data ? 'Live status · checks every 5 seconds' : 'Loading live status…'}
-          {data ? <span className="account-observed">Last observed: <time dateTime={data.observedAt}>{displayStamp(data.observedAt, displayZone)}</time></span> : null}
-        </span>
-        <button className="account-button" disabled={!available || Boolean(busy)} onClick={() => { void refresh(); void refreshMembership(); }}><RefreshCw size={15} /> Refresh</button>
+        actions={<div className="page-actions">
+          <span className="live-indicator" role="status">
+            <span className={`run-dot${liveTone}`} aria-hidden="true" />
+            {liveText}
+            {data ? <span className="live-observed">· checked <time dateTime={data.observedAt}>{displayStamp(data.observedAt, displayZone)}</time></span> : null}
+          </span>
+          <button type="button" className="btn btn-icon" aria-label="Refresh" title="Check status now"
+            disabled={!available || Boolean(busy)} onClick={() => { void refresh(); void refreshMembership(); }}><RefreshCw size={15} aria-hidden="true" /></button>
+          <button type="button" className="btn btn-primary" disabled={disabled} onClick={addLine}><Plus size={16} aria-hidden="true" /> Add line</button>
+        </div>} />
+      <div className="lines-messages">
+        {!writesEnabled ? <p className="banner banner-slim banner-warning">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</p> : null}
+        {readError ? <p className="banner banner-slim" role="alert">{readError}</p> : null}
+        {actionError ? <p className="banner banner-slim" role="alert">{actionError}</p> : null}
+        {notice ? <p className="banner banner-slim banner-ok" role="status">{notice}</p> : null}
+        {membershipError ? <p className="banner banner-slim banner-warning">Configured group and campaign counts are unavailable. Account controls remain independent.</p> : null}
       </div>
-      {!writesEnabled ? <div className="banner">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</div> : null}
-      {readError ? <div className="banner" role="alert">{readError}</div> : null}
-      {actionError ? <div className="banner" role="alert">{actionError}</div> : null}
-      {notice ? <p className="account-notice" role="status">{notice}</p> : null}
-      {membershipError ? <p className="card-note">Configured group and campaign counts are unavailable. Account controls remain independent.</p> : null}
-      {!data && !readError ? <div className="card card-pad" role="status">Checking the gateway…</div> : null}
-      <div className="grid grid-two">
-        {ids.map((id) => {
-          const account = data?.accounts.find((a) => a.id === id);
-          const line = configured.get(id);
-          const state = account ? connection(account, unavailable) : { label: 'Status unavailable', tone: '' };
-          const blocked = disabled || !account;
-          return (
-            <article className="card" key={id} aria-label={`Account ${id}`}>
-              <div className="card-head">
-                <h2 className="card-title">{id}{line?.isContact ? <span className="pill pill-info account-contact">Contact line</span> : null}</h2>
-                <span className={`pill ${state.tone}`}>{state.label}</span>
-              </div>
-              <div className="card-pad account-card-body">
-                <div className="account-number">{account?.number ?? line?.number ?? 'Number available after linking'}</div>
-                <p className="card-note account-policy">{account ? `Automated replies ${account.repliesEnabled ? 'enabled' : 'disabled'} · ${account.enabled ? 'Account enabled' : 'Account disabled'}` : 'Live account configuration unavailable.'}</p>
-                <div className="account-stats">
-                  <div><span className="stat-label">Groups</span><strong>{membershipError || !membership ? '—' : line?.groupCount ?? 0}</strong></div>
-                  <div><span className="stat-label">Advertising</span><strong>{membershipError || !membership ? '—' : line?.advertisingCount ?? 0}</strong></div>
-                  <div><span className="stat-label">Campaigns</span><strong>{membershipError || !membership ? '—' : line?.campaignCount ?? 0}</strong></div>
-                </div>
-                {line?.promos.length ? <div className="tag-row">{line.promos.map((promo) => <span className={`tag${promo.off ? ' tag-off' : ''}`} key={promo.slug}>{campaignTitle(promo.slug)} · {promo.count}</span>)}</div> : null}
-                <p className="card-note">Counts show configured assignments; deliveries depend on connection and account state.</p>
-                {account?.startBlockedReason ? <p className="card-note">{account.startBlockedReason}</p> : null}
-                {configWrites && !line && account?.linked === true && account.number ? (
-                  <div className="account-config">
-                    <p className="card-note">This line is linked, but it is not in the bot&apos;s configuration yet, so no group or campaign can use it.</p>
-                    <div className="account-actions">
-                      <button className="account-button" disabled={!createGate.allowed || linePending}
-                        title={createGate.allowed ? undefined : createGate.reason}
-                        onClick={() => setLineChange({ kind: 'create', id, number: account.number! })}>Add this line to the configuration</button>
-                    </div>
-                  </div>
-                ) : null}
-                {configWrites && line ? (() => {
-                  const linked = account ? linkedNumberChange(line.number, account.number) : null;
-                  return (
-                    <div className="account-config">
-                      {linked ? <p className="card-note">Adverts on this line give <strong>{line.number}</strong>, but WhatsApp reports <strong>{linked}</strong>.</p> : null}
-                      <div className="account-actions">
-                        {linked ? <button className="account-button" disabled={!numberGate.allowed || linePending}
-                          title={numberGate.allowed ? undefined : numberGate.reason}
-                          onClick={() => setLineChange({ kind: 'number', id, from: line.number, to: linked })}>Use the linked number</button> : null}
-                        {line.isContact
-                          ? <button className="account-button" disabled={!contactGate.allowed || linePending}
-                              title={contactGate.allowed ? undefined : contactGate.reason}
-                              onClick={() => setLineChange({ kind: 'no-contact', id })}>Stop using as contact line</button>
-                          : <button className="account-button" disabled={!contactGate.allowed || linePending || !line.number}
-                              title={!contactGate.allowed ? contactGate.reason : !line.number ? 'This line has no number yet.' : undefined}
-                              onClick={() => setLineChange({ kind: 'contact', id, number: line.number })}>Make this the contact line</button>}
-                      </div>
-                    </div>
-                  );
-                })() : null}
-                {account?.hasError && !unavailable ? <p className="card-note">The gateway reported a connection error. Use Link to reconnect with a QR code if the saved login is invalid.</p> : null}
-                <div className="account-actions" aria-busy={busy === id}>
-                  <button className="account-button" disabled={blocked || Boolean(account?.startBlockedReason) || account?.connected === true && !account.pairingSessionId}
-                    onClick={() => account && link(account)}><Link2 size={15} />{account?.pairingSessionId ? 'Continue linking' : 'Link'}</button>
-                  {account?.enabled ? <button className="account-button" disabled={blocked || Boolean(account.pairingSessionId)} onClick={() => void act(id, 'pause')}><Pause size={15} /> Pause</button> :
-                    <button className="account-button" disabled={blocked || account?.linked !== true || Boolean(account?.startBlockedReason) || Boolean(account?.pairingSessionId)} onClick={() => void act(id, 'start')}><Play size={15} /> Start</button>}
-                  <button className="account-button account-button-danger" disabled={blocked || account?.linked === false || Boolean(account?.pairingSessionId)} onClick={() => { setUnlinking(account!); setActionError(null); }}><Unplug size={15} /> Unlink</button>
-                  {busy === id ? <span className="card-note" role="status">Working…</span> : null}
-                </div>
-              </div>
-            </article>
-          );
-        })}
+      <div className="settings-page">
+        <SettingsGroup id="lines" title="Lines"
+          description={<>Each line is a WhatsApp number your bot posts from. Groups are given a line on the Groups page, and their campaigns post from it. Counts are what is configured; what is delivered depends on the connection.</>}
+          meta={data && lineCount ? (
+            <dl className="lines-summary">
+              <div><dt>Lines</dt><dd>{lineCount}</dd></div>
+              <div><dt>Connected now</dt><dd>{connectedCount ?? '—'}</dd></div>
+              {contact ? <div><dt>Contact line</dt><dd>{contact.id}</dd></div> : null}
+            </dl>
+          ) : null}>
+          {!data && !readError ? <div className="card card-pad lines-loading" role="status">Checking the gateway…</div> : null}
+          {ids.map((id) => {
+            const account = data?.accounts.find((a) => a.id === id);
+            return (
+              <LineCard key={id} id={id} account={account} line={configured.get(id)}
+                state={account ? connection(account, unavailable) : { label: 'Status unavailable', tone: '' }}
+                countsKnown={Boolean(membership) && !membershipError} unavailable={unavailable}
+                disabled={disabled} busy={busy === id} configWrites={configWrites}
+                createGate={createGate} numberGate={numberGate} linePending={linePending}
+                onLink={() => account && link(account)}
+                onPause={() => void act(id, 'pause')}
+                onStart={() => void act(id, 'start')}
+                onUnlink={() => { if (account) { setUnlinking(account); setActionError(null); } }}
+                onCreate={(number) => setLineChange({ kind: 'create', id, number })}
+                onSyncNumber={(from, to) => setLineChange({ kind: 'number', id, from, to })} />
+            );
+          })}
+          {firstLine ? (
+            <section className="card section settings-card lines-empty" aria-labelledby="lines-empty-title">
+              <span className="line-avatar is-large" aria-hidden="true"><MessageCircle size={22} /></span>
+              <h2 className="card-title" id="lines-empty-title">No WhatsApp lines yet</h2>
+              <p>A line is one WhatsApp number this bot posts from. Add your first line and scan the QR code
+                with the phone that holds the number. It is called <strong>default</strong>; you name the ones
+                you add after it.</p>
+              {blockedReason ? <p className="setting-callout is-warning">{blockedReason}</p> : null}
+              {!blockedReason && !createGate.allowed
+                ? <p className="setting-callout">{createGate.reason} The line will link, but nothing can be assigned to it until then.</p>
+                : null}
+              <button type="button" className="btn btn-primary" disabled={disabled || Boolean(blockedReason)}
+                onClick={addLine}><Plus size={16} aria-hidden="true" /> Add your first line</button>
+            </section>
+          ) : null}
+        </SettingsGroup>
+        {configWrites && membership?.some((line) => line.number) ? (
+          <SettingsGroup id="contact" title="Contact number"
+            description="The number customers are told to message. Every advert can give one line's number, or each can give the number of the line that posts it.">
+            <ContactLineSetting lines={membership} gate={contactGate} pending={linePending}
+              onChoose={(next, current) => setLineChange(next
+                ? { kind: 'contact', id: next.id, number: next.number }
+                : { kind: 'no-contact', id: current?.id ?? '' })} />
+          </SettingsGroup>
+        ) : null}
       </div>
-      {firstLine ? (
-        <div className="card card-pad empty">
-          <h2 className="card-title">No WhatsApp lines yet</h2>
-          <p>A line is one WhatsApp number this bot posts from. Add your first line and scan the QR code
-            with the phone that holds the number. It is called <strong>default</strong>; you name the ones
-            you add after it.</p>
-          {blockedReason ? <p className="card-note">{blockedReason}</p> : null}
-          {!blockedReason && !createGate.allowed
-            ? <p className="card-note">{createGate.reason} The line will link, but nothing can be assigned to it until then.</p>
-            : null}
-          <button className="account-button account-button-primary" disabled={disabled || Boolean(blockedReason)}
-            onClick={addLine}><Plus size={16} /> Add your first line</button>
-        </div>
-      ) : null}
       {lineChange ? (
         <ConfirmDialog
           title={lineChange.kind === 'create' ? `Add ${lineChange.id} to the bot's configuration?`
@@ -389,10 +376,10 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
       {adding ? <Modal title="Add another line" close={() => !busy && setAdding(false)}>
         <form onSubmit={add} className="account-form">
           <label htmlFor="account-id">Line name</label>
-          <input id="account-id" autoFocus value={newId} disabled={Boolean(busy)} maxLength={64} required pattern="[a-z0-9][a-z0-9_-]{0,63}" onChange={(event) => setNewId(event.target.value)} placeholder="e.g. sales" />
+          <input id="account-id" className="modal-input" autoFocus value={newId} disabled={Boolean(busy)} maxLength={64} required pattern="[a-z0-9][a-z0-9_-]{0,63}" onChange={(event) => setNewId(event.target.value)} placeholder="e.g. sales" />
           <p className="card-note">Use lowercase letters, digits, underscores or hyphens. This names the line throughout the console; customers never see it. New lines have automated replies disabled and no group assignments.</p>
           {actionError ? <p role="alert">{actionError}</p> : null}
-          <button className="account-button account-button-primary" disabled={disabled || !newId}>Generate QR code</button>
+          <button className="btn btn-primary" disabled={disabled || !newId}>Generate QR code</button>
         </form>
       </Modal> : null}
       {relinking ? <Modal title={`Relink ${relinking}?`} close={() => !actionRunning.current && setRelinking(null)}>
@@ -403,16 +390,16 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
         {actionError ? <p role="alert">{actionError}</p> : null}
         {readError && actionError !== readError ? <p role="alert">{readError}</p> : null}
         <div className="account-actions">
-          <button className="account-button" autoFocus disabled={Boolean(busy)} onClick={() => !actionRunning.current && setRelinking(null)}>Cancel</button>
-          {relinkDeferred || readError || actionError ? <button className="account-button" disabled={!available || Boolean(busy)} onClick={() => void refresh()}>Check status</button> : null}
-          <button className="account-button account-button-primary" disabled={disabled} onClick={() => void act(relinking, 'relink')}>{busy ? 'Preparing QR code…' : relinkDeferred ? 'Continue relinking' : 'Replace login and show QR'}</button>
+          <button className="btn" autoFocus disabled={Boolean(busy)} onClick={() => !actionRunning.current && setRelinking(null)}>Cancel</button>
+          {relinkDeferred || readError || actionError ? <button className="btn" disabled={!available || Boolean(busy)} onClick={() => void refresh()}>Check status</button> : null}
+          <button className="btn btn-primary" disabled={disabled} onClick={() => void act(relinking, 'relink')}>{busy ? 'Preparing QR code…' : relinkDeferred ? 'Continue relinking' : 'Replace login and show QR'}</button>
         </div>
       </Modal> : null}
       {unlinking ? <Modal title={`Unlink ${unlinking.id}?`} close={() => !busy && setUnlinking(null)}>
         <p>This stops sends and replies and clears the saved WhatsApp login. Configuration, group assignments and contact references stay in place. Connecting again requires a QR scan.</p>
         <p className="card-note">Messages already submitted to WhatsApp may still be delivered.</p>
         {actionError ? <p role="alert">{actionError}</p> : null}
-        <div className="account-actions"><button className="account-button" disabled={Boolean(busy)} onClick={() => setUnlinking(null)}>Cancel</button><button className="account-button account-button-danger" disabled={disabled} onClick={() => void act(unlinking.id, 'unlink')}>Unlink account</button></div>
+        <div className="account-actions"><button className="btn" disabled={Boolean(busy)} onClick={() => setUnlinking(null)}>Cancel</button><button className="btn btn-danger" disabled={disabled} onClick={() => void act(unlinking.id, 'unlink')}>Unlink account</button></div>
       </Modal> : null}
       {session ? <Modal title={`Link ${session.accountId}`} close={() => { setSession(null); setPairingError(null); }}>
         <div className="account-pairing" role="status">
@@ -423,11 +410,11 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
             <p className="card-note">Waiting for your scan. Closing this dialog stops checks; Continue linking reopens the current attempt.</p>
           </> : <>
             <p>{pairingError ?? (session.state === 'connected' ? 'WhatsApp linked and the account is active.' : session.state === 'expired' ? 'This pairing attempt expired. Generate a new QR code to continue.' : 'Pairing failed. Refresh account status before trying again.')}</p>
-            {pairingError ? <button className="account-button" onClick={() => setPairingError(null)}>Check pairing status</button> : null}
-            {session.state === 'expired' || session.state === 'failed' ? <button className="account-button account-button-primary" disabled={disabled} onClick={() => void act(session.accountId, 'link')}>Generate new QR code</button> : null}
+            {pairingError ? <button className="btn" onClick={() => setPairingError(null)}>Check pairing status</button> : null}
+            {session.state === 'expired' || session.state === 'failed' ? <button className="btn btn-primary" disabled={disabled} onClick={() => void act(session.accountId, 'link')}>Generate new QR code</button> : null}
           </>}
         </div>
       </Modal> : null}
-    </>
+    </div>
   );
 }

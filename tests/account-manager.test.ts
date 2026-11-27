@@ -77,7 +77,7 @@ describe('WhatsApp account management', () => {
     accounts[0] = { ...account, linked, connected: null, running: null, hasError: true };
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
     expect(screen.getByText('Status unavailable')).toBeTruthy();
-    const link = screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement;
+    const link = screen.getByRole('button', { name: 'Relink' }) as HTMLButtonElement;
     expect(link.disabled).toBe(false);
     fireEvent.click(link);
     const dialog = screen.getByRole('dialog', { name: 'Relink ads?' });
@@ -96,10 +96,10 @@ describe('WhatsApp account management', () => {
 
   it('cancels replacement without mutations and leaves connected accounts protected', async () => {
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    const link = screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement;
-    expect(link.disabled).toBe(true);
+    // A connected line has nothing to relink, so the control is left out.
+    expect(screen.queryByRole('button', { name: 'Relink' })).toBeNull();
     accounts[0] = { ...account, connected: false }; await advance(5000);
-    fireEvent.click(link);
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(mutations()).toEqual([]);
@@ -124,7 +124,7 @@ describe('WhatsApp account management', () => {
   it('retains the login if the account reconnects before confirmation', async () => {
     accounts[0] = { ...account, connected: false };
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     accounts[0] = { ...account };
     confirmRelink(); await settle();
     expect(mutations()).toEqual([]);
@@ -135,7 +135,7 @@ describe('WhatsApp account management', () => {
   it.each(['pairing', 'unlinked'])('uses fresh status when the account becomes %s before confirmation', async (state) => {
     accounts[0] = { ...account, connected: false };
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     accounts[0] = { ...accounts[0], linked: state !== 'unlinked', pairingSessionId: state === 'pairing' ? sessionId : null };
     confirmRelink(); await settle();
     expect(mutations()).toEqual(['/api/accounts/ads/link']);
@@ -145,7 +145,7 @@ describe('WhatsApp account management', () => {
   it.each(['unavailable', 'blocked', 'removed'])('does not replace the login when fresh status is %s', async (state) => {
     accounts[0] = { ...account, connected: false };
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     if (state === 'unavailable') failRead = true;
     else if (state === 'blocked') accounts[0].startBlockedReason = 'WhatsApp is disabled';
     else accounts = [];
@@ -157,7 +157,7 @@ describe('WhatsApp account management', () => {
   it('stops after an uncertain unlink without retrying mutations', async () => {
     accounts[0] = { ...account, connected: false }; failUnlink = true;
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     confirmRelink(); await settle(); await advance(5000);
     expect(mutations()).toEqual(['/api/accounts/ads/unlink']);
     expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toContain('Logout could not be confirmed');
@@ -166,7 +166,7 @@ describe('WhatsApp account management', () => {
   it('shows pending configuration as waiting and continues only after the operator chooses to', async () => {
     accounts[0] = { ...account, connected: null, hasError: true }; deferUnlink = true;
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     confirmRelink(); await settle();
     const dialog = screen.getByRole('dialog', { name: 'Relink ads?' });
     expect(within(dialog).getByRole('status').textContent).toContain('Waiting for the gateway');
@@ -188,7 +188,7 @@ describe('WhatsApp account management', () => {
   it('recovers a failed confirmation status read using Check status inside the dialog', async () => {
     accounts[0] = { ...account, connected: false };
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     failRead = true;
     confirmRelink(); await settle();
     const dialog = screen.getByRole('dialog');
@@ -204,7 +204,7 @@ describe('WhatsApp account management', () => {
   it('keeps cancellation available while a saved configuration is waiting to apply', async () => {
     accounts[0] = { ...account, connected: false }; deferUnlink = true;
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     confirmRelink(); await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); await settle();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -215,7 +215,7 @@ describe('WhatsApp account management', () => {
   it('waits without mutations when configuration is already applying at confirmation', async () => {
     accounts[0] = { ...account, connected: false };
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     configApplying = true;
     confirmRelink(); await settle();
     expect(within(screen.getByRole('dialog')).getByRole('status').textContent).toContain('Waiting for the gateway');
@@ -229,7 +229,7 @@ describe('WhatsApp account management', () => {
   it('allows direct QR retry if logout succeeded but pairing failed', async () => {
     accounts[0] = { ...account, connected: false }; failLink = true;
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     confirmRelink(); await settle();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('alert').textContent).toContain('Use Link to try again');
@@ -245,7 +245,7 @@ describe('WhatsApp account management', () => {
     waitForUnlink = new Promise<void>((resolve) => { release = resolve; });
     accounts[0] = { ...account, connected: false };
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Relink' }));
     const confirm = screen.getByRole('button', { name: 'Replace login and show QR' });
     fireEvent.click(confirm); fireEvent.click(confirm); await settle();
     expect(mutations()).toEqual(['/api/accounts/ads/unlink']);
@@ -261,7 +261,7 @@ describe('WhatsApp account management', () => {
     expect(screen.getByRole('img', { name: /pairing QR code for ads/ })).toBeTruthy();
   });
 
-  it.each(['read-only', 'offline', 'blocked', 'read-failed'])('guards disconnected Link when %s', async (state) => {
+  it.each(['read-only', 'offline', 'blocked', 'read-failed'])('guards disconnected Relink when %s', async (state) => {
     accounts[0] = { ...account, connected: false, startBlockedReason: state === 'blocked' ? 'WhatsApp is disabled' : null };
     render(createElement(AccountManager, { writesEnabled: state !== 'read-only' })); await settle();
     if (state === 'read-failed') { failRead = true; await advance(5000); }
@@ -269,7 +269,7 @@ describe('WhatsApp account management', () => {
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
       fireEvent(window, new Event('offline')); await settle();
     }
-    const link = screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement;
+    const link = screen.getByRole('button', { name: 'Relink' }) as HTMLButtonElement;
     expect(link.disabled).toBe(true);
     fireEvent.click(link);
     expect(screen.queryByRole('dialog')).toBeNull();

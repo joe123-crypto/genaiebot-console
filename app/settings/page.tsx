@@ -4,7 +4,7 @@ import { NoBotYet } from "@/app/_components/no-bot-yet";
 import { Shell } from "@/app/_components/shell-wrapper";
 import type { ReactNode } from "react";
 import { BotError, Empty, PageHead, Section } from "@/app/_components/ui";
-import { SettingsGroup } from "@/app/settings/_components/settings-group";
+import { SettingsGroup } from "@/app/_components/settings-group";
 import { CapSettingsForm } from "@/app/settings/_components/cap-settings-form";
 import { DisplayTimezoneForm } from "@/app/settings/_components/display-timezone-form";
 import { AppearanceForm } from "@/app/settings/_components/appearance-form";
