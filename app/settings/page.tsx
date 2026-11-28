@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
 const SUBTITLE = "How the console looks to you, and how many adverts each group gets.";
 
 const DISPLAY_NOTE = `What you see in this browser. Campaigns still go out on ${BOT_TIMEZONE} time, and your other devices keep their own choice.`;
-const CAPS_NOTE = "How many adverts each group gets a day. A group's tier sets its range, and when more campaigns target it than it allows, they take turns.";
+const CAPS_NOTE = "How many adverts each group gets a day, from any campaign. A group's tier sets its range, and when its campaigns have more posts scheduled than it allows, they take turns.";
 
 export default async function SettingsPage() {
   // Kept first, and bare: every page must deny an unauthenticated request

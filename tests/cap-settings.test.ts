@@ -80,10 +80,10 @@ describe("cap settings", () => {
 
   it("say what switching the turns off costs", () => {
     expect(describeCapChange({ rotation_enabled: false }, SETTINGS))
-      .toEqual(["Rotation off: the same campaigns are held back every day, "
-                + "and they stop posting to that group."]);
+      .toEqual(["Rotation off: the same posts are held back every day, "
+                + "and those campaigns stop posting to that group."]);
     expect(describeCapChange({ rotation_enabled: true }, SETTINGS))
-      .toEqual(["Rotation on: a capped group's campaigns take turns, so each one sits out in turn."]);
+      .toEqual(["Rotation on: a capped group's scheduled posts take turns, so each one sits out in turn."]);
   });
 
   it("describe each change in plain words", () => {
@@ -151,7 +151,7 @@ describe("CapSettingsForm", () => {
     expect(screen.getByText(/they stop posting to that group/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     const dialog = screen.getByRole("alertdialog", { name: "Save cap settings?" });
-    expect(within(dialog).getByText(/the same campaigns are held back every day/)).toBeTruthy();
+    expect(within(dialog).getByText(/the same posts are held back every day/)).toBeTruthy();
     await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Save" })); });
     expect(save.mock.calls[0][0]).toMatchObject({ rotation: false });
     expect(save.mock.calls[0][1]).toEqual(storedSettings(SETTINGS));

@@ -123,15 +123,18 @@ export function botDayLabel(day: string): string | null {
  * Why a campaign assigned to a group is not posting there today, in a few
  * words -- or null when it is.
  *
- * Three different things make a chip look inactive and an operator has to be
+ * Four different things make a chip look inactive and an operator has to be
  * able to tell them apart: a campaign switched off everywhere, one paused for
- * this group, and one that is simply not this group's turn today. Only the last
- * comes back on its own, which is the whole point of saying when.
+ * this group, one that is simply not this group's turn today, and a group that
+ * has already had all its posts -- where no campaign reaches it again today, so
+ * there is no turn to name. Only a turn comes back on its own, which is the
+ * whole point of saying when.
  */
 export function heldBackLabel(
-  { nextDay, rotates }: { nextDay?: string; rotates: boolean },
+  { nextDay, rotates, full }: { nextDay?: string; rotates: boolean; full?: boolean },
 ): string {
   const held = "held back by today's cap";
+  if (full) return `${held} — the group has had all of today's posts`;
   if (!rotates) return `${held} — turns are off, so this campaign always sits out`;
   const when = nextDay ? botDayLabel(nextDay) : null;
   return when ? `${held} — next posts ${when}` : `${held} — campaigns take turns`;

@@ -340,7 +340,8 @@ export function GroupsTable({
         <p className="card-note groups-table-key">
           Groups needing a decision are listed first. A group the bot cannot post in returns{" "}
           <code>forbidden</code> at send time; one it has left returns <code>item-not-found</code>.
-          Highlighted campaigns are the ones today&apos;s rotation gives the group&apos;s allowance
+          A cap is posts a day, from any campaign. Highlighted campaigns are the ones today&apos;s
+          rotation gives those posts
           to; one marked <span className="tag-turn" aria-hidden="true">⟳</span> is waiting its turn
           {rotates
             ? ", and its tooltip says when it next posts"
@@ -429,6 +430,12 @@ export function GroupsTable({
                         {group.dailyCapOverride !== null ? (
                           <span className="pill" style={{ marginLeft: 6 }}>fixed</span>
                         ) : null}
+                        {/* What the group has actually had today. Absent from a
+                            bot that predates post caps, where saying "0 used"
+                            would be a claim the payload does not make. */}
+                        {group.postsToday === undefined ? null : (
+                          <div className="cell-muted">{group.postsToday} of {group.cap} used</div>
+                        )}
                       </>
                     )}
                   </td>
@@ -462,6 +469,7 @@ export function GroupsTable({
                                       : heldBackLabel({
                                           nextDay: group.rotation?.nextDay[promo],
                                           rotates,
+                                          full: group.capRemaining === 0,
                                         })
                             }
                           >

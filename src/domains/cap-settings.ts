@@ -3,16 +3,25 @@ import type { CapSettings } from "@/src/lib/types";
 /**
  * The cap settings form, and how its fields map to what the bot stores.
  *
- * Every group gets a daily allowance of posts. Its activity tier picks a band,
- * `[low, high]`, and replies to its adverts move the allowance inside that band.
- * A group with no tier of its own falls into the default tier. With caps off,
- * every campaign that targets a group posts there every day.
+ * Every group gets a daily allowance of posts -- cap 4 is four adverts that day,
+ * whichever campaigns and schedule entries they come from. Its activity tier
+ * picks a band, `[low, high]`, and replies to its adverts move the allowance
+ * inside that band. A group with no tier of its own falls into the default
+ * tier. With caps off, every campaign that targets a group posts there every
+ * day.
  *
- * When a group's allowance is smaller than the number of campaigns targeting
- * it, the campaigns take turns: each one sits out in turn, so over a full cycle
- * every one of them posts the same number of times. Switching that off pins the
- * group to the same campaigns every day and the rest stop posting there
- * altogether, which is why it is on unless it was deliberately turned off.
+ * When a group's allowance is smaller than the posts its campaigns have
+ * scheduled for it, those posts take turns: each sits out in turn, so over a
+ * full cycle every one of them happens the same number of times, and a campaign
+ * running two entries a day asks for two posts and gets twice the turns.
+ * Switching that off pins the group to the same posts every day and the rest
+ * stop happening altogether, which is why it is on unless it was deliberately
+ * turned off.
+ *
+ * Which campaign ran first decides nothing: a campaign holding none of today's
+ * posts does not post, however early its cron fires. What a group has actually
+ * had is the bot's own account of the day (`postsToday` / `capRemaining`), and
+ * that is the number no run can argue with.
  *
  * The form edits the bands' numbers, not the set of tiers: groups name tiers, so
  * adding or removing one is a different change with consequences for them.
@@ -36,7 +45,9 @@ export type CapChange = {
 };
 
 /** Generous: the busiest band in use is 6..10, and one ad a day per campaign
- *  across all of them is about ten. Anything past this is a typo. */
+ *  across all of them is about ten. Posts, not campaigns, so a campaign running
+ *  several entries a day eats into it more than once. Anything past this is a
+ *  typo. */
 export const MAX_DAILY_CAP = 50;
 
 /** Whether the campaigns take turns, as the bot reports it.
@@ -120,13 +131,13 @@ export function describeCapChange(change: CapChange, settings: CapSettings): str
   const lines: string[] = [];
   if (change.caps_enabled !== undefined) {
     lines.push(change.caps_enabled
-      ? "Caps on: each group gets a daily allowance from its tier's band."
+      ? "Caps on: each group gets a daily number of posts from its tier's band."
       : "Caps off: every campaign that targets a group posts there every day.");
   }
   if (change.rotation_enabled !== undefined) {
     lines.push(change.rotation_enabled
-      ? "Rotation on: a capped group's campaigns take turns, so each one sits out in turn."
-      : "Rotation off: the same campaigns are held back every day, and they stop posting to that group.");
+      ? "Rotation on: a capped group's scheduled posts take turns, so each one sits out in turn."
+      : "Rotation off: the same posts are held back every day, and those campaigns stop posting to that group.");
   }
   if (change.activity !== undefined) {
     lines.push(`Groups without a tier of their own move from ${settings.defaultActivity} to ${change.activity}.`);
