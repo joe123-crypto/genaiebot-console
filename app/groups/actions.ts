@@ -1,6 +1,7 @@
 "use server";
 
 import { requireOperator, auditActor } from "@/src/lib/auth";
+import { writeDenial } from "@/src/lib/workspace-guard";
 
 import { revalidatePath } from "next/cache";
 import { WRITES_ENABLED } from "@/src/config";
@@ -63,6 +64,8 @@ export async function addGroupCampaignAction(
   jid: string, selection: string | string[], days?: CampaignDays,
 ): Promise<WriteOutcome> {
   const operator = await requireOperator();
+  if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
   return assignGroupCampaigns([jid], Array.isArray(selection) ? selection : [selection], false, auditActor(operator), days);
 }
 
@@ -73,6 +76,8 @@ export async function addGroupCampaignsAction(
   jids: string[], slugs: string[], days?: CampaignDays,
 ): Promise<GroupAssignmentOutcome> {
   const operator = await requireOperator();
+  if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
   return assignGroupCampaigns(jids, slugs, true, auditActor(operator), days);
 }
 
@@ -215,6 +220,7 @@ async function assignGroupCampaigns(
 export async function removeGroupCampaignAction(jid: string, slug: string): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
   if (typeof jid !== "string" || !/^\d+(?:-\d+)?@g\.us$/.test(jid)) {
     return { ok: false, detail: "No valid group was named." };
   }
@@ -274,6 +280,7 @@ export async function updateGroupAction(
 ): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
   if (typeof jid !== "string" || !jid.endsWith("@g.us")) {
     return { ok: false, detail: "No valid group was named." };
   }
@@ -348,6 +355,7 @@ export async function deleteGroupAction(
 ): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
   if (!jid) return { ok: false, detail: "No group was named." };
   // A bare reason is the shape this took before there was anything else to ask
   // for; keeping it means an older caller cannot silently lose its reason.
@@ -420,6 +428,7 @@ function groupActionWarnings(
 export async function addDiscoveredGroupAction(jid: string): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
   if (typeof jid !== "string" || !jid.endsWith("@g.us")) {
     return { ok: false, detail: "No valid group was named." };
   }
@@ -445,8 +454,9 @@ export async function removeDiscoveredGroupAction(
   observedThrough: string,
 ): Promise<WriteOutcome & { refreshLive?: boolean }> {
   // The bot's discovery-removal API takes no actor, so nothing is recorded.
-  await requireOperator();
+  const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
   if (typeof jid !== "string" || jid.length > 128 || !/^\d+(?:-\d+)?@g\.us$/.test(jid)) {
     return { ok: false, detail: "No valid group was named." };
   }

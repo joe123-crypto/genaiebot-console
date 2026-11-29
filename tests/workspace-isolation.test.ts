@@ -23,7 +23,7 @@ vi.mock("@/src/lib/campaign-upload", async (original) => ({
   imageUploadConfigured: () => true, signCampaignUpload: vi.fn(async () => { throw new Error("signed an upload"); }),
 }));
 
-import { NoBotError, botTarget, getWorkspace, requireBot, requireWorkspace, type Workspace } from "@/src/lib/workspace";
+import { NoBotError, botTarget, getWorkspace, loadWorkspace, requireBot, requireWorkspace, type Workspace } from "@/src/lib/workspace";
 import { BotUnavailableError } from "@/src/lib/bot-errors";
 import { signCampaignUpload } from "@/src/lib/campaign-upload";
 
@@ -39,6 +39,7 @@ let current: Workspace;
 function as(workspace: Workspace) {
   current = workspace;
   vi.mocked(getWorkspace).mockImplementation(async () => current);
+  vi.mocked(loadWorkspace).mockImplementation(async () => current);
   vi.mocked(requireWorkspace).mockImplementation(async () => {
     if (current.onboarding === "pending") throw new Error("REDIRECT /onboarding");
     return current;

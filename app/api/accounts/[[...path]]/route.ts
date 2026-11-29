@@ -1,4 +1,5 @@
 import { apiOperator } from "@/src/lib/auth";
+import { apiWriteDenial } from "@/src/lib/workspace-guard";
 import { AccountApiError, accountRequest, checkAccounts, checkLinkSession } from '@/src/lib/account-client';
 import { ACCOUNT_WRITES_ENABLED } from '@/src/config';
 import { ACCOUNT_ID } from '@/src/lib/account-types';
@@ -34,6 +35,8 @@ export async function POST(request: Request, context: Context) {
   if (request.headers.get('origin') !== origin ||
       request.headers.get('sec-fetch-site') === 'cross-site') return json({ error: 'Same-origin requests only.' }, 403);
   if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') return json({ error: 'Expected JSON.' }, 400);
+  const denied = await apiWriteDenial(operator, 'lines');
+  if (denied) return denied;
   const parts = (await context.params).path ?? [];
   const action = parts[1];
   if (!(parts.length === 0 || parts.length === 2 && ACCOUNT_ID.test(parts[0]) && ['link', 'unlink', 'pause', 'start'].includes(action))) {

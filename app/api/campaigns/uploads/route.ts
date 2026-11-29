@@ -1,4 +1,5 @@
 import { apiOperator } from "@/src/lib/auth";
+import { apiWriteDenial } from "@/src/lib/workspace-guard";
 import { NextResponse } from "next/server";
 import { WRITES_ENABLED } from "@/src/config";
 import { CAMPAIGN_SLUG, keyPrefixOf, uploadError } from "@/src/domains/campaign-create";
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
   const expectedOrigin = `${url.protocol}//${request.headers.get("host") ?? url.host}`;
   const origin = request.headers.get("origin");
   if (origin !== expectedOrigin || request.headers.get("sec-fetch-site") === "cross-site") return refuse("Cross-origin uploads are not allowed.", 403);
+  const denied = await apiWriteDenial(operator, "campaigns");
+  if (denied) return denied;
   if (!imageUploadConfigured()) return refuse("Picture upload storage is not configured on the console.", 503);
   if (Number(request.headers.get("content-length")) > 4096) return refuse("Upload metadata is too large.");
   try {

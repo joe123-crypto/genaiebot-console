@@ -1,6 +1,7 @@
 "use server";
 
 import { requireOperator } from "@/src/lib/auth";
+import { writeDenial } from "@/src/lib/workspace-guard";
 
 import { BOT_SOURCE, WRITES_ENABLED } from "@/src/config";
 import { getWorkspace } from "@/src/lib/workspace";
@@ -11,8 +12,10 @@ import type { CaptionAIOutcome } from "@/src/lib/caption-ai-types";
 // that bypass the UI's pending button. There are no automatic paid retries.
 let activeRequests = 0;
 export async function suggestCaptionAction(value: unknown): Promise<CaptionAIOutcome> {
-  await requireOperator();
+  const operator = await requireOperator();
   if (!WRITES_ENABLED) return { ok: false, detail: "The console is in read-only mode." };
+  // It spends the shared key on a caption, so it is a campaign write.
+  { const denied = await writeDenial(operator, "campaigns"); if (denied) return denied; }
   // Paid calls are for workspaces with a bot to post the caption: an open
   // sign-up with nothing connected cannot spend the shared key.
   const workspace = await getWorkspace();

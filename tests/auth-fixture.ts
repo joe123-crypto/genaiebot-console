@@ -24,6 +24,7 @@ vi.mock("@/src/lib/workspace", async (importOriginal) => {
   return {
     ...actual,
     getWorkspace: vi.fn(async () => workspace()),
+    loadWorkspace: vi.fn(async () => workspace()),
     requireBot: vi.fn(async () => workspace()),
     requireWorkspace: vi.fn(async () => workspace()),
     finishOnboarding: vi.fn(async () => undefined),
