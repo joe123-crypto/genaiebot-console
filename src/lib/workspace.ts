@@ -8,6 +8,7 @@ import { getOperator } from "./auth";
 import type { Operator } from "./auth-types";
 import { BotUnavailableError } from "./bot-errors";
 import { firestoreAdmin } from "./firebase-admin";
+import { memberOf, parseMembers, type Member } from "@/src/domains/workspace-access";
 
 /**
  * Whose data a request may see.
@@ -27,9 +28,18 @@ import { firestoreAdmin } from "./firebase-admin";
  * agent_genaie keeps its own profiles in a root `users/{uid}`. That is why the
  * pointer lives in `consoleUsers`, never `users`.
  *
- * Keying data by a workspace rather than by the uid itself is what keeps
- * teammates possible later without moving any data: a members list and a
- * change to `canAccess` below. Nothing else assumes one user per workspace.
+ * Keying data by a workspace rather than by the uid itself is what lets
+ * teammates share one without moving any data. The owner is `ownerUid`; up to
+ * four more people are in the `members` map (`src/domains/workspace-access`),
+ * and `canAccess` below lets in exactly those. A workspace with no map is its
+ * owner's alone, as every workspace was before teammates existed.
+ *
+ * Someone who joined a workspace by invite carries `joined: { workspaceId }`
+ * on their `consoleUsers` document, and the workspace they left behind in
+ * `previousWorkspaceId`. Only such a pointer is ever moved without being asked
+ * (`rehome`): when the workspace it names no longer lists them, or is gone.
+ * Any other pointer to a workspace its user cannot access is refused, never
+ * followed and never rewritten.
  *
  * There is deliberately no fallback bot. A workspace without one makes no bot
  * call at all, which is what keeps a new sign-up from ever reaching another
@@ -55,6 +65,9 @@ export type Workspace = {
    *  this was recorded, and absent on a Workspace built from anything but the
    *  registry -- a fleet row has no such date to give. */
   createdAt?: string | null;
+  /** Everyone but the owner. Absent on a Workspace built from anything but
+   *  the registry, which is read as nobody else. */
+  members?: Member[];
 };
 export type BotTarget = { baseUrl: string; token: string; workspaceId: string };
 
@@ -111,9 +124,9 @@ export function botOrigin(value: unknown): string | null {
   } catch { return null; }
 }
 
-/** The one access rule. Teammates later: membership instead of ownership. */
-export function canAccess(workspace: Pick<Workspace, "ownerUid">, uid: string): boolean {
-  return workspace.ownerUid === uid;
+/** The one access rule: the owner, or someone in the members map. */
+export function canAccess(workspace: Pick<Workspace, "ownerUid" | "members">, uid: string): boolean {
+  return memberOf(workspace, uid) !== null;
 }
 
 /**
@@ -143,6 +156,7 @@ function parseWorkspace(id: string, data: DocumentData | undefined): Workspace {
     bot: bot ? { baseUrl: bot } : null,
     onboarding: onboardingOf(data.onboarding, Boolean(bot)),
     createdAt: registryDate(data.createdAt),
+    members: parseMembers(data.members, data.ownerUid, registryDate),
   };
 }
 
@@ -170,14 +184,73 @@ export async function ensureWorkspace(operator: Operator): Promise<string> {
     if (user.exists && typeof existing === "string" && WORKSPACE_ID.test(existing)) return existing;
     if (user.exists) throw new WorkspaceUnavailableError();
     const id = newWorkspaceId();
-    transaction.create(db.collection("workspaces").doc(id), {
-      name: `${operator.name}'s workspace`.slice(0, 120), ownerUid: operator.uid,
-      createdAt: FieldValue.serverTimestamp(), bot: null,
-      onboarding: { status: "pending", at: FieldValue.serverTimestamp() },
-    });
+    transaction.create(db.collection("workspaces").doc(id), newWorkspaceDocument(operator));
     transaction.create(userRef, { email: operator.email, workspaceId: id, createdAt: FieldValue.serverTimestamp() });
     return id;
   });
+}
+
+function newWorkspaceDocument(operator: Operator) {
+  return {
+    name: `${operator.name}'s workspace`.slice(0, 120), ownerUid: operator.uid,
+    createdAt: FieldValue.serverTimestamp(), bot: null,
+    onboarding: { status: "pending", at: FieldValue.serverTimestamp() },
+  };
+}
+
+/** The workspace a joined user's pointer names, when they joined it by invite. */
+function joinedWorkspaceOf(user: { get(field: string): unknown }): string | null {
+  const joined = user.get("joined");
+  const id = joined && typeof joined === "object" ? (joined as { workspaceId?: unknown }).workspaceId : undefined;
+  return typeof id === "string" && id === user.get("workspaceId") ? id : null;
+}
+
+/**
+ * Give someone who joined a workspace a home of their own again: the one they
+ * left to join, if it is still theirs, or else a new empty one. Used when they
+ * leave, are removed, or the workspace they joined is deleted.
+ *
+ * One transaction, and it re-reads before it writes: it moves the pointer only
+ * while it still names a workspace they joined by invite and are no longer in
+ * (or are leaving, with `leaving`), so two requests at once cannot make two
+ * new workspaces, and a pointer they never joined by is never touched.
+ * Returns the id the pointer names afterwards, or null if it was not moved.
+ */
+export async function rehome(operator: Operator, options: { leaving?: string } = {}): Promise<string | null> {
+  const db = firestoreAdmin();
+  const userRef = db.collection(USERS_COLLECTION).doc(operator.uid);
+  const result = await db.runTransaction(async (transaction) => {
+    const user = await transaction.get(userRef);
+    if (!user.exists) return null;
+    const joinedId = joinedWorkspaceOf(user);
+    if (!joinedId) return null;
+    const joinedRef = db.collection("workspaces").doc(joinedId);
+    const joined = await transaction.get(joinedRef);
+    const data = joined.data();
+    const stillIn = joined.exists && typeof data?.ownerUid === "string" &&
+      memberOf({ ownerUid: data.ownerUid, members: parseMembers(data.members, data.ownerUid) }, operator.uid) !== null;
+    if (stillIn && options.leaving !== joinedId) return null;
+    // An owner never leaves by this road: their workspace would have nobody.
+    if (stillIn && data?.ownerUid === operator.uid) return null;
+
+    const previous = user.get("previousWorkspaceId");
+    let home: string | null = null;
+    if (typeof previous === "string" && WORKSPACE_ID.test(previous) && previous !== joinedId) {
+      const snapshot = await transaction.get(db.collection("workspaces").doc(previous));
+      if (snapshot.exists && snapshot.get("ownerUid") === operator.uid) home = previous;
+    }
+    if (stillIn) {
+      transaction.update(joinedRef, { [`members.${operator.uid}`]: FieldValue.delete() });
+    }
+    if (!home) {
+      home = newWorkspaceId();
+      transaction.create(db.collection("workspaces").doc(home), newWorkspaceDocument(operator));
+    }
+    transaction.update(userRef, { workspaceId: home, joined: null, previousWorkspaceId: null });
+    return home;
+  });
+  cached.delete(operator.uid);
+  return result;
 }
 
 type Cached = { at: number; workspace: Workspace };
@@ -186,29 +259,43 @@ const cached = globalCache.__genaieWorkspaces ??= new Map();
 
 export function forgetCachedWorkspaces(): void { cached.clear(); }
 
-async function loadWorkspace(operator: Operator): Promise<Workspace> {
+/**
+ * `fresh` skips the cache: a write's permission check reads the registry as
+ * it is now, so a member whose access was just lowered or removed on another
+ * instance cannot keep writing for the rest of a cache window.
+ */
+export async function loadWorkspace(operator: Operator, { fresh = false } = {}): Promise<Workspace> {
   const hit = cached.get(operator.uid);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.workspace;
-  let workspace: Workspace;
+  if (!fresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.workspace;
+  let workspace: Workspace | null = null;
   try {
-    const db = firestoreAdmin();
-    // Plain reads on the usual path; the transaction only runs for a first visit.
-    const user = await db.collection(USERS_COLLECTION).doc(operator.uid).get();
-    const pointer = user.get("workspaceId");
-    const id = !user.exists ? await ensureWorkspace(operator)
-      : typeof pointer === "string" && WORKSPACE_ID.test(pointer) ? pointer : null;
-    if (!id) throw new WorkspaceUnavailableError();
-    const snapshot = await db.collection("workspaces").doc(id).get();
-    workspace = parseWorkspace(id, snapshot.data());
+    for (let attempt = 0; attempt < 2 && !workspace; attempt++) {
+      const db = firestoreAdmin();
+      // Plain reads on the usual path; the transaction only runs for a first visit.
+      const user = await db.collection(USERS_COLLECTION).doc(operator.uid).get();
+      const pointer = user.get("workspaceId");
+      const id = !user.exists ? await ensureWorkspace(operator)
+        : typeof pointer === "string" && WORKSPACE_ID.test(pointer) ? pointer : null;
+      if (!id) throw new WorkspaceUnavailableError();
+      const snapshot = await db.collection("workspaces").doc(id).get();
+      const joinedId = user.exists ? joinedWorkspaceOf(user) : null;
+      const usable = snapshot.exists ? parseWorkspace(id, snapshot.data()) : null;
+      if (usable && canAccess(usable, operator.uid)) { workspace = usable; break; }
+      // Someone who joined this workspace and is no longer in it (or it is
+      // gone) goes home. Anyone else's pointer is refused, never followed.
+      if (attempt > 0 || joinedId !== id || !await rehome(operator)) throw new WorkspaceUnavailableError();
+    }
   } catch (error) {
     if (error instanceof WorkspaceUnavailableError) throw error;
     throw new WorkspaceUnavailableError();
   }
-  // A pointer to someone else's workspace is refused, never followed.
-  if (!canAccess(workspace, operator.uid)) throw new WorkspaceUnavailableError();
+  if (!workspace) throw new WorkspaceUnavailableError();
   cached.set(operator.uid, { at: Date.now(), workspace });
   return workspace;
 }
+
+/** After a change to someone's membership, so this instance reads it at once. */
+export function forgetCachedWorkspace(uid: string): void { cached.delete(uid); }
 
 /** Request-scoped, like getOperator. Null when nobody is signed in. */
 export const getWorkspace = cache(async (): Promise<Workspace | null> => {
