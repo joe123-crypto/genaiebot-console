@@ -8,7 +8,7 @@ import { getOperator } from "./auth";
 import type { Operator } from "./auth-types";
 import { BotUnavailableError } from "./bot-errors";
 import { firestoreAdmin } from "./firebase-admin";
-import { memberOf, parseMembers, type Member } from "@/src/domains/workspace-access";
+import { canManageMembers, memberOf, parseMembers, type Member } from "@/src/domains/workspace-access";
 
 /**
  * Whose data a request may see.
@@ -324,12 +324,21 @@ export function hasBot(workspace: Pick<Workspace, "bot">): boolean {
  * wizard. Anything after that -- skipped or done, with or without a bot -- is
  * the page's to render, which is how a user who skipped sets things up from
  * each page in its usual place.
+ *
+ * The wizard is for whoever runs the workspace. A member who joined one its
+ * owner has not finished setting up sees the pages as they are instead: they
+ * could neither make its bot nor end its onboarding.
  */
 export async function requireWorkspace(): Promise<Workspace> {
   const workspace = await getWorkspace();
   if (!workspace) redirect("/login");
-  if (workspace.onboarding === "pending") redirect("/onboarding");
+  if (workspace.onboarding === "pending" && runsWorkspace(workspace, (await getOperator())?.uid)) redirect("/onboarding");
   return workspace;
+}
+
+/** The owner or an admin. Membership itself was checked when it was loaded. */
+function runsWorkspace(workspace: Workspace, uid: string | undefined): boolean {
+  return uid !== undefined && canManageMembers(memberOf(workspace, uid));
 }
 
 /**
@@ -351,7 +360,7 @@ export async function finishOnboarding(status: Exclude<OnboardingStatus, "pendin
   const operator = await getOperator();
   const workspace = operator ? await loadWorkspace(operator) : null;
   if (!operator || !workspace) throw new WorkspaceUnavailableError("Sign in to continue.");
-  if (workspace.onboarding !== "pending") return;
+  if (workspace.onboarding !== "pending" || !runsWorkspace(workspace, operator.uid)) return;
   await firestoreAdmin().collection("workspaces").doc(workspace.id)
     .update({ onboarding: { status, at: FieldValue.serverTimestamp() } });
   cached.delete(operator.uid);
