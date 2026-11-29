@@ -5,11 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 /**
  * The account screen and the chip that reaches it.
  *
- * Three things here are new rather than borrowed, and each is wrong silently
+ * Two things here are new rather than borrowed, and each is wrong silently
  * rather than loudly: the registry date (a bad parse puts 1970 on someone's
- * account page), the chip's live-updates line (which must stay out of the
- * link's accessible name), and the bot row, which is the one value on the
- * page that says something different depending on the workspace.
+ * account page) and the chip's live-updates line, which must stay out of the
+ * link's accessible name.
  */
 
 const mocks = vi.hoisted(() => ({ pathname: "/" }));
