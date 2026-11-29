@@ -482,6 +482,25 @@ describe("a campaign held back by today's cap", () => {
     expect(chip("Toaster Construction").title).toBe("held back by today's cap — next posts Tue 17 Nov");
   });
 
+  it("says the group is full instead of naming a turn, once its posts are gone", () => {
+    // A cap is posts a day: with none left no campaign reaches this group
+    // again today, so the day the rotation would have named is not the answer.
+    mountNorton({ groups: [{ ...norton, postsToday: 2, capRemaining: 0 }] });
+    expect(chip("Toaster Construction").title)
+      .toBe("held back by today's cap — the group has had all of today's posts");
+  });
+
+  it("shows how much of a group's cap the day has used", () => {
+    mountNorton({ groups: [{ ...norton, postsToday: 1, capRemaining: 1 }] });
+    expect(screen.getByText("1 of 2 used")).toBeTruthy();
+  });
+
+  it("says nothing about usage when the bot does not report it", () => {
+    // An older bot sends no count; "0 of 2 used" would be a claim it never made.
+    mountNorton();
+    expect(screen.queryByText(/of 2 used/)).toBeNull();
+  });
+
   it("is told apart from a campaign that posts and one that is switched off", () => {
     mountNorton();
     expect(chip("Pos").className).toContain("tag-on");

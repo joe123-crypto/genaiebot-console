@@ -157,9 +157,17 @@ export const APPLY_EXPLAINER =
  *  The groups table answers "who is held back here"; this screen answers the
  *  narrower question an operator has while looking at one campaign: when does
  *  THIS one reach THAT group again. A bot without the look-ahead sends no day,
- *  and the pill falls back to naming who has the allowance instead. */
+ *  and the pill falls back to naming who has the posts instead.
+ *
+ *  A group that has had all of today's posts is a different answer: nothing
+ *  reaches it again today, so there is no turn to date. */
 function atCapTitle(live: CampaignGroupRow) {
-  const today = `today's allowance goes to ${live.allowedToday.join(", ")}`;
+  if (live.capRemaining === 0) {
+    return live.postsToday === undefined
+      ? "the group has had all of today's posts"
+      : `the group has had all ${live.postsToday} of today's posts`;
+  }
+  const today = `today's posts go to ${live.allowedToday.join(", ")}`;
   const when = live.nextDay ? botDayLabel(live.nextDay) : null;
   return when ? `${today} — this campaign posts here again on ${when}` : today;
 }
@@ -483,7 +491,9 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
                   : !live ? <span className="cell-muted">—</span>
                     : live.sendsToday ? <span className="pill pill-success">Posts</span>
                       : <span className="pill pill-warning" title={atCapTitle(live)}>
-                          At cap{live.nextDay ? ` · ${botDayLabel(live.nextDay)}` : ""}
+                          {live.capRemaining === 0
+                            ? "Group full"
+                            : `At cap${live.nextDay ? ` · ${botDayLabel(live.nextDay)}` : ""}`}
                         </span>}</td>
                 <td className="cell-mono">{live?.ref ?? "—"}</td>
                 <td className="cell-muted">{live?.variant == null ? "—" : `${live.variant + 1}/${variantCount}`}</td>

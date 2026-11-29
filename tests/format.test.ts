@@ -164,4 +164,11 @@ describe("heldBackLabel", () => {
     expect(heldBackLabel({ nextDay: "2026-11-17", rotates: false }))
       .toBe("held back by today's cap — turns are off, so this campaign always sits out");
   });
+
+  it("says the group is full when it has had all of today's posts", () => {
+    // A different stop from a turn: no campaign reaches this group again today,
+    // so a day to name would be a promise about tomorrow's rotation.
+    expect(heldBackLabel({ nextDay: "2026-11-17", rotates: true, full: true }))
+      .toBe("held back by today's cap — the group has had all of today's posts");
+  });
 });

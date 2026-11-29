@@ -184,6 +184,15 @@ describe("campaign group drafts", () => {
     expect(screen.getByText("Market One")).toBeTruthy(); expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("tells a group that is full from one waiting its turn", () => {
+    // Two different stops: "At cap" comes back on its own when this campaign's
+    // turn comes round, "Group full" means the group has had its posts and
+    // nothing reaches it again today.
+    mount({ liveGroups: [live[0], { ...live[1], capRemaining: 0, postsToday: 3 }] });
+    const pill = within(row("Market Two")).getByText("Group full");
+    expect(pill.title).toBe("the group has had all 3 of today's posts");
+  });
+
   it("preserves live details and explains the local-only scope", () => {
     mount();
     expect(screen.getByText("BH-ONE")).toBeTruthy();
