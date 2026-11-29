@@ -73,11 +73,13 @@ type Page = { default: (...args: unknown[]) => unknown };
 /** The pages in the nav: with no bot they show their own empty state. */
 const NAV_PAGES = ["../app/page.tsx", "../app/groups/page.tsx", "../app/campaigns/page.tsx",
   "../app/customer-bot/page.tsx", "../app/lines/page.tsx", "../app/settings/page.tsx", "../app/setup/page.tsx",
-  "../app/account/page.tsx"];
+  "../app/account/page.tsx",
+  // An invite link lands outside any workspace: it reads the invite and nothing else.
+  "../app/join/[token]/page.tsx"];
 
 describe("a new workspace is in onboarding", () => {
   for (const [path, load] of Object.entries(pages)) {
-    if (path.includes("/login/") || path.includes("/schedule/") || path.includes("/onboarding/")) continue;
+    if (path.includes("/login/") || path.includes("/schedule/") || path.includes("/onboarding/") || path.includes("/join/")) continue;
     it(`page ${path} sends it to the wizard first`, async () => {
       await expect((await load() as Page).default(props())).rejects.toThrow("REDIRECT /onboarding");
     });

@@ -2875,3 +2875,12 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
     overflow: visible;
   }
 }
+
+/* The invite landing: the sign-in card, with the invitation's terms in it. */
+.join-card { text-align: left; }
+.join-card h1, .join-card .login-brand { text-align: center; display: block; }
+.join-card p { margin-bottom: 12px; }
+.join-access { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 14px 0; font-size: 13.5px; }
+.join-access dt { color: var(--text-muted); }
+.join-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.join-actions .banner { flex-basis: 100%; margin: 4px 0 0; }

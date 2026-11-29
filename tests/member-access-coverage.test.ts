@@ -40,6 +40,8 @@ const NOT_WRITES = new Set([
   "checkCustomerBotAction", "captionLinkAccountsAction", "setDisplayTimezoneAction", "setThemeAction",
   // Ends the wizard, which a member is never shown and cannot end (finishOnboarding checks).
   "skipOnboardingAction",
+  // Joining is the joiner's own choice, made with an invite rather than an area's access.
+  "acceptInviteAction",
 ]);
 
 const VIEWER = { uid: "uid-viewer", email: "viewer@example.com", name: "Viewer" };

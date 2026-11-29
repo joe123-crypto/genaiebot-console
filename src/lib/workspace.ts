@@ -240,7 +240,10 @@ export async function rehome(operator: Operator, options: { leaving?: string } =
       if (snapshot.exists && snapshot.get("ownerUid") === operator.uid) home = previous;
     }
     if (stillIn) {
-      transaction.update(joinedRef, { [`members.${operator.uid}`]: FieldValue.delete() });
+      // The whole map, rewritten: a uid is not a safe field path.
+      const members = { ...(data?.members as Record<string, unknown>) };
+      delete members[operator.uid];
+      transaction.update(joinedRef, { members });
     }
     if (!home) {
       home = newWorkspaceId();
