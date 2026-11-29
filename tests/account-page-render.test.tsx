@@ -3,9 +3,9 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * What the account screen says about a workspace. The bot row and the signup
- * date are the two values that differ between users, so they are the two the
- * page can get wrong without anything throwing.
+ * What the account screen says about a workspace. The signup date is the value
+ * that differs between users and has two sources, so it is the one the page
+ * can get wrong without anything throwing.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -82,28 +82,5 @@ describe("the signup date", () => {
   it("asks Firebase nothing when the registry has the date", async () => {
     await show();
     expect(mocks.signUpDate).not.toHaveBeenCalled();
-  });
-});
-
-describe("the bot row", () => {
-  it("says connected, and where, when the workspace has a bot", async () => {
-    await show();
-    expect(screen.getByText("Connected")).toBeTruthy();
-    expect(screen.getByText("https://alice-bot.example")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Set up your bot" })).toBeNull();
-  });
-
-  it("offers the way to make one when the workspace has no bot", async () => {
-    mocks.workspace.bot = null;
-    await show();
-    expect(screen.getByRole("link", { name: "Set up your bot" }).getAttribute("href")).toBe("/setup");
-    expect(screen.queryByText("Connected")).toBeNull();
-  });
-
-  it("says a skipped wizard is skipped, and left nothing missing", async () => {
-    mocks.workspace.onboarding = "skipped";
-    await show();
-    expect(screen.getByText("Skipped")).toBeTruthy();
-    expect(screen.getByText(/each page offers what it needs/)).toBeTruthy();
   });
 });

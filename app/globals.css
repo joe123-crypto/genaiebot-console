@@ -2369,15 +2369,31 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 
 /* -------------------------------------------------------- account page ---- */
 
+/* One column down the middle of the window: each part names itself above its
+   own card, with no rail of explanations beside it. The .account-toolbar/
+   -button/-stats rules further up this file belong to the WhatsApp lines
+   manager and share nothing with these; everything here is prefixed
+   .account-page, .account-band, .account-hero or .account-fact. */
+.account-page { --account-col: 820px; display: flex; flex-direction: column; gap: 28px; }
+
+/* Each band centres its own column rather than the page centring one for all
+   of them, so the full-width .page-head wash above still reaches the sidebar
+   and the window edge. */
+.account-band { width: 100%; max-width: var(--account-col); margin-inline: auto; }
+.account-band-title { margin: 0 0 10px; font-size: 15px; font-weight: 650; color: var(--text); }
+
+/* The page's own title, pulled in over the same column as the cards. */
+.account-page-head .page-heading { width: 100%; max-width: 820px; margin-inline: auto; }
+
 /* Who you are and where that puts you, said once at full size above the bands
-   that then say it row by row. The .account-toolbar/-button/-stats rules
-   further up this file belong to the WhatsApp lines manager and share nothing
-   with these; everything here is prefixed .account-hero or .account-fact. */
+   that then say it row by row. */
 .account-hero {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-bottom: 4px;
+  width: 100%;
+  max-width: var(--account-col);
+  margin-inline: auto;
   padding: 18px 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius);

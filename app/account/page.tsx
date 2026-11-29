@@ -1,25 +1,16 @@
 import type { ReactNode } from "react";
-import Link from "next/link";
 import { requireOperator } from "@/src/lib/auth";
-import { hasBot, requireWorkspace } from "@/src/lib/workspace";
+import { requireWorkspace } from "@/src/lib/workspace";
 import { signUpDate } from "@/src/lib/account-profile";
 import { botRemovalOf } from "@/src/lib/bot-teardown";
 import { displayTimezone } from "@/src/lib/display-timezone";
 import { avatarInitial } from "@/src/lib/format";
 import { Shell } from "@/app/_components/shell-wrapper";
 import { PageHead, Section } from "@/app/_components/ui";
-import { SettingsGroup } from "@/app/_components/settings-group";
 import { DeleteAccountCard } from "@/app/_components/delete-account-card";
 import { SignOut } from "@/app/_components/sign-out";
 
 export const dynamic = "force-dynamic";
-
-const SUBTITLE = "Who you are signed in as, and the workspace your groups, campaigns and lines belong to.";
-
-const PROFILE_NOTE = "Your name and address come from the Google account you sign in with, so they change there rather than here.";
-const WORKSPACE_NOTE = "Everything you do in the console belongs to one workspace, and only you can see inside it.";
-const SESSION_NOTE = "This browser's sign-in. Signing out here leaves your other devices signed in.";
-const CLOSING_NOTE = "Your workspace and everything in it go together, and this is the one thing here that cannot be undone.";
 
 /** A date the way a person says it, on the clock this browser is reading. */
 function Day({ at, zone }: { at: string | null; zone: string }) {
@@ -28,6 +19,16 @@ function Day({ at, zone }: { at: string | null; zone: string }) {
     <time dateTime={at}>
       {new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: zone }).format(new Date(at))}
     </time>
+  );
+}
+
+/** One part of the page: its name, then the card it names. */
+function Band({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section className="account-band" id={id} aria-labelledby={`${id}-title`}>
+      <h2 className="account-band-title" id={`${id}-title`}>{title}</h2>
+      {children}
+    </section>
   );
 }
 
@@ -64,14 +65,11 @@ export default async function AccountPage() {
   // workspaces registered before that, and is never allowed to fail the page.
   const signedUp = workspace.createdAt ?? await signUpDate(operator.uid);
 
-  const connected = hasBot(workspace);
-  const skipped = workspace.onboarding === "skipped";
-
   return (
     <Shell>
-      <PageHead title="Account" subtitle={SUBTITLE} />
+      <div className="account-page-head"><PageHead title="Account" /></div>
 
-      <div className="settings-page">
+      <div className="account-page">
         <section className="account-hero" aria-label="Signed in as">
           <span className="account-hero-avatar" aria-hidden>{avatarInitial(operator.name)}</span>
           <div className="account-hero-who">
@@ -84,7 +82,7 @@ export default async function AccountPage() {
           </div>
         </section>
 
-        <SettingsGroup id="profile" title="Profile" description={PROFILE_NOTE}>
+        <Band id="profile" title="Profile">
           <Section className="settings-card">
             <Fact name="Name">{operator.name}</Fact>
             <Fact name="Email address">{operator.email}</Fact>
@@ -100,38 +98,18 @@ export default async function AccountPage() {
               <Day at={signedUp} zone={zone} />
             </Fact>
           </Section>
-        </SettingsGroup>
+        </Band>
 
-        <SettingsGroup id="workspace" title="Workspace" description={WORKSPACE_NOTE}>
+        <Band id="workspace" title="Workspace">
           <Section className="settings-card">
             <Fact name="Name">{workspace.name}</Fact>
             <Fact name="Workspace ID" hint="Share this with whoever sets up your bot, and quote it when you report a problem.">
               <span className="account-fact-ref">{workspace.id}</span>
             </Fact>
-            <Fact
-              name="Bot"
-              hint={!connected
-                ? "Your groups, campaigns and schedule appear here once a bot is connected."
-                : workspace.bot
-                  ? <>Every screen reads live from it, and the console keeps no copy. <span className="account-fact-ref">{workspace.bot.baseUrl}</span></>
-                  : "Running on this machine, from the local bot source."}
-            >
-              {connected
-                ? <span className="pill pill-success pill-dot">Connected</span>
-                : <Link prefetch={false} className="btn" href="/setup">Set up your bot</Link>}
-            </Fact>
-            <Fact
-              name="Setup"
-              hint={skipped
-                ? "You skipped the setup wizard. Nothing is missing: each page offers what it needs where it is needed."
-                : "You went through the setup wizard."}
-            >
-              <span className={skipped ? "pill" : "pill pill-success"}>{skipped ? "Skipped" : "Finished"}</span>
-            </Fact>
           </Section>
-        </SettingsGroup>
+        </Band>
 
-        <SettingsGroup id="session" title="Session" description={SESSION_NOTE}>
+        <Band id="session" title="Session">
           <Section className="settings-card">
             <div className="setting-row">
               <div className="setting-label">
@@ -144,11 +122,11 @@ export default async function AccountPage() {
               <SignOut className="setting-control account-sign-out" />
             </div>
           </Section>
-        </SettingsGroup>
+        </Band>
 
-        <SettingsGroup id="closing" title="Closing your account" description={CLOSING_NOTE}>
+        <Band id="closing" title="Closing your account">
           <DeleteAccountCard email={operator.email} bot={botRemoval} />
-        </SettingsGroup>
+        </Band>
       </div>
     </Shell>
   );
