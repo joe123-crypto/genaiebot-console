@@ -75,7 +75,9 @@ const NAV_PAGES = ["../app/page.tsx", "../app/groups/page.tsx", "../app/campaign
   "../app/customer-bot/page.tsx", "../app/lines/page.tsx", "../app/settings/page.tsx", "../app/setup/page.tsx",
   "../app/account/page.tsx",
   // An invite link lands outside any workspace: it reads the invite and nothing else.
-  "../app/join/[token]/page.tsx"];
+  "../app/join/[token]/page.tsx",
+  // Who is in the workspace is the console's own registry, bot or no bot.
+  "../app/members/page.tsx"];
 
 describe("a new workspace is in onboarding", () => {
   for (const [path, load] of Object.entries(pages)) {

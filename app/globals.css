@@ -2884,3 +2884,26 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .join-access dt { color: var(--text-muted); }
 .join-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .join-actions .banner { flex-basis: 100%; margin: 4px 0 0; }
+
+/* Members: one row per person, who they are on the left, what they can change on the right. */
+.members-page { display: grid; gap: 18px; max-width: 980px; }
+.members-page > .banner { margin-bottom: 0; }
+.member-list { list-style: none; margin: 0; padding: 0; }
+.member-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr); gap: 16px; padding: 14px 0; }
+.member-row + .member-row { border-top: 1px solid var(--border); }
+.member-who { display: grid; gap: 3px; min-width: 0; }
+.member-name { font-weight: 600; font-size: 13.5px; }
+.member-email { color: var(--text-muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.member-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; margin-top: 4px; }
+.member-control { display: grid; gap: 10px; justify-items: start; }
+.member-summary { font-size: 13px; color: var(--text-muted); }
+.member-access { display: grid; gap: 10px; width: 100%; }
+.member-preset { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.member-areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 14px; border: 0; margin: 0; padding: 0; }
+.member-area { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.member-access select, .member-preset select { font: inherit; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
+.member-actions, .member-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.member-invite { display: grid; gap: 12px; padding: 8px 0 14px; }
+.member-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.member-link input { flex: 1 1 320px; font: inherit; font-size: 12.5px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-muted, var(--surface)); color: var(--text); }
+@media (max-width: 720px) { .member-row { grid-template-columns: minmax(0, 1fr); } }

@@ -13,8 +13,10 @@ vi.mock("@/src/lib/firebase-admin", () => ({ firestoreAdmin: () => fake.db }));
 
 const { getOperator } = await import("@/src/lib/auth");
 const { forgetCachedWorkspaces, getWorkspace } = await import("@/src/lib/workspace");
-const { acceptInvite, createInvite, currentHome, inviteId, listInvites, previewInvite, revokeInvite } =
-  await import("@/src/lib/workspace-members");
+const {
+  acceptInvite, createInvite, currentHome, inviteId, leaveWorkspace, listInvites, peopleOf, previewInvite, removeMember,
+  revokeInvite, setMemberAccess, setMemberRole, transferOwnership,
+} = await import("@/src/lib/workspace-members");
 const { READ_ACCESS, PRESETS, memberOf } = await import("@/src/domains/workspace-access");
 
 type Person = { uid: string; email: string; name: string };
@@ -160,5 +162,80 @@ describe("accepting a link", () => {
     as(ALICE);
     expect(await acceptInvite(ALICE, token)).toEqual({ ok: true, workspaceId: "wk-alice1" });
     expect((await previewInvite(token)).state).toBe("valid");
+  });
+});
+
+describe("managing the people in a workspace", () => {
+  async function team() {
+    for (const who of [BOB, CAROL]) {
+      const token = await invite(ALICE, { access: READ_ACCESS });
+      as(who); await acceptInvite(who, token);
+    }
+    as(ALICE);
+  }
+  const members = () => fake.read("workspaces/wk-alice1")!.members as Record<string, Record<string, unknown>>;
+
+  it("lets the owner change a member's access, and an admin only a member's", async () => {
+    await team();
+    expect(await setMemberAccess(ALICE, BOB.uid, PRESETS.editor.access)).toEqual({ ok: true });
+    expect(members()[BOB.uid].access).toEqual(PRESETS.editor.access);
+    expect(await setMemberRole(ALICE, CAROL.uid, "admin")).toEqual({ ok: true });
+    as(CAROL);
+    expect(await setMemberAccess(CAROL, BOB.uid, READ_ACCESS)).toEqual({ ok: true });
+    expect(await setMemberRole(CAROL, BOB.uid, "admin")).toMatchObject({ ok: false, detail: expect.stringMatching(/owner/) });
+    expect(await removeMember(CAROL, ALICE.uid)).toMatchObject({ ok: false, detail: expect.stringMatching(/owner/) });
+    expect(await setMemberAccess(CAROL, CAROL.uid, READ_ACCESS)).toMatchObject({ ok: false, detail: expect.stringMatching(/your own/) });
+  });
+
+  it("refuses a member every change", async () => {
+    await team();
+    as(BOB);
+    expect(await removeMember(BOB, CAROL.uid)).toMatchObject({ ok: false, detail: expect.stringMatching(/owner or an admin/) });
+    expect(await setMemberAccess(BOB, BOB.uid, PRESETS.full.access)).toMatchObject({ ok: false });
+    expect(members()[BOB.uid].access).toEqual(READ_ACCESS);
+  });
+
+  it("sends someone removed home on their next request", async () => {
+    home(BOB, "wk-bobbb1");
+    fake.put(`consoleUsers/${BOB.uid}`, { workspaceId: "wk-bobbb1" });
+    const token = await invite(ALICE);
+    as(BOB); await acceptInvite(BOB, token);
+    as(ALICE);
+    expect(await removeMember(ALICE, BOB.uid)).toEqual({ ok: true });
+    as(BOB);
+    expect((await getWorkspace())!.id).toBe("wk-bobbb1");
+  });
+
+  it("hands the workspace over, and keeps the old owner as an admin who can leave", async () => {
+    await team();
+    expect(await transferOwnership(ALICE, BOB.uid)).toEqual({ ok: true });
+    const workspace = fake.read("workspaces/wk-alice1")!;
+    expect(workspace.ownerUid).toBe(BOB.uid);
+    expect(members()[BOB.uid]).toBeUndefined();
+    expect(members()[ALICE.uid]).toMatchObject({ role: "admin" });
+    expect(fake.read(`consoleUsers/${BOB.uid}`)).toMatchObject({ joined: null });
+    // The new owner cannot leave; the old one now can.
+    as(BOB);
+    expect(await leaveWorkspace(BOB)).toMatchObject({ ok: false, detail: expect.stringMatching(/You own/) });
+    as(ALICE);
+    expect(await leaveWorkspace(ALICE)).toEqual({ ok: true });
+    expect(fake.read(`consoleUsers/${ALICE.uid}`)!.workspaceId).not.toBe("wk-alice1");
+    expect(members()[ALICE.uid]).toBeUndefined();
+  });
+
+  it("only hands it to someone already in it, and only the owner can", async () => {
+    await team();
+    expect(await transferOwnership(ALICE, "uid-stranger")).toMatchObject({ ok: false });
+    as(BOB);
+    expect(await transferOwnership(BOB, CAROL.uid)).toMatchObject({ ok: false, detail: expect.stringMatching(/Only the workspace's owner/) });
+    expect(fake.read("workspaces/wk-alice1")!.ownerUid).toBe(ALICE.uid);
+  });
+
+  it("lists the owner first, then everyone who joined", async () => {
+    await team();
+    forgetCachedWorkspaces();
+    const people = await peopleOf((await getWorkspace())!);
+    expect(people.map((p) => [p.uid, p.role])).toEqual([[ALICE.uid, "owner"], [BOB.uid, "member"], [CAROL.uid, "member"]]);
+    expect(people[0].email).toBe(ALICE.email);
   });
 });

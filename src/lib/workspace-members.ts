@@ -2,11 +2,11 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { FieldValue, Timestamp, type DocumentData, type DocumentReference } from "firebase-admin/firestore";
 import type { Operator } from "./auth-types";
-import { firestoreAdmin } from "./firebase-admin";
+import { firebaseAdminAuth, firestoreAdmin } from "./firebase-admin";
 import {
-  USERS_COLLECTION, WORKSPACE_ID, forgetCachedWorkspace, loadWorkspace, registryDate, type Workspace,
+  USERS_COLLECTION, WORKSPACE_ID, forgetCachedWorkspace, loadWorkspace, registryDate, rehome, type Workspace,
 } from "./workspace";
-import { manageDenial, type Denial } from "./workspace-guard";
+import { manageDenial, ownerDenial, type Denial } from "./workspace-guard";
 import {
   MAX_MEMBERS, OWNER_ONLY_REASON, PRESETS, headcount, memberOf, parseAccess, parseMembers,
   type Access, type StoredRole,
@@ -253,4 +253,166 @@ export async function acceptInvite(operator: Operator, token: unknown): Promise<
   });
   forgetCachedWorkspace(operator.uid);
   return outcome;
+}
+
+/* ---------------------------------------------------------------------------
+ * The people already in a workspace.
+ *
+ * Every change below re-reads the workspace inside its transaction and checks
+ * the actor's place there, not the one their page was rendered with: admins
+ * manage members, only the owner manages admins or hands the workspace over,
+ * and nobody manages the owner. The map is rewritten whole rather than by a
+ * dotted path, because a uid is not a safe field path.
+ * ------------------------------------------------------------------------- */
+
+const MEMBER_UID = /^[\x21-\x7e]{1,128}$/;
+const NOT_IN = "That person is no longer in this workspace. Reload to see who is.";
+type Change = { ok: true } | Denial;
+
+async function changeMembers(
+  operator: Operator, uid: unknown,
+  change: (context: {
+    actor: ReturnType<typeof memberOf>; target: ReturnType<typeof memberOf>; ownerUid: string;
+    members: Record<string, Record<string, unknown>>;
+  }) => Denial | { next: Record<string, Record<string, unknown>> },
+): Promise<Change> {
+  const denied = await manageDenial(operator);
+  if (denied) return denied;
+  if (typeof uid !== "string" || !MEMBER_UID.test(uid)) return { ok: false, detail: "No valid person was named." };
+  const workspace = await loadWorkspace(operator, { fresh: true });
+  const db = firestoreAdmin();
+  const ref = db.collection("workspaces").doc(workspace.id);
+  const outcome = await db.runTransaction(async (transaction): Promise<Change> => {
+    const snapshot = await transaction.get(ref);
+    const data = snapshot.data();
+    if (!snapshot.exists || typeof data?.ownerUid !== "string") return { ok: false, detail: "Your workspace could not be loaded." };
+    const source = { ownerUid: data.ownerUid, members: parseMembers(data.members, data.ownerUid) };
+    const members = { ...(data.members && typeof data.members === "object" ? data.members : {}) } as Record<string, Record<string, unknown>>;
+    const result = change({ actor: memberOf(source, operator.uid), target: memberOf(source, uid), ownerUid: data.ownerUid, members });
+    if (!("next" in result)) return result;
+    transaction.update(ref, { members: result.next });
+    return { ok: true };
+  });
+  forgetCachedWorkspace(operator.uid);
+  forgetCachedWorkspace(uid);
+  return outcome;
+}
+
+function manageable(actor: ReturnType<typeof memberOf>, target: ReturnType<typeof memberOf>, self: boolean): Denial | null {
+  if (!target) return { ok: false, detail: NOT_IN };
+  if (self) return { ok: false, detail: "You cannot change your own access." };
+  if (target.role === "owner") return { ok: false, detail: "Nobody can change the owner's access." };
+  if (!actor || actor.role === "member") return { ok: false, detail: "Only the workspace's owner or an admin can do this." };
+  if (target.role === "admin" && actor.role !== "owner") return { ok: false, detail: "Only the workspace's owner can change an admin." };
+  return null;
+}
+
+/** A member's level in each area. Admins already have everything. */
+export async function setMemberAccess(operator: Operator, uid: unknown, access: unknown): Promise<Change> {
+  return changeMembers(operator, uid, ({ actor, target, members }) => {
+    const problem = manageable(actor, target, uid === operator.uid);
+    if (problem) return problem;
+    if (target!.role === "admin") return { ok: false, detail: "An admin can change everything. Make them a member first to limit what they can change." };
+    return { next: { ...members, [uid as string]: { ...members[uid as string], access: parseAccess(access) } } };
+  });
+}
+
+/** Make a member an admin, or an admin a member again. The owner's alone to do. */
+export async function setMemberRole(operator: Operator, uid: unknown, role: unknown): Promise<Change> {
+  const denied = await manageDenial(operator);
+  if (denied) return denied;
+  if (role !== "admin" && role !== "member") return { ok: false, detail: "Choose admin or member." };
+  return changeMembers(operator, uid, ({ actor, target, members }) => {
+    const problem = manageable(actor, target, uid === operator.uid);
+    if (problem) return problem;
+    if (actor!.role !== "owner") return { ok: false, detail: OWNER_ONLY_REASON };
+    const entry = members[uid as string];
+    // Back to a member keeps what they could change as an admin until someone narrows it.
+    return { next: { ...members, [uid as string]: { ...entry, role, ...(role === "member" ? { access: PRESETS.full.access } : {}) } } };
+  });
+}
+
+/**
+ * Take someone out of the workspace. Their pointer still names it, and the
+ * next request they make finds them gone and takes them home (`rehome`), so
+ * nothing of theirs needs touching here.
+ */
+export async function removeMember(operator: Operator, uid: unknown): Promise<Change> {
+  return changeMembers(operator, uid, ({ actor, target, members }) => {
+    const problem = manageable(actor, target, uid === operator.uid);
+    if (problem) return problem;
+    const rest = { ...members };
+    delete rest[uid as string];
+    return { next: rest };
+  });
+}
+
+/**
+ * Hand the workspace to someone already in it. They become its owner -- with
+ * its bot, and with the say over deleting it -- and the old owner stays on as
+ * an admin, who can leave like anyone else.
+ */
+export async function transferOwnership(operator: Operator, uid: unknown): Promise<Change> {
+  const denied = await ownerDenial(operator);
+  if (denied) return denied;
+  if (typeof uid !== "string" || !MEMBER_UID.test(uid) || uid === operator.uid) return { ok: false, detail: "Choose someone else in the workspace." };
+  const workspace = await loadWorkspace(operator, { fresh: true });
+  if (workspace.ownerUid !== operator.uid) return { ok: false, detail: OWNER_ONLY_REASON };
+  const db = firestoreAdmin();
+  const ref = db.collection("workspaces").doc(workspace.id);
+  const ownerRef = db.collection(USERS_COLLECTION).doc(operator.uid);
+  const heirRef = db.collection(USERS_COLLECTION).doc(uid);
+  const outcome = await db.runTransaction(async (transaction): Promise<Change> => {
+    const snapshot = await transaction.get(ref);
+    const data = snapshot.data();
+    if (!snapshot.exists || data?.ownerUid !== operator.uid) return { ok: false, detail: OWNER_ONLY_REASON };
+    const members = { ...(data.members && typeof data.members === "object" ? data.members : {}) } as Record<string, Record<string, unknown>>;
+    if (!members[uid] || !parseMembers(data.members, data.ownerUid).some((member) => member.uid === uid)) {
+      return { ok: false, detail: NOT_IN };
+    }
+    const heir = await transaction.get(heirRef);
+    if (!heir.exists || heir.get("workspaceId") !== workspace.id) return { ok: false, detail: NOT_IN };
+    delete members[uid];
+    members[operator.uid] = {
+      email: clean(operator.email), name: clean(operator.name, 120), role: "admin",
+      access: PRESETS.full.access, joinedAt: data.createdAt ?? FieldValue.serverTimestamp(), addedBy: uid,
+    };
+    transaction.update(ref, { ownerUid: uid, members });
+    // The new owner stops being someone who joined; the old one starts.
+    transaction.update(heirRef, { joined: null });
+    transaction.update(ownerRef, { joined: { workspaceId: workspace.id, at: FieldValue.serverTimestamp() } });
+    return { ok: true };
+  });
+  forgetCachedWorkspace(operator.uid);
+  forgetCachedWorkspace(uid);
+  return outcome;
+}
+
+/** Leave the workspace for the one you came from, or a new empty one. Not for its owner. */
+export async function leaveWorkspace(operator: Operator): Promise<Change> {
+  const workspace = await loadWorkspace(operator, { fresh: true });
+  if (workspace.ownerUid === operator.uid) {
+    return { ok: false, detail: "You own this workspace. Hand it over to someone in it before you leave." };
+  }
+  const home = await rehome(operator, { leaving: workspace.id });
+  return home ? { ok: true } : { ok: false, detail: "You could not be taken out of this workspace. Reload and try again." };
+}
+
+export type Person = {
+  uid: string; name: string; email: string; role: "owner" | "admin" | "member"; access: Access; joinedAt: string | null;
+};
+
+/** Everyone in the workspace, the owner first. The owner's name is read from Auth, never required. */
+export async function peopleOf(workspace: Workspace): Promise<Person[]> {
+  let email = "";
+  let name = "";
+  try {
+    const owner = await firestoreAdmin().collection(USERS_COLLECTION).doc(workspace.ownerUid).get();
+    email = clean(owner.get("email"));
+  } catch { /* the list still shows the owner, unnamed */ }
+  try { name = clean((await firebaseAdminAuth().getUser(workspace.ownerUid)).displayName); } catch { /* the email will do */ }
+  return [
+    { uid: workspace.ownerUid, name: name || email || "Owner", email, role: "owner", access: PRESETS.full.access, joinedAt: workspace.createdAt ?? null },
+    ...(workspace.members ?? []).map((member) => ({ ...member })),
+  ];
 }

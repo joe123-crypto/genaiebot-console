@@ -42,6 +42,8 @@ const NOT_WRITES = new Set([
   "skipOnboardingAction",
   // Joining is the joiner's own choice, made with an invite rather than an area's access.
   "acceptInviteAction",
+  // Anyone but the owner may leave.
+  "leaveWorkspaceAction",
 ]);
 
 const VIEWER = { uid: "uid-viewer", email: "viewer@example.com", name: "Viewer" };
@@ -50,7 +52,7 @@ const SHARED: Workspace = {
   members: [{ uid: VIEWER.uid, email: VIEWER.email, name: VIEWER.name, role: "member", access: READ_ACCESS, joinedAt: null }],
 };
 const fetchSpy = vi.fn(() => { throw new Error("reached the network"); });
-const REFUSED = /view .* but not change them|owner or an admin/;
+const REFUSED = /view .* but not change them|owner or an admin|Only the workspace's owner/;
 
 function as(workspace: Workspace) {
   vi.mocked(getWorkspace).mockImplementation(async () => workspace);

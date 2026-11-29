@@ -9,6 +9,7 @@ import {
   MessageCircle,
   SlidersHorizontal,
   Users,
+  UsersRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -20,6 +21,7 @@ const items: ReadonlyArray<{ href: string; label: string; icon: LucideIcon }> = 
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/customer-bot", label: "Customer Bot", icon: Bot },
   { href: "/lines", label: "WhatsApp Lines", icon: MessageCircle },
+  { href: "/members", label: "Members", icon: UsersRound },
   { href: "/settings", label: "Settings", icon: SlidersHorizontal },
 ];
 
