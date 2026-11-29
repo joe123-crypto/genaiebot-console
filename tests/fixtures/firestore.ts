@@ -57,6 +57,11 @@ export function firestoreFake() {
         state.writes++;
         store.set(path, { ...store.get(path), ...data });
       },
+      async delete() {
+        if (state.failing) throw new Error("firestore down");
+        state.writes++;
+        store.delete(path);
+      },
     };
   }
 
@@ -85,6 +90,11 @@ export function firestoreFake() {
   }
 
   const db = {
+    /** The document and everything beneath it, as Firestore's own does. */
+    async recursiveDelete(target: Reference) {
+      if (state.failing) throw new Error("firestore down");
+      for (const key of [...store.keys()]) if (key === target.path || key.startsWith(`${target.path}/`)) store.delete(key);
+    },
     collection: (name: string) => ({
       doc: (id: string) => reference(`${name}/${id}`),
       where: (path: string, op: string, expected: unknown) => where(name, path, op, expected),

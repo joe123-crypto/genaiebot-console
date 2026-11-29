@@ -7,7 +7,9 @@ import { displayTimezone } from "@/src/lib/display-timezone";
 import { avatarInitial } from "@/src/lib/format";
 import { Shell } from "@/app/_components/shell-wrapper";
 import { PageHead, Section } from "@/app/_components/ui";
-import { DeleteAccountCard } from "@/app/_components/delete-account-card";
+import { DeleteAccountCard, type SharedStanding } from "@/app/_components/delete-account-card";
+import { ownedLeftBehind } from "@/src/lib/account-deletion";
+import { headcount, memberOf, roleLabel } from "@/src/domains/workspace-access";
 import { SignOut } from "@/app/_components/sign-out";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +61,14 @@ export default async function AccountPage() {
   const operator = await requireOperator();
   const workspace = await requireWorkspace();
   const botRemoval = await botRemovalOf(workspace);
+  const role = memberOf(workspace, operator.uid)?.role ?? "member";
+  const people = headcount(workspace);
+  // Only someone who joined another's workspace has one of their own waiting.
+  const behind = role === "owner" ? null : await ownedLeftBehind(operator).catch(() => null);
+  const shared: SharedStanding | undefined = people > 1 || role !== "owner" ? {
+    role, others: people - 1, workspaceName: workspace.name,
+    leftBehind: behind ? { name: behind.name, bot: await botRemovalOf(behind) } : null,
+  } : undefined;
   const zone = await displayTimezone();
   // The registry has the date for everyone who signed up after it began
   // writing one, and it is already in hand. Auth is asked only for the few
@@ -103,6 +113,9 @@ export default async function AccountPage() {
         <Band id="workspace" title="Workspace">
           <Section className="settings-card">
             <Fact name="Name">{workspace.name}</Fact>
+            {shared ? <Fact name="Your role" hint="Who is in this workspace, and what each can change, is on the Members page.">
+              {roleLabel(role)} · <a className="link" href="/members">{people} {people === 1 ? "person" : "people"}</a>
+            </Fact> : null}
             <Fact name="Workspace ID" hint="Share this with whoever sets up your bot, and quote it when you report a problem.">
               <span className="account-fact-ref">{workspace.id}</span>
             </Fact>
@@ -125,7 +138,7 @@ export default async function AccountPage() {
         </Band>
 
         <Band id="closing" title="Closing your account">
-          <DeleteAccountCard email={operator.email} bot={botRemoval} />
+          <DeleteAccountCard email={operator.email} bot={botRemoval} shared={shared} />
         </Band>
       </div>
     </Shell>

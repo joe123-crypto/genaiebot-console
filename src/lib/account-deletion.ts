@@ -3,7 +3,8 @@ import type { Operator } from "./auth-types";
 import { BotTeardownError, removeProvisionedBot, teardownUpstream } from "./bot-teardown";
 import { firebaseAdminAuth, firestoreAdmin } from "./firebase-admin";
 import { ProvisioningBusyError, beginDeletion } from "./provision-run";
-import { USERS_COLLECTION, forgetCachedWorkspaces, getWorkspace, type Workspace } from "./workspace";
+import { USERS_COLLECTION, forgetCachedWorkspaces, getWorkspace, readWorkspace, type Workspace } from "./workspace";
+import { memberOf } from "@/src/domains/workspace-access";
 import { deleteWorkspacePictures } from "./workspace-pictures";
 
 /**
@@ -39,6 +40,14 @@ import { deleteWorkspacePictures } from "./workspace-pictures";
  * The sign-in dies last on purpose. A failure part-way leaves the user able to
  * sign in and ask again, rather than locked out of a half-deleted workspace
  * only an operator could finish clearing.
+ *
+ * Someone who is not the owner of the workspace they are in is deleted from
+ * it, not with it: the workspace is other people's too. Their member entry
+ * goes instead of step 4, and the workspace they left to join it -- if it is
+ * still theirs and nobody else is in it -- goes through all of steps 1 to 4,
+ * so nothing of theirs is left behind. An owner's workspace goes as it always
+ * has; the people in it find it gone on their next request and are taken back
+ * to their own (`rehome`).
  */
 export class AccountDeletionError extends Error {
   constructor(detail = "Your account could not be deleted. Try again shortly.") {
@@ -79,23 +88,42 @@ async function removeOutsideData(workspace: Workspace): Promise<void> {
   }
 }
 
+/**
+ * The workspace a member left to join this one, when deleting them should take
+ * it too: it is still theirs, and nobody else is in it.
+ */
+export async function ownedLeftBehind(operator: Operator): Promise<Workspace | null> {
+  const user = await firestoreAdmin().collection(USERS_COLLECTION).doc(operator.uid).get();
+  const previous = user.get("previousWorkspaceId");
+  if (typeof previous !== "string") return null;
+  const workspace = await readWorkspace(previous);
+  return workspace && workspace.ownerUid === operator.uid && !workspace.members?.length ? workspace : null;
+}
+
 export async function deleteAccount(operator: Operator): Promise<void> {
   let workspace: Workspace | null;
+  let owned: Workspace[];
   try {
     workspace = await getWorkspace();
-  } catch {
+    if (!workspace) throw new AccountDeletionError("Sign in to continue.");
+    const owner = memberOf(workspace, operator.uid)?.role === "owner";
+    const behind = owner ? null : await ownedLeftBehind(operator);
+    owned = owner ? [workspace] : behind ? [behind] : [];
+  } catch (error) {
     // The registry could not be read, so which data is this user's is unknown.
     // Deleting the sign-in now would strand it, so nothing is deleted at all.
+    if (error instanceof AccountDeletionError) throw error;
     throw new AccountDeletionError();
   }
-  if (!workspace) throw new AccountDeletionError("Sign in to continue.");
+  const leaving = owned.includes(workspace) ? null : workspace;
 
-  await removeOutsideData(workspace);
+  for (const each of owned) await removeOutsideData(each);
 
   const db = firestoreAdmin();
   try {
     // One call for the document and every subcollection under it.
-    await db.recursiveDelete(db.collection("workspaces").doc(workspace.id));
+    for (const each of owned) await db.recursiveDelete(db.collection("workspaces").doc(each.id));
+    if (leaving) await leaveOnDeletion(operator, leaving);
     await db.collection(USERS_COLLECTION).doc(operator.uid).delete();
   } catch {
     forgetCachedWorkspaces();
@@ -114,4 +142,19 @@ export async function deleteAccount(operator: Operator): Promise<void> {
   // Per process: another instance can still serve its cached workspace for up
   // to the 30 seconds it caches, as it can after any other workspace change.
   forgetCachedWorkspaces();
+}
+
+/** A member's entry out of the shared workspace, which itself stays. */
+async function leaveOnDeletion(operator: Operator, workspace: Workspace): Promise<void> {
+  const db = firestoreAdmin();
+  const ref = db.collection("workspaces").doc(workspace.id);
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const members = snapshot.get("members");
+    if (!snapshot.exists || !members || typeof members !== "object" || !(operator.uid in members)) return;
+    const rest = { ...(members as Record<string, unknown>) };
+    delete rest[operator.uid];
+    // The whole map, rewritten: a uid is not a safe field path.
+    transaction.update(ref, { members: rest });
+  });
 }

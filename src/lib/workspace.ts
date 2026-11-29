@@ -161,6 +161,17 @@ function parseWorkspace(id: string, data: DocumentData | undefined): Workspace {
 }
 
 /**
+ * A workspace by id, straight from the registry, or null when there is none.
+ * For code that must look at a workspace other than the request's own -- the
+ * one someone left to join another -- and decides for itself whether it may.
+ */
+export async function readWorkspace(id: string): Promise<Workspace | null> {
+  if (!WORKSPACE_ID.test(id)) return null;
+  const snapshot = await firestoreAdmin().collection("workspaces").doc(id).get();
+  return snapshot.exists ? parseWorkspace(id, snapshot.data()) : null;
+}
+
+/**
  * A workspace made before onboarding existed has no status. One that already
  * has a bot was set up the old way and is left alone; one without is where a
  * new user would be, so it gets the wizard rather than an empty console.
