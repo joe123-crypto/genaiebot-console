@@ -261,8 +261,12 @@ async function show({ email }) {
   if (!pointer.exists) return `${email} (uid ${user.uid}) has no workspace yet`;
   const workspace = await db.collection("workspaces").doc(pointer.get("workspaceId")).get();
   const data = workspace.data() ?? {};
+  // Who else is in it, and whether this user is there by invite. Emails and
+  // roles only: access levels are on the console's Members page.
+  const members = Object.entries(data.members ?? {}).map(([uid, entry]) => ({ uid, email: entry?.email ?? null, role: entry?.role ?? "member" }));
   return JSON.stringify({ uid: user.uid, workspace: workspace.id, name: data.name, ownerUid: data.ownerUid,
-                          bot: data.bot ?? null }, null, 2);
+                          bot: data.bot ?? null, members, joined: pointer.get("joined") ?? null,
+                          previousWorkspaceId: pointer.get("previousWorkspaceId") ?? null }, null, 2);
 }
 
 async function link({ email, workspace }) {
