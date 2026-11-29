@@ -291,7 +291,8 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
           const account = data?.accounts.find((a) => a.id === id);
           const line = configured.get(id);
           const state = account ? connection(account, unavailable) : { label: 'Status unavailable', tone: '' };
-          const blocked = disabled || !account;
+          // Someone else's pairing attempt is theirs to finish: nothing here may disturb it.
+          const blocked = disabled || !account || Boolean(account.pairingBy);
           return (
             <article className="card" key={id} aria-label={`Account ${id}`}>
               <div className="card-head">
@@ -300,6 +301,8 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
               </div>
               <div className="card-pad account-card-body">
                 <div className="account-number">{account?.number ?? line?.number ?? 'Number available after linking'}</div>
+                {account?.linkedBy ? <p className="card-note account-linked-by">Linked by {account.linkedBy}</p> : null}
+                {account?.pairingBy ? <p className="card-note" role="status">{account.pairingBy} is linking this line right now.</p> : null}
                 <p className="card-note account-policy">{account ? `Automated replies ${account.repliesEnabled ? 'enabled' : 'disabled'} · ${account.enabled ? 'Account enabled' : 'Account disabled'}` : 'Live account configuration unavailable.'}</p>
                 <div className="account-stats">
                   <div><span className="stat-label">Groups</span><strong>{membershipError || !membership ? '—' : line?.groupCount ?? 0}</strong></div>

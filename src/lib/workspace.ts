@@ -68,7 +68,37 @@ export type Workspace = {
   /** Everyone but the owner. Absent on a Workspace built from anything but
    *  the registry, which is read as nobody else. */
   members?: Member[];
+  /** Who linked each WhatsApp line, and who started each pairing attempt
+   *  (`src/lib/line-registry`). Absent on a workspace that has recorded none. */
+  lines?: LineRegistry;
 };
+
+export type LineRegistry = {
+  linkedBy: Record<string, { uid: string; name: string }>;
+  sessions: Record<string, { uid: string; name: string; accountId: string; expiresAt: number }>;
+};
+
+const LINE_KEY = /^(?!__proto__$|constructor$|prototype$)[A-Za-z0-9_-]{1,64}$/;
+
+/** Anything unreadable is left out: a line with no record just names nobody. */
+export function parseLineRegistry(linkedBy: unknown, sessions: unknown): LineRegistry {
+  const text = (value: unknown) => (typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 120) : "");
+  const entries = (value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value as Record<string, unknown>) : [];
+  const registry: LineRegistry = { linkedBy: {}, sessions: {} };
+  for (const [id, raw] of entries(linkedBy)) {
+    const entry = raw as Record<string, unknown> | null;
+    if (LINE_KEY.test(id) && entry && typeof entry.uid === "string") registry.linkedBy[id] = { uid: entry.uid, name: text(entry.name) };
+  }
+  for (const [id, raw] of entries(sessions)) {
+    const entry = raw as Record<string, unknown> | null;
+    if (/^[a-f0-9-]{36}$/.test(id) && entry && typeof entry.uid === "string" && typeof entry.accountId === "string" &&
+        typeof entry.expiresAt === "number") {
+      registry.sessions[id] = { uid: entry.uid, name: text(entry.name), accountId: entry.accountId, expiresAt: entry.expiresAt };
+    }
+  }
+  return registry;
+}
 export type BotTarget = { baseUrl: string; token: string; workspaceId: string };
 
 /** The bot's own rule for a workspace id (`GENAIE_WORKSPACE_ID`). */
@@ -157,6 +187,7 @@ function parseWorkspace(id: string, data: DocumentData | undefined): Workspace {
     onboarding: onboardingOf(data.onboarding, Boolean(bot)),
     createdAt: registryDate(data.createdAt),
     members: parseMembers(data.members, data.ownerUid, registryDate),
+    lines: parseLineRegistry(data.lineLinkedBy, data.linkSessions),
   };
 }
 
