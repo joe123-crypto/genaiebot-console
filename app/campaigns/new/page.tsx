@@ -1,4 +1,6 @@
 import { requireOperator } from "@/src/lib/auth";
+import { mayWrite } from "@/src/lib/workspace-view";
+import { noWriteReason } from "@/src/domains/workspace-access";
 import { requireBot } from "@/src/lib/workspace";
 import Link from "next/link";
 import { Shell } from "@/app/_components/shell-wrapper";
@@ -16,6 +18,7 @@ export default async function NewCampaignPage() {
   try {
     const writes = await getCapabilities();
     let gate = canCreateInWorkspace(WRITES_ENABLED, writes, workspace.id);
+    if (gate.allowed && !await mayWrite("campaigns", workspace)) gate = { allowed: false, reason: noWriteReason("campaigns") };
     if (gate.allowed && !imageUploadConfigured()) gate = { allowed: false, reason: "Picture upload storage is not configured on the console." };
     return <Shell live><PageHead title="New campaign" subtitle="Create an advert and choose when and where it runs."
       actions={<Link prefetch={false} className="link" href="/campaigns">All campaigns</Link>} />

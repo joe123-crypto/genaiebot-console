@@ -55,12 +55,15 @@ function connection(account: WhatsAppAccount, unavailable: boolean) {
   return { label: account.running ? 'Connecting' : 'Disconnected', tone: 'pill-warning' };
 }
 
-export function AccountManager({ writesEnabled = false, configWrites = false }: {
+export function AccountManager({ writesEnabled = false, configWrites = false, memberReadOnly = false }: {
   /** Link, Unlink, Pause and Start: the gateway's account controls. */
   writesEnabled?: boolean;
   /** The line's configuration -- its number and the contact line -- which goes
    *  through the bot's config writer, gated separately on what it accepts. */
   configWrites?: boolean;
+  /** Off because of this person's access rather than the console's switch: the
+   *  page already says so, and the switch's banner would point at the wrong fix. */
+  memberReadOnly?: boolean;
 }) {
   const displayZone = useDisplayTimezone();
   const [data, setData] = useState<AccountsPayload | null>(null);
@@ -277,7 +280,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
         </span>
         <button className="account-button" disabled={!available || Boolean(busy)} onClick={() => { void refresh(); void refreshMembership(); }}><RefreshCw size={15} /> Refresh</button>
       </div>
-      {!writesEnabled ? <div className="banner">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</div> : null}
+      {!writesEnabled && !memberReadOnly ? <div className="banner">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</div> : null}
       {readError ? <div className="banner" role="alert">{readError}</div> : null}
       {actionError ? <div className="banner" role="alert">{actionError}</div> : null}
       {notice ? <p className="account-notice" role="status">{notice}</p> : null}

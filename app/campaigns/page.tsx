@@ -1,4 +1,6 @@
 import { requireOperator } from "@/src/lib/auth";
+import { mayWrite } from "@/src/lib/workspace-view";
+import { ReadOnlyNotice } from "@/app/_components/read-only-notice";
 import { hasBot, requireWorkspace } from "@/src/lib/workspace";
 import { NoBotYet } from "@/app/_components/no-bot-yet";
 import Link from "next/link";
@@ -22,6 +24,9 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
   let initialError: string | undefined;
   try { initial = await getLiveView("campaigns", campaignFilterQuery(filter)); }
   catch (error) { if (!(error instanceof BotUnavailableError)) throw error; initialError = error.detail; }
-  return <Shell live campaignsLayout><PageHead title="Campaigns" actions={<Link prefetch={false} className="btn btn-primary" href="/campaigns/new">New campaign</Link>} />
-    <LiveCampaigns initial={initial} initialError={initialError} filter={filter} writable={WRITES_ENABLED} /></Shell>;
+  const mayChange = await mayWrite("campaigns", workspace);
+  return <Shell live campaignsLayout><PageHead title="Campaigns" actions={mayChange
+    ? <Link prefetch={false} className="btn btn-primary" href="/campaigns/new">New campaign</Link> : undefined} />
+    <ReadOnlyNotice area="campaigns" />
+    <LiveCampaigns initial={initial} initialError={initialError} filter={filter} writable={WRITES_ENABLED && mayChange} /></Shell>;
 }
