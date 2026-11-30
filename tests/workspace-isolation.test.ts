@@ -23,7 +23,7 @@ vi.mock("@/src/lib/campaign-upload", async (original) => ({
   imageUploadConfigured: () => true, signCampaignUpload: vi.fn(async () => { throw new Error("signed an upload"); }),
 }));
 
-import { NoBotError, botTarget, getWorkspace, requireBot, requireWorkspace, type Workspace } from "@/src/lib/workspace";
+import { NoBotError, botTarget, getWorkspace, loadWorkspace, requireBot, requireWorkspace, type Workspace } from "@/src/lib/workspace";
 import { BotUnavailableError } from "@/src/lib/bot-errors";
 import { signCampaignUpload } from "@/src/lib/campaign-upload";
 
@@ -39,6 +39,7 @@ let current: Workspace;
 function as(workspace: Workspace) {
   current = workspace;
   vi.mocked(getWorkspace).mockImplementation(async () => current);
+  vi.mocked(loadWorkspace).mockImplementation(async () => current);
   vi.mocked(requireWorkspace).mockImplementation(async () => {
     if (current.onboarding === "pending") throw new Error("REDIRECT /onboarding");
     return current;
@@ -72,11 +73,15 @@ type Page = { default: (...args: unknown[]) => unknown };
 /** The pages in the nav: with no bot they show their own empty state. */
 const NAV_PAGES = ["../app/page.tsx", "../app/groups/page.tsx", "../app/campaigns/page.tsx",
   "../app/customer-bot/page.tsx", "../app/lines/page.tsx", "../app/settings/page.tsx", "../app/setup/page.tsx",
-  "../app/account/page.tsx"];
+  "../app/account/page.tsx",
+  // An invite link lands outside any workspace: it reads the invite and nothing else.
+  "../app/join/[token]/page.tsx",
+  // Who is in the workspace is the console's own registry, bot or no bot.
+  "../app/members/page.tsx"];
 
 describe("a new workspace is in onboarding", () => {
   for (const [path, load] of Object.entries(pages)) {
-    if (path.includes("/login/") || path.includes("/schedule/") || path.includes("/onboarding/")) continue;
+    if (path.includes("/login/") || path.includes("/schedule/") || path.includes("/onboarding/") || path.includes("/join/")) continue;
     it(`page ${path} sends it to the wizard first`, async () => {
       await expect((await load() as Page).default(props())).rejects.toThrow("REDIRECT /onboarding");
     });

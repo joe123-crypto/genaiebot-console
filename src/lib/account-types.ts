@@ -15,6 +15,12 @@ export type WhatsAppAccount = {
   startBlockedReason: string | null;
   hasError: boolean;
   pairingSessionId: string | null;
+  /** Added by the console, not the gateway: who in the workspace linked this
+   *  line, when the console recorded it. */
+  linkedBy?: string | null;
+  /** Set when someone else in the workspace has a pairing attempt open on this
+   *  line. Their session id is withheld, so their QR code cannot be fetched. */
+  pairingBy?: string | null;
 };
 export type AccountsPayload = { observedAt: string; accounts: WhatsAppAccount[] };
 export type LinkSession = {

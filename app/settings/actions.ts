@@ -1,6 +1,7 @@
 "use server";
 
 import { requireOperator, auditActor } from "@/src/lib/auth";
+import { writeDenial } from "@/src/lib/workspace-guard";
 
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
@@ -28,6 +29,7 @@ import { READ_ONLY_OUTCOME, failedWrite, type WriteOutcome } from "@/src/lib/wri
 export async function saveCapSettingsAction(draft: CapDraft, expected: Required<CapChange>): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "settings"); if (denied) return denied; }
   if (!draft || typeof draft !== "object" || typeof draft.enabled !== "boolean" ||
       typeof draft.rotation !== "boolean" ||
       typeof draft.defaultActivity !== "string" || !draft.bands || typeof draft.bands !== "object" ||

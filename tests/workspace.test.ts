@@ -11,6 +11,23 @@ vi.unmock("@/src/lib/workspace");
 
 type Doc = Record<string, unknown>;
 const store = new Map<string, Doc>();
+
+/** Firestore's update: dotted keys reach into maps, and FieldValue.delete() removes. */
+function applyUpdate(base: Doc | undefined, fields: Doc): Doc {
+  const next: Doc = structuredClone(base ?? {});
+  for (const [key, value] of Object.entries(fields)) {
+    const parts = key.split(".");
+    let target = next;
+    for (const part of parts.slice(0, -1)) {
+      if (!target[part] || typeof target[part] !== "object") target[part] = {};
+      target = target[part] as Doc;
+    }
+    const last = parts[parts.length - 1];
+    if (FieldValue.delete().isEqual(value as never)) delete target[last];
+    else target[last] = value;
+  }
+  return next;
+}
 let reads = 0;
 let failing = false;
 
@@ -25,7 +42,7 @@ function ref(path: string) {
     },
     async update(fields: Doc) {
       if (!store.has(path)) throw new Error("no document");
-      store.set(path, { ...store.get(path), ...fields });
+      store.set(path, applyUpdate(store.get(path), fields));
     },
   };
 }
@@ -41,7 +58,8 @@ const db = {
         staged.set(target.path, data);
       },
       update: (target: ReturnType<typeof ref>, data: Doc) => {
-        staged.set(target.path, { ...store.get(target.path), ...staged.get(target.path), ...data });
+        if (!store.has(target.path) && !staged.has(target.path)) throw new Error("no document");
+        staged.set(target.path, applyUpdate(staged.get(target.path) ?? store.get(target.path), data));
       },
     };
     const result = await fn(tx);
@@ -49,14 +67,16 @@ const db = {
     return result;
   },
 };
+import { FieldValue } from "firebase-admin/firestore";
 vi.mock("@/src/lib/firebase-admin", () => ({ firestoreAdmin: () => db }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn((to: string) => { throw new Error(`REDIRECT ${to}`); }) }));
 
 import { getOperator } from "@/src/lib/auth";
 import {
   NoBotError, WorkspaceUnavailableError, botTarget, deriveBotToken, finishOnboarding, forgetCachedWorkspaces,
-  getWorkspace, holdOnboardingOpen, requireBot, requireWorkspace,
+  getWorkspace, holdOnboardingOpen, loadWorkspace, rehome, requireBot, requireWorkspace,
 } from "@/src/lib/workspace";
+import { READ_ACCESS, memberOf } from "@/src/domains/workspace-access";
 
 const SECRET = "s".repeat(40);
 const ALICE = { uid: "uid-alice", email: "alice@example.com", name: "Alice" };
@@ -105,7 +125,7 @@ describe("getWorkspace", () => {
     as(ALICE);
     expect(await getWorkspace()).toEqual({ id: "wk-alice1", name: "Alice's", ownerUid: ALICE.uid,
                                            bot: { baseUrl: "https://alice-bot.example" }, onboarding: "done",
-                                           createdAt: null });
+                                           createdAt: null, members: [], lines: { linkedBy: {}, sessions: {} } });
     expect([...store.keys()].filter((key) => key.startsWith("workspaces/"))).toEqual(["workspaces/wk-alice1"]);
   });
 
@@ -244,5 +264,106 @@ describe("onboarding", () => {
     alice({ onboarding: { status: "skipped" } });
     await holdOnboardingOpen((await getWorkspace())!);
     expect(store.get("workspaces/wk-alice1")).toMatchObject({ onboarding: { status: "skipped" } });
+  });
+});
+
+describe("members", () => {
+  const CAROL = { uid: "uid-carol", email: "carol@example.com", name: "Carol" };
+  const aliceWorkspace = (members: Doc = {}) => {
+    store.set(`consoleUsers/${ALICE.uid}`, { workspaceId: "wk-alice1" });
+    store.set("workspaces/wk-alice1", { ownerUid: ALICE.uid, bot: { baseUrl: "https://alice-bot.example" }, members });
+  };
+  const bobJoined = (fields: Doc = {}) =>
+    store.set(`consoleUsers/${BOB.uid}`, { workspaceId: "wk-alice1", joined: { workspaceId: "wk-alice1" }, ...fields });
+
+  it("lets a member into the workspace they were added to, with their own access", async () => {
+    aliceWorkspace({ [BOB.uid]: { role: "member", email: BOB.email, name: BOB.name, access: READ_ACCESS } });
+    bobJoined();
+    as(BOB);
+    const workspace = await getWorkspace();
+    expect(workspace!.id).toBe("wk-alice1");
+    expect(memberOf(workspace!, BOB.uid)).toEqual({ role: "member", access: READ_ACCESS });
+    expect(memberOf(workspace!, ALICE.uid)?.role).toBe("owner");
+    // Both reach the same bot with the same derived token.
+    expect((await botTarget()).token).toBe(deriveBotToken("wk-alice1", SECRET));
+  });
+
+  it("still refuses, and never moves, a pointer that was not made by joining", async () => {
+    aliceWorkspace();
+    store.set(`consoleUsers/${BOB.uid}`, { workspaceId: "wk-alice1" });
+    as(BOB);
+    await expect(getWorkspace()).rejects.toBeInstanceOf(WorkspaceUnavailableError);
+    expect(store.get(`consoleUsers/${BOB.uid}`)).toEqual({ workspaceId: "wk-alice1" });
+    expect([...store.keys()].filter((key) => key.startsWith("workspaces/"))).toEqual(["workspaces/wk-alice1"]);
+  });
+
+  it("sends someone who was removed back to the workspace they left", async () => {
+    aliceWorkspace();
+    store.set("workspaces/wk-bobbb1", { ownerUid: BOB.uid, bot: null, onboarding: { status: "skipped" } });
+    bobJoined({ previousWorkspaceId: "wk-bobbb1" });
+    as(BOB);
+    expect((await getWorkspace())!.id).toBe("wk-bobbb1");
+    expect(store.get(`consoleUsers/${BOB.uid}`)).toMatchObject({ workspaceId: "wk-bobbb1", joined: null, previousWorkspaceId: null });
+  });
+
+  it("gives someone removed a new empty workspace when they left none behind", async () => {
+    aliceWorkspace();
+    bobJoined();
+    as(BOB);
+    const workspace = await getWorkspace();
+    expect(workspace).toMatchObject({ ownerUid: BOB.uid, bot: null, onboarding: "pending" });
+    expect(workspace!.id).not.toBe("wk-alice1");
+    // Asking again finds the same one: exactly one new workspace.
+    forgetCachedWorkspaces();
+    expect((await getWorkspace())!.id).toBe(workspace!.id);
+    expect([...store.keys()].filter((key) => key.startsWith("workspaces/"))).toHaveLength(2);
+  });
+
+  it("re-homes a member whose workspace was deleted", async () => {
+    bobJoined();
+    as(BOB);
+    expect((await getWorkspace())!.ownerUid).toBe(BOB.uid);
+  });
+
+  it("never returns someone to a workspace they no longer own", async () => {
+    aliceWorkspace();
+    store.set("workspaces/wk-carol1", { ownerUid: CAROL.uid, bot: null });
+    bobJoined({ previousWorkspaceId: "wk-carol1" });
+    as(BOB);
+    const workspace = await getWorkspace();
+    expect(workspace!.id).not.toBe("wk-carol1");
+    expect(workspace!.ownerUid).toBe(BOB.uid);
+  });
+
+  it("leaves a member who is still in the workspace where they are", async () => {
+    aliceWorkspace({ [BOB.uid]: { role: "member" } });
+    bobJoined();
+    expect(await rehome(BOB)).toBeNull();
+    expect(store.get(`consoleUsers/${BOB.uid}`)).toMatchObject({ workspaceId: "wk-alice1" });
+  });
+
+  it("takes a leaving member out of the map and home", async () => {
+    aliceWorkspace({ [BOB.uid]: { role: "member" }, [CAROL.uid]: { role: "member" } });
+    bobJoined();
+    const home = await rehome(BOB, { leaving: "wk-alice1" });
+    expect(home).not.toBe("wk-alice1");
+    expect(Object.keys(store.get("workspaces/wk-alice1")!.members as Doc)).toEqual([CAROL.uid]);
+    expect(store.get(`consoleUsers/${BOB.uid}`)).toMatchObject({ workspaceId: home });
+  });
+
+  it("never lets the owner leave their own workspace", async () => {
+    aliceWorkspace();
+    store.set(`consoleUsers/${ALICE.uid}`, { workspaceId: "wk-alice1", joined: { workspaceId: "wk-alice1" } });
+    expect(await rehome(ALICE, { leaving: "wk-alice1" })).toBeNull();
+  });
+
+  it("reads past the cache when asked to, so a removal is seen at once", async () => {
+    aliceWorkspace({ [BOB.uid]: { role: "member" } });
+    bobJoined();
+    as(BOB);
+    expect((await getWorkspace())!.id).toBe("wk-alice1");
+    store.set("workspaces/wk-alice1", { ...store.get("workspaces/wk-alice1"), members: {} });
+    expect((await loadWorkspace(BOB))!.id).toBe("wk-alice1");
+    expect((await loadWorkspace(BOB, { fresh: true }))!.id).not.toBe("wk-alice1");
   });
 });

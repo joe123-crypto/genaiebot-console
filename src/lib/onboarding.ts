@@ -4,6 +4,7 @@ import { requireOperator } from "./auth";
 import type { Operator } from "./auth-types";
 import { connectedAccounts } from "./account-client";
 import { botTarget, getWorkspace, hasBot, type Workspace } from "./workspace";
+import { canManageMembers, memberOf } from "@/src/domains/workspace-access";
 import { onboardingPath, onboardingStep, stepOpen, type OnboardingFacts, type OnboardingStep } from "@/src/domains/onboarding";
 
 /** What the wizard needs to know to place someone. One bot call at most. */
@@ -22,7 +23,9 @@ export async function requireOnboarding(step?: OnboardingStep): Promise<{ operat
   const operator = await requireOperator();
   const workspace = await getWorkspace();
   if (!workspace) redirect("/login");
-  if (workspace.onboarding !== "pending") redirect("/");
+  // Ended for good, or not this person's to run: a member who joined a
+  // workspace still being set up sees its pages, never its wizard.
+  if (workspace.onboarding !== "pending" || !canManageMembers(memberOf(workspace, operator.uid))) redirect("/");
   // The bot step needs nothing from the bot, so it makes no call.
   const facts = step === "bot" ? { hasBot: hasBot(workspace), connectedLines: null } : await onboardingFacts(workspace);
   if (!step) redirect(onboardingPath(onboardingStep(facts)));

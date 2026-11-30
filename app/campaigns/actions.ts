@@ -1,6 +1,7 @@
 "use server";
 
 import { requireOperator, auditActor } from "@/src/lib/auth";
+import { writeDenial } from "@/src/lib/workspace-guard";
 
 import { revalidatePath } from "next/cache";
 import { WRITES_ENABLED } from "@/src/config";
@@ -43,6 +44,7 @@ const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 export async function deleteCampaignAction(slug: string): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "campaigns"); if (denied) return denied; }
   if (typeof slug !== "string" || !SLUG.test(slug) || slug.length > 64 || slug === "new") {
     return { ok: false, detail: "No valid campaign was named." };
   }
@@ -76,6 +78,7 @@ export async function saveCaptionsAction(
 ): Promise<SaveCaptionsOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return { ok: false, detail: "The console is in read-only mode." };
+  { const denied = await writeDenial(operator, "campaigns"); if (denied) return denied; }
   if (typeof slug !== "string" || !SLUG.test(slug)) {
     return { ok: false, detail: "No valid campaign was named." };
   }
@@ -170,6 +173,7 @@ export async function applyCampaignGroupsAction(
 ): Promise<ApplyGroupsOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return { ok: false, done: [], detail: READ_ONLY_REASON };
+  { const denied = await writeDenial(operator, "campaigns"); if (denied) return { ...denied, done: [] }; }
   if (typeof slug !== "string" || !SLUG.test(slug)) {
     return { ok: false, done: [], detail: "No valid campaign was named." };
   }
@@ -259,6 +263,8 @@ export async function applyCampaignGroupsAction(
 export async function setCampaignEnabledAction(slug: string, enabled: boolean): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  // Pausing and resuming a campaign is a change to the timeline.
+  { const denied = await writeDenial(operator, "schedule"); if (denied) return denied; }
   if (typeof slug !== "string" || !SLUG.test(slug)) {
     return { ok: false, detail: "No valid campaign was named." };
   }

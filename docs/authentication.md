@@ -7,7 +7,8 @@ What it sees is **its own workspace and nothing else**. The existing
 
 ## Workspaces: whose data a request sees
 
-Each user owns one workspace, created on their first signed-in request. A
+Each user owns one workspace, created on their first signed-in request, or is a
+member of someone else's (see [Members](#members-sharing-a-workspace)). A
 workspace's data (groups, campaigns, lines, settings, pictures, audit) lives
 under `workspaces/{id}/` in Firestore. Its own bot deployment reads and writes
 that data, and the console reaches the bot at the address the workspace names.
@@ -15,17 +16,20 @@ The registry is two documents per user, in the `(default)` database:
 
 | Document | Fields |
 |---|---|
-| `consoleUsers/{uid}` | `email`, `workspaceId`, `createdAt` |
-| `workspaces/{id}` | `name`, `ownerUid`, `createdAt`, `bot: { baseUrl } \| null` |
+| `consoleUsers/{uid}` | `email`, `workspaceId`, `createdAt`, and for someone who joined by invite `joined: { workspaceId, at }`, `previousWorkspaceId` |
+| `workspaces/{id}` | `name`, `ownerUid`, `createdAt`, `bot: { baseUrl } \| null`, `members: { [uid]: { email, name, role, access, joinedAt, addedBy } }`, `lineLinkedBy`, `linkSessions` |
+| `workspaceInvites/{sha256(token)}` | `workspaceId`, `createdBy`, `createdByName`, `createdAt`, `expiresAt`, `role`, `access`, `usedBy?`, `usedAt?`, `revokedAt?` |
 
 The pointer is `consoleUsers`, not `users`. This Firebase project and its
 sign-in uids are shared with agent_genaie, which keeps its own profiles in a
 root `users/{uid}`. The console never reads or writes that collection.
 
-`src/lib/workspace.ts` is the only code that reads or creates these documents.
-It is also the only access rule (`canAccess`: the user owns the workspace).
-Teammates later mean a members list and a change to that one function. No data
-moves.
+`src/lib/workspace.ts` reads and creates these documents, and holds the only
+access rule (`canAccess`: the user owns the workspace or is in its `members`
+map). `src/lib/workspace-members.ts` makes invites and changes membership;
+`src/lib/line-registry.ts` records who linked each WhatsApp line. No workspace
+data moved for teammates: a workspace with no `members` map is its owner's
+alone, as before.
 
 - **No fallback bot.** No environment variable names a bot. A workspace whose
   `bot` is `null`, as every new sign-up's is, makes no bot call at all. Its
@@ -48,6 +52,50 @@ The `genaie-console-auth` service account needs **Cloud Datastore User** on the
 project, in addition to Firebase Authentication Admin, to create a first-time
 user's workspace. Registering, connecting and inspecting workspaces is done with
 `scripts/workspace-admin.mjs` (see [Provisioning a workspace's bot](provision-bot.md)).
+
+## Members: sharing a workspace
+
+Up to five people (`MAX_MEMBERS`, the owner included) can share a workspace, its
+bot, its WhatsApp lines, groups, campaigns and schedule. The rules are in
+`src/domains/workspace-access.ts`.
+
+- **Roles.** The *owner* is `ownerUid`, never an entry in `members`, so nothing
+  in the map can demote or replace them. *Admins* can change everything and
+  manage people. *Members* have a level per area -- campaigns, schedule,
+  groups, WhatsApp lines, customer bot, settings -- of `read` or `write`, picked
+  on the Members page from a preset (Viewer, Editor, Full access) or one area at
+  a time. Everyone in a workspace can read every area. Only the owner can make
+  or unmake admins, hand the workspace over, or delete it; making its bot is the
+  owner's or an admin's.
+- **Enforced on the server.** Every server action and API route that changes
+  something asks `src/lib/workspace-guard.ts` first, which reads the registry
+  past the 30-second cache, so a member whose access was just lowered or who was
+  removed cannot keep writing. `tests/member-access-coverage.test.ts` globs every
+  action and route as a read-only member, so a write added later without the
+  check fails. Pages only decide what is offered (`src/lib/workspace-view.ts`).
+- **Invite links.** An owner or admin makes a link at `/members`; it works once,
+  for seven days, and each open link holds a seat. Only the token's SHA-256 is
+  stored. `/join/<token>` shows the access offered and what happens to the
+  joiner's current workspace, and makes nothing until they accept.
+- **Joining replaces your workspace.** Accepting moves the joiner's pointer and
+  records `joined` and `previousWorkspaceId`. The workspace they leave is kept as
+  it is, its bot running. An owner whose workspace has other people in it must
+  hand it over or remove them before joining another.
+- **Leaving and removal.** A pointer moves without being asked only when it was
+  made by joining and its workspace no longer lists the user (they were removed,
+  or it was deleted): `rehome` takes them back to `previousWorkspaceId` if they
+  still own it, or to a new empty workspace. Every other pointer to a workspace
+  its user cannot access is still refused and left untouched.
+- **Account deletion.** A member deleting their account leaves the shared
+  workspace standing, and takes the workspace they left behind if it is still
+  theirs and nobody else is in it. An owner's deletion deletes the workspace as
+  before; its members are re-homed on their next request.
+- **WhatsApp lines.** A member who links their phone adds a line to the shared
+  bot; everyone sees it and its groups. The console records who linked each line
+  and who started each pairing attempt, and shows a pairing QR code only to the
+  person who started it.
+- **Attribution.** Every change still reaches the bot with the actor
+  `email (uid)` of the person who made it, so the bot's audit trail says who.
 
 ## Configured Firebase resources
 

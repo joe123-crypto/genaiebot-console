@@ -20,13 +20,28 @@ export const DELETE_ACCOUNT_BOT_NOTES: Record<Exclude<BotRemoval, "none">, strin
   manual: "Your bot was set up by hand, so it is not removed by this. It keeps running until an operator takes it down.",
 };
 
-export function DeleteAccountCard({ email, bot }: { email: string; bot: BotRemoval }) {
+/** Where the person stands in a workspace other people use too. */
+export type SharedStanding = {
+  role: "owner" | "admin" | "member";
+  /** Everyone else in the workspace. */
+  others: number;
+  workspaceName: string;
+  /** The workspace a member left to join this one, which goes with their account. */
+  leftBehind: { name: string; bot: BotRemoval } | null;
+};
+
+export function DeleteAccountCard({ email, bot, shared }: { email: string; bot: BotRemoval; shared?: SharedStanding }) {
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<{ detail: string } | null>(null);
   const [pending, setPending] = useState(false);
   const inputId = useId();
-  const note = bot === "none" ? null : DELETE_ACCOUNT_BOT_NOTES[bot];
+  const member = shared && shared.role !== "owner" ? shared : null;
+  const ownBot = member ? member.leftBehind?.bot ?? "none" : bot;
+  const note = ownBot === "none" ? null : DELETE_ACCOUNT_BOT_NOTES[ownBot];
+  const othersLose = shared?.role === "owner" && shared.others > 0
+    ? `${shared.others === 1 ? "One other person uses" : `${shared.others} other people use`} this workspace, and lose it too. To keep it for them, make one of them its owner on the Members page first.`
+    : null;
 
   // Typing the address is the pause. The button beside Cancel is one click
   // from unrecoverable, and a dialog alone is too cheap a gate for that.
@@ -57,14 +72,26 @@ export function DeleteAccountCard({ email, bot }: { email: string; bot: BotRemov
       <div className="setting-row">
         <div className="setting-label">
           <h3 className="setting-name" id="delete-account-title">Delete account</h3>
-          <span className="setting-hint">{DELETE_ACCOUNT_EXPLAINER}</span>
-          <ul className="settings-danger-list">
-            <li>Your groups, campaigns, schedule, lines and cap settings</li>
-            <li>The pictures stored for your campaigns</li>
-            {bot === "removed" ? <li>Your bot, and the WhatsApp connection it holds</li> : null}
-            <li>The workspace itself</li>
-            <li>Your sign-in to this console</li>
-          </ul>
+          {member ? <>
+            <span className="setting-hint">Deleting your account takes you out of {member.workspaceName}, which stays as it is for the
+              people in it. This cannot be undone.</span>
+            <ul className="settings-danger-list">
+              <li>Your place in {member.workspaceName}. What you made there stays with it.</li>
+              {member.leftBehind ? <li>Your own workspace, {member.leftBehind.name}, and everything in it</li> : null}
+              {member.leftBehind?.bot === "removed" ? <li>Its bot, and the WhatsApp connection it holds</li> : null}
+              <li>Your sign-in to this console</li>
+            </ul>
+          </> : <>
+            <span className="setting-hint">{DELETE_ACCOUNT_EXPLAINER}</span>
+            <ul className="settings-danger-list">
+              <li>Your groups, campaigns, schedule, lines and cap settings</li>
+              <li>The pictures stored for your campaigns</li>
+              {bot === "removed" ? <li>Your bot, and the WhatsApp connection it holds</li> : null}
+              <li>The workspace itself</li>
+              <li>Your sign-in to this console</li>
+            </ul>
+          </>}
+          {othersLose ? <span className="setting-hint">{othersLose}</span> : null}
           {note ? <span className="setting-hint">{note}</span> : null}
         </div>
         <div className="setting-control">
@@ -76,9 +103,11 @@ export function DeleteAccountCard({ email, bot }: { email: string; bot: BotRemov
         <ConfirmDialog title="Delete your account?" confirmLabel="Delete account" pendingLabel="Deleting…"
           danger confirmDisabled={!matches} pending={pending} error={error}
           onConfirm={remove} onClose={close}>
-          <p>{bot === "removed"
+          <p>{member ? `You leave ${member.workspaceName}${member.leftBehind ? `, your own workspace ${member.leftBehind.name} is deleted` : ""} and your sign-in is deleted. This cannot be undone.`
+            : bot === "removed"
             ? "Your workspace, everything in it, your bot and your sign-in are deleted. This cannot be undone."
             : "Your workspace, everything in it and your sign-in are deleted. This cannot be undone."}</p>
+          {othersLose ? <p>{othersLose}</p> : null}
           {note ? <p>{note}</p> : null}
           <div className="delete-account-confirm">
             <label className="modal-label" htmlFor={inputId}>Type <code>{email}</code> to confirm</label>

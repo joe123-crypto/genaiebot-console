@@ -1,4 +1,7 @@
 import { requireOperator } from "@/src/lib/auth";
+import { mayWrite } from "@/src/lib/workspace-view";
+import { ReadOnlyNotice } from "@/app/_components/read-only-notice";
+import { sidebarMeta } from "@/src/lib/workspace-view";
 import { hasBot, requireWorkspace } from "@/src/lib/workspace";
 import { Shell } from "@/app/_components/shell-wrapper";
 import { PageHead } from "@/app/_components/ui";
@@ -16,11 +19,13 @@ export default async function LinesPage() {
   if (!hasBot(workspace)) return <Shell><PageHead title="WhatsApp lines" subtitle="Connect WhatsApp accounts and control when each line runs." />
     <NoBotYet title="No WhatsApp lines yet">A line is a WhatsApp number your bot posts from, so it links to your bot. Create your
       bot first, then add your first line here.</NoBotYet></Shell>;
+  const mayChange = await mayWrite("lines", workspace);
   // Account controls must render even if the campaign/membership bridge stalls.
   // Both data sources load independently inside AccountManager.
   return (
-    <SessionBoundary uid={operator.uid}><ConsoleShell counts={{}} operator={{ name: operator.name, meta: operator.email }}>
-      <AccountManager writesEnabled={ACCOUNT_WRITES_ENABLED} configWrites={WRITES_ENABLED} />
+    <SessionBoundary uid={operator.uid}><ConsoleShell counts={{}} operator={{ name: operator.name, meta: await sidebarMeta(operator.email, workspace) }}>
+      <ReadOnlyNotice area="lines" />
+      <AccountManager writesEnabled={ACCOUNT_WRITES_ENABLED && mayChange} configWrites={WRITES_ENABLED && mayChange} memberReadOnly={!mayChange} />
     </ConsoleShell></SessionBoundary>
   );
 }

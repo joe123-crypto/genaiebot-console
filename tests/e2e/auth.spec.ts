@@ -8,7 +8,7 @@ function emulatorAdmin() {
   return getAuth(getApps().find(app => app.name === name) ?? initializeApp({ projectId: "demo-genaie-console" }, name));
 }
 
-async function signIn(page: Page, email = `console-${Date.now()}@example.com`) {
+async function signIn(page: Page, email = `console-${Date.now()}@example.com`, { console = true } = {}) {
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue with Google" }).click();
   const popup = await popupPromise;
@@ -24,6 +24,8 @@ async function signIn(page: Page, email = `console-${Date.now()}@example.com`) {
     await popup.locator("#sign-in").click();
   }
   await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
+  // An invite link lands outside the console frame: there is no sidebar to find.
+  if (!console) return email;
   await expect(page.getByRole("complementary")).toBeVisible();
   const menu = page.getByRole("button", { name: "Menu", exact: true });
   if (await menu.isVisible()) await menu.click();
@@ -134,4 +136,51 @@ test("deleting an account erases its workspace and its sign-in", async ({ page }
   await signIn(page, email);
   await page.goto("/setup");
   expect(await page.getByText(/^w[A-Za-z0-9_-]{16}$/).textContent()).not.toBe(workspace);
+});
+
+test("an invite link brings a second person in, and removing them sends them home", async ({ browser }) => {
+  const { getFirestore } = await import("firebase-admin/firestore");
+  const app = getApps().find(each => each.name === "genaie-auth-tests") ?? initializeApp({ projectId: "demo-genaie-console" }, "genaie-auth-tests");
+  const db = getFirestore(app);
+  const owner = await (await browser.newContext()).newPage();
+  const ownerEmail = await (async () => { await owner.goto("/members"); return signIn(owner, `owner-${Date.now()}@example.com`); })();
+  // The owner's new workspace is still in its wizard; end it, as skipping would.
+  const ownerUid = (await emulatorAdmin().getUserByEmail(ownerEmail)).uid;
+  const workspaceId = (await db.collection("consoleUsers").doc(ownerUid).get()).get("workspaceId");
+  await db.collection("workspaces").doc(workspaceId).update({ onboarding: { status: "skipped" } });
+  await owner.goto("/members");
+  await expect(owner.getByText("People (1 of 5)")).toBeVisible();
+  await owner.getByLabel("Preset").first().selectOption("viewer");
+  await owner.getByRole("button", { name: /Create invite link/ }).click();
+  const link = await owner.getByLabel("Invite link").inputValue();
+  expect(link).toMatch(/\/join\/[A-Za-z0-9_-]{43}$/);
+
+  const guest = await (await browser.newContext()).newPage();
+  await guest.goto(link);
+  const guestEmail = await signIn(guest, `guest-${Date.now()}@example.com`, { console: false });
+  await expect(guest).toHaveURL(/\/join\//);
+  await expect(guest.getByRole("heading", { name: /^Join / })).toBeVisible();
+  await expect(guest.getByText("Nothing: view only")).toBeVisible();
+  await guest.getByRole("button", { name: /^Join / }).click();
+  await expect(guest).toHaveURL("http://127.0.0.1:3100/");
+  await guest.goto("/members");
+  await expect(guest.getByText("People (2 of 5)")).toBeVisible();
+  await expect(guest.getByText(/^Member · /)).toBeVisible();
+  await expect(guest.getByText("Invite someone")).toHaveCount(0);
+  // A used link does not work twice.
+  const third = await (await browser.newContext()).newPage();
+  await third.goto(link); await signIn(third, `third-${Date.now()}@example.com`, { console: false });
+  await expect(third.getByRole("heading", { name: "Invite closed" })).toBeVisible();
+
+  await owner.reload();
+  await expect(owner.getByText("People (2 of 5)")).toBeVisible();
+  await owner.getByRole("button", { name: /Remove/ }).click();
+  await owner.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect(owner.getByText("People (1 of 5)")).toBeVisible();
+
+  // Their next request finds them gone and gives them a workspace of their own.
+  await guest.goto("/members");
+  await expect(guest).toHaveURL(/\/onboarding/);
+  const guestUid = (await emulatorAdmin().getUserByEmail(guestEmail)).uid;
+  expect((await db.collection("consoleUsers").doc(guestUid).get()).get("workspaceId")).not.toBe(workspaceId);
 });

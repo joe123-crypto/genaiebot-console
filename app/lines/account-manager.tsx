@@ -55,12 +55,15 @@ function connection(account: WhatsAppAccount, unavailable: boolean) {
   return { label: account.running ? 'Connecting' : 'Disconnected', tone: 'pill-warning' };
 }
 
-export function AccountManager({ writesEnabled = false, configWrites = false }: {
+export function AccountManager({ writesEnabled = false, configWrites = false, memberReadOnly = false }: {
   /** Link, Unlink, Pause and Start: the gateway's account controls. */
   writesEnabled?: boolean;
   /** The line's configuration -- its number and the contact line -- which goes
    *  through the bot's config writer, gated separately on what it accepts. */
   configWrites?: boolean;
+  /** Off because of this person's access rather than the console's switch: the
+   *  page already says so, and the switch's banner would point at the wrong fix. */
+  memberReadOnly?: boolean;
 }) {
   const displayZone = useDisplayTimezone();
   const [data, setData] = useState<AccountsPayload | null>(null);
@@ -277,7 +280,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
         </span>
         <button className="account-button" disabled={!available || Boolean(busy)} onClick={() => { void refresh(); void refreshMembership(); }}><RefreshCw size={15} /> Refresh</button>
       </div>
-      {!writesEnabled ? <div className="banner">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</div> : null}
+      {!writesEnabled && !memberReadOnly ? <div className="banner">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</div> : null}
       {readError ? <div className="banner" role="alert">{readError}</div> : null}
       {actionError ? <div className="banner" role="alert">{actionError}</div> : null}
       {notice ? <p className="account-notice" role="status">{notice}</p> : null}
@@ -288,7 +291,8 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
           const account = data?.accounts.find((a) => a.id === id);
           const line = configured.get(id);
           const state = account ? connection(account, unavailable) : { label: 'Status unavailable', tone: '' };
-          const blocked = disabled || !account;
+          // Someone else's pairing attempt is theirs to finish: nothing here may disturb it.
+          const blocked = disabled || !account || Boolean(account.pairingBy);
           return (
             <article className="card" key={id} aria-label={`Account ${id}`}>
               <div className="card-head">
@@ -297,6 +301,8 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
               </div>
               <div className="card-pad account-card-body">
                 <div className="account-number">{account?.number ?? line?.number ?? 'Number available after linking'}</div>
+                {account?.linkedBy ? <p className="card-note account-linked-by">Linked by {account.linkedBy}</p> : null}
+                {account?.pairingBy ? <p className="card-note" role="status">{account.pairingBy} is linking this line right now.</p> : null}
                 <p className="card-note account-policy">{account ? `Automated replies ${account.repliesEnabled ? 'enabled' : 'disabled'} · ${account.enabled ? 'Account enabled' : 'Account disabled'}` : 'Live account configuration unavailable.'}</p>
                 <div className="account-stats">
                   <div><span className="stat-label">Groups</span><strong>{membershipError || !membership ? '—' : line?.groupCount ?? 0}</strong></div>

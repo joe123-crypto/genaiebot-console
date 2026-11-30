@@ -1,4 +1,6 @@
 import { requireOperator } from "@/src/lib/auth";
+import { mayWrite } from "@/src/lib/workspace-view";
+import { ReadOnlyNotice } from "@/app/_components/read-only-notice";
 import { hasBot, requireWorkspace } from "@/src/lib/workspace";
 import { NoBotYet } from "@/app/_components/no-bot-yet";
 import { Shell } from "@/app/_components/shell-wrapper";
@@ -24,6 +26,8 @@ export default async function ScheduleHomePage() {
   // When the two differ, the day is still the bot's -- the clock is only ours.
   const day = zone === BOT_TIMEZONE ? `The campaign day in ${BOT_TIMEZONE}.`
     : `The campaign day, planned in ${BOT_TIMEZONE} and shown in ${zone}.`;
+  const writable = WRITES_ENABLED && await mayWrite("schedule", workspace);
   return <Shell live homeLayout><PageHead subtitle={`${day} Live updates every 30 seconds.`} />
-    <LiveScheduleView initial={initial} initialError={initialError} writable={WRITES_ENABLED} /></Shell>;
+    <ReadOnlyNotice area="schedule" />
+    <LiveScheduleView initial={initial} initialError={initialError} writable={writable} /></Shell>;
 }

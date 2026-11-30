@@ -9,6 +9,7 @@ import { requireOperator } from "@/src/lib/auth";
 import { SessionBoundary } from "./session-boundary";
 import { displayTimezone } from "@/src/lib/display-timezone";
 import { getWorkspace, hasBot } from "@/src/lib/workspace";
+import { sidebarMeta } from "@/src/lib/workspace-view";
 
 /**
  * Every page renders inside the same frame. The counts and attention card come
@@ -20,9 +21,9 @@ export async function Shell({ children, overview, summary, live, homeLayout, cam
   children: ReactNode; overview?: Overview; summary?: NavigationPayload; live?: boolean; homeLayout?: boolean; campaignsLayout?: boolean; groupsLayout?: boolean;
 }) {
   const user = await requireOperator();
-  const operator = { name: user.name, meta: user.email };
   const zone = await displayTimezone();
   const workspace = await getWorkspace().catch(() => null);
+  const operator = { name: user.name, meta: await sidebarMeta(user.email, workspace) };
   if (workspace && !hasBot(workspace)) {
     return <SessionBoundary uid={user.uid}><TimezoneProvider zone={zone}>
       <ConsoleShell counts={{}} attention={[{ label: "No bot yet", detail: "Set it up", href: "/setup" }]} operator={operator}

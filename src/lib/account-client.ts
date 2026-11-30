@@ -42,7 +42,9 @@ export async function accountRequest(route = '', body?: Record<string, unknown>,
     const detail = typeof error?.error === 'string' ? error.error : '';
     const message = response.status === 404 ? 'Account controls are unavailable or the pairing session expired. Update the gateway API or start Link again.' :
       response.status === 401 || response.status === 403 ? "Your bot rejected the console's credentials. Check its CONSOLE_API_TOKEN matches this workspace." :
-      detail || 'Account operation could not be confirmed. Refresh status before retrying.';
+      response.status === 409 && /account operation is in progress/i.test(detail)
+        ? 'Another WhatsApp line action is running on your bot, perhaps by someone else in your workspace. Refresh status and try again in a moment.'
+        : detail || 'Account operation could not be confirmed. Refresh status before retrying.';
     throw new AccountApiError([400, 404, 409, 502, 503, 504].includes(response.status) ? response.status : 502, message);
   }
   return value;

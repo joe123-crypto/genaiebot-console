@@ -1,6 +1,7 @@
 "use server";
 
 import { requireOperator, auditActor } from "@/src/lib/auth";
+import { writeDenial } from "@/src/lib/workspace-guard";
 
 import { ACCOUNT_WRITES_ENABLED } from "@/src/config";
 import { customerBotRepliesRequest, customerBotRequest } from "@/src/lib/customer-bot-client";
@@ -22,6 +23,7 @@ export async function checkCustomerBotAction() {
 export async function publishCustomerBotAction(draft: CustomerBotText, expectedRevision: string): Promise<PublishResult> {
   const operator = await requireOperator();
   if (!ACCOUNT_WRITES_ENABLED) return { kind: "error", detail: "The console is in read-only mode." };
+  { const denied = await writeDenial(operator, "customerBot"); if (denied) return { kind: "error", detail: denied.detail }; }
   if (!isCustomerBotText(draft) || !isCustomerBotRevision(expectedRevision)) {
     return { kind: "error", detail: "The draft or its live revision could not be read." };
   }
@@ -48,6 +50,7 @@ type RepliesResult =
 export async function setCustomerBotRepliesAction(mode: unknown): Promise<RepliesResult> {
   const operator = await requireOperator();
   if (!ACCOUNT_WRITES_ENABLED) return { kind: "error", detail: "The console is in read-only mode." };
+  { const denied = await writeDenial(operator, "customerBot"); if (denied) return { kind: "error", detail: denied.detail }; }
   if (!isCustomerBotReplyMode(mode)) return { kind: "error", detail: "Choose who the bot replies to." };
   const result = await customerBotRepliesRequest({ mode, actor: auditActor(operator) });
   if (result.kind !== "unknown") return result;

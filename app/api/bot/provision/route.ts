@@ -1,4 +1,5 @@
 import { apiOperator } from "@/src/lib/auth";
+import { apiManageDenial } from "@/src/lib/workspace-guard";
 import { BotConnectError } from "@/src/lib/bot-connect";
 import { BotUnavailableError } from "@/src/lib/bot-errors";
 import { provisioningEnabled, readProvisionState, startProvisioning } from "@/src/lib/bot-provisioning";
@@ -81,6 +82,9 @@ export async function POST(request: Request) {
     if (!body || Array.isArray(body) || typeof body !== "object" || Object.keys(body).length !== 0) {
       return json({ error: "Invalid setup request." }, 400);
     }
+    // Making a bot spends money on the workspace's behalf: the owner's or an admin's call.
+    const denied = await apiManageDenial(operator);
+    if (denied) return denied;
     const workspace = await target();
     if (workspace instanceof Response) return workspace;
     // A workspace from before onboarding keeps its wizard once the bot exists.

@@ -1,6 +1,7 @@
 "use server";
 
 import { requireOperator, auditActor } from "@/src/lib/auth";
+import { writeDenial } from "@/src/lib/workspace-guard";
 
 import { revalidatePath } from "next/cache";
 import { BOT_TIMEZONE, WRITES_ENABLED } from "@/src/config";
@@ -16,6 +17,7 @@ export type SaveScheduleOutcome = ({ ok: true } & ScheduleSaveResult) | Extract<
 export async function saveScheduleEntriesAction(input: ScheduleEntriesRequest): Promise<({ ok: true } & ScheduleEntriesResult) | { ok: false; detail: string; uncertain?: boolean }> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return { ok: false, detail: "The console is in read-only mode." };
+  { const denied = await writeDenial(operator, "schedule"); if (denied) return denied; }
   if (!validScheduleEntriesRequest(input) || input.timezone !== BOT_TIMEZONE) return { ok: false, detail: "Invalid schedule change. Reload and try again." };
   let attempted = false;
   try {
@@ -35,6 +37,7 @@ export async function saveScheduleEntriesAction(input: ScheduleEntriesRequest): 
 export async function saveScheduleAction(input: ScheduleRequest): Promise<SaveScheduleOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return { ok: false, detail: "The console is in read-only mode." };
+  { const denied = await writeDenial(operator, "schedule"); if (denied) return denied; }
   if (!input || typeof input !== "object" || typeof input.date !== "string" ||
       !/^\d{4}-\d{2}-\d{2}$/.test(input.date) || input.timezone !== BOT_TIMEZONE ||
       !Array.isArray(input.changes) || !input.changes.length || input.changes.length > 100 ||

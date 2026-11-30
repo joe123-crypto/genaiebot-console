@@ -1,4 +1,6 @@
 import { requireOperator } from "@/src/lib/auth";
+import { mayWrite } from "@/src/lib/workspace-view";
+import { ReadOnlyNotice } from "@/app/_components/read-only-notice";
 import { hasBot, requireWorkspace } from "@/src/lib/workspace";
 import { NoBotYet } from "@/app/_components/no-bot-yet";
 import { Shell } from "@/app/_components/shell-wrapper";
@@ -21,6 +23,8 @@ export default async function GroupsPage({ searchParams }: { searchParams: Promi
   let initialError: string | undefined;
   try { initial = await getLiveView("groups", groupFilterQuery(filter)); }
   catch (error) { if (!(error instanceof BotUnavailableError)) throw error; initialError = error.detail; }
+  const writable = WRITES_ENABLED && await mayWrite("groups", workspace);
   return <Shell live groupsLayout><PageHead title="Groups" subtitle="Live observations and campaign assignments." />
-    <LiveGroups initial={initial} initialError={initialError} filter={filter} writable={WRITES_ENABLED} /></Shell>;
+    <ReadOnlyNotice area="groups" />
+    <LiveGroups initial={initial} initialError={initialError} filter={filter} writable={writable} /></Shell>;
 }

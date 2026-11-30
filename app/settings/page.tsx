@@ -1,4 +1,6 @@
 import { requireOperator } from "@/src/lib/auth";
+import { mayWrite } from "@/src/lib/workspace-view";
+import { ReadOnlyNotice } from "@/app/_components/read-only-notice";
 import { hasBot, requireWorkspace } from "@/src/lib/workspace";
 import { NoBotYet } from "@/app/_components/no-bot-yet";
 import { Shell } from "@/app/_components/shell-wrapper";
@@ -43,7 +45,7 @@ export default async function SettingsPage() {
             <AppearanceForm theme={theme} />
           </Section>
         </SettingsGroup>
-        <SettingsGroup id="caps" title="Daily caps" description={CAPS_NOTE}>{caps}</SettingsGroup>
+        <SettingsGroup id="caps" title="Daily caps" description={CAPS_NOTE}><ReadOnlyNotice area="settings" />{caps}</SettingsGroup>
       </div>
     </Shell>
   );
@@ -60,14 +62,15 @@ export default async function SettingsPage() {
   if (!loaded.ok) return page(<BotError detail={loaded.detail} />, true);
 
   const { capSettings, writes } = loaded.overview;
+  const writable = WRITES_ENABLED && await mayWrite("settings", workspace);
   return page(capSettings ? (
     <CapSettingsForm
       settings={capSettings}
-      gate={canWrite(WRITES_ENABLED, writes, "settings", "caps_enabled", "activity", "bands")}
+      gate={canWrite(writable, writes, "settings", "caps_enabled", "activity", "bands")}
       /* Gated on its own: a bot that predates the rotation switch refuses
          the field by name, and that must disable one checkbox rather than
          the whole form. */
-      rotationGate={canWrite(WRITES_ENABLED, writes, "settings", "rotation_enabled")}
+      rotationGate={canWrite(writable, writes, "settings", "rotation_enabled")}
     />
   ) : (
     <Empty>This bot predates cap settings in the console. Deploy a newer genaebot to see and change them here.</Empty>
