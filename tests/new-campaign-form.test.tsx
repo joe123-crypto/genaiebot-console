@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NewCampaignForm } from "@/app/campaigns/_components/new-campaign-form";
 import { CAMPAIGN_DRAFT_KEY } from "@/src/lib/campaign-draft";
@@ -160,5 +160,45 @@ describe("choosing groups while a line is not posting", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select matching active groups" }));
     expect(box(/Market One/).checked).toBe(true);
     expect(box(/Market Two/).checked).toBe(false);
+  });
+
+  /** A draft keeps each group's jid, not its line. Reading a line's state off a
+   *  restored row means reading it off a guess, and the guess used to be
+   *  `default` -- a real line, whose disconnection then condemned every
+   *  restored group and offered to drop the lot. */
+  it("does not call a restored draft's groups unavailable over a line it never looked up", async () => {
+    sessionStorage.setItem(CAMPAIGN_DRAFT_KEY, JSON.stringify({ version: 1, groupNames: { "1@g.us": "Market One" }, draft: {
+      requestId: "12345678-1234-1234-1234-123456789abc", slug: "sale", name: "Sale", enabled: true, images: [],
+      schedule: { time: "10:00", timezone: "Africa/Harare", weekdays: [0, 1, 2, 3, 4, 5, 6] },
+      groups: [{ jid: "1@g.us" }] } }));
+    // `default` -- the id the restore used to invent -- is the one that is down.
+    const fetch = vi.fn(async (path: string) => Response.json(
+      path === "/api/account-membership"
+        ? { lines: [{ id: "default", groupCount: 1 }] }
+        : { observedAt: "now", accounts: [account("default", { connected: false, running: false })] }));
+    vi.stubGlobal("fetch", fetch);
+    render(<NewCampaignForm {...props} paginated />);
+
+    // This form prints no line of its own in paginated mode -- the chips carry a
+    // name only -- so the read itself is the anchor, flushed before asserting
+    // that it changed nothing here.
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/accounts", expect.objectContaining({ cache: "no-store" })));
+    await act(async () => {});
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove Market One" })).toBeTruthy();
+  });
+
+  it("still calls a selected group unavailable when its own line is disconnected", async () => {
+    // Market Two really is on `ads`, so this is a line that was looked up.
+    sessionStorage.setItem(CAMPAIGN_DRAFT_KEY, JSON.stringify({ version: 1, groupNames: { "2@g.us": "Market Two" }, draft: {
+      requestId: "12345678-1234-1234-1234-123456789abc", slug: "sale", name: "Sale", enabled: true, images: [],
+      schedule: { time: "10:00", timezone: "Africa/Harare", weekdays: [0, 1, 2, 3, 4, 5, 6] },
+      groups: [{ jid: "2@g.us" }] } }));
+    await form({ connected: false, running: false });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("2@g.us");
+    fireEvent.click(screen.getByRole("button", { name: "Remove unavailable groups" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

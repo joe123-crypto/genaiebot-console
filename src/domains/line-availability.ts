@@ -130,6 +130,10 @@ export function lineAvailabilities(
  *  phantom, or never read -- is `LINE_UNKNOWN`, which changes no screen. */
 export function groupLine(map: LineAvailabilityMap | null | undefined, account: string): LineAvailability {
   if (!map?.readable) return LINE_UNKNOWN;
+  // An empty account is a caller saying it does not know which line a group is
+  // on, not a line named "". A guessed id would borrow a real line's state, so
+  // this answers unknown and nothing is hidden or blocked on it.
+  if (!account) return LINE_UNKNOWN;
   return map.lines.get(account) ?? LINE_UNKNOWN;
 }
 

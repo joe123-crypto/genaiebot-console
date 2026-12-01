@@ -67,11 +67,13 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
     setName(draft.name); setEnabled(draft.enabled); setTime(draft.schedule.time); setTimezone(draft.schedule.timezone);
     setCadence(draft.schedule.weekdays.length === 7 ? "daily" : "weekdays"); setDays([...draft.schedule.weekdays]);
     setSelected(Object.fromEntries(draft.groups.map(({ jid, ...settings }) => [jid, settings])));
-    // `default` here is a placeholder for a line this restore cannot look up,
-    // not a claim about one. It is usually a real line's id, so nothing may
-    // read a line's state off these rows -- the chip list below shows a name
-    // only, and the picker and the checkbox list carry live accounts.
-    setPickedGroups(draft.groups.map(({ jid }) => ({ jid, name: groupNames[jid] ?? null, account: "default", status: "active" })));
+    // A draft keeps each group's jid, not its line, so this restore cannot say
+    // which line these are on: the empty account means exactly that. It used to
+    // say `default`, which is usually a real line, and `unavailable` below reads
+    // these rows in paginated mode -- so a disconnected `default` called every
+    // restored group unavailable and offered to drop the lot. Unknown now stays
+    // unknown, and nothing is hidden or removed on a line nobody looked up.
+    setPickedGroups(draft.groups.map(({ jid }) => ({ jid, name: groupNames[jid] ?? null, account: "", status: "active" })));
     void draftFiles().then((files) => setPictures(draft.images.flatMap((image) => {
       const file = files.get(image.key);
       if (!file) return [];
@@ -187,7 +189,7 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
         {sending ? ` Each run takes up to about ${Math.round(worstCaseRunSeconds(sending) / 60)} min; the bot gives it as long as its groups need.` : ""}</p>
         {paginated ? <><button type="button" className="btn" onClick={() => setPickerOpen(true)}>Add groups</button>
           {pickerOpen ? <PaginatedPicker kind="groups" exclude={Object.keys(selected)} lines={availability.map} close={() => setPickerOpen(false)} choose={rows => {
-            setPickedGroups(previous => [...previous, ...rows.map(row => ({ jid: row.id, name: row.name, account: row.account ?? "default", status: row.status ?? "active" }))]);
+            setPickedGroups(previous => [...previous, ...rows.map(row => ({ jid: row.id, name: row.name, account: row.account ?? "", status: row.status ?? "active" }))]);
             setSelected(previous => ({ ...previous, ...Object.fromEntries(rows.map(row => [row.id, {}])) })); setPickerOpen(false);
           }} /> : null}
           <div className="campaign-create-groups">{groups.filter(group => selected[group.jid]).map(group => <div key={group.jid}>{group.name || group.jid}
