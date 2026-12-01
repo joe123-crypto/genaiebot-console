@@ -12,6 +12,8 @@ import { draftFiles, keepDraftFiles } from "@/src/lib/campaign-files";
 import { worstCaseRunSeconds } from "@/src/lib/format";
 import type { Group, Tracking } from "@/src/lib/types";
 import type { WriteGate } from "@/src/lib/write-capabilities";
+import { useLineAvailability } from "@/app/_components/use-line-availability";
+import { groupLine, lineNote, lineWithheld } from "@/src/domains/line-availability";
 
 type GroupChoice = Pick<Group, "jid" | "name" | "account" | "status">;
 type Picture = { id: string; file: File; preview: string; uploaded?: CampaignImageUpload };
@@ -27,6 +29,9 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
   if (!loadError && lastGroups !== incomingGroups) setLastGroups(incomingGroups);
   const [pickedGroups, setPickedGroups] = useState<GroupChoice[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** Whether each line is posting, so a form cannot build a campaign toward
+   *  one that is disconnected. */
+  const availability = useLineAvailability();
   const groups = paginated ? pickedGroups : loadError ? lastGroups : incomingGroups;
   const router = useRouter();
   const [name, setName] = useState("");
@@ -62,6 +67,10 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
     setName(draft.name); setEnabled(draft.enabled); setTime(draft.schedule.time); setTimezone(draft.schedule.timezone);
     setCadence(draft.schedule.weekdays.length === 7 ? "daily" : "weekdays"); setDays([...draft.schedule.weekdays]);
     setSelected(Object.fromEntries(draft.groups.map(({ jid, ...settings }) => [jid, settings])));
+    // `default` here is a placeholder for a line this restore cannot look up,
+    // not a claim about one. It is usually a real line's id, so nothing may
+    // read a line's state off these rows -- the chip list below shows a name
+    // only, and the picker and the checkbox list carry live accounts.
     setPickedGroups(draft.groups.map(({ jid }) => ({ jid, name: groupNames[jid] ?? null, account: "default", status: "active" })));
     void draftFiles().then((files) => setPictures(draft.images.flatMap((image) => {
       const file = files.get(image.key);
@@ -76,7 +85,12 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
   const campaignDays = cadence === "daily" ? ALL_WEEKDAYS : days;
   const query = search.trim().toLowerCase();
   const matching = groups.filter((group) => `${group.name ?? "Unnamed group"} ${group.jid} ${group.account}`.toLowerCase().includes(query));
-  const unavailable = Object.keys(selected).filter((jid) => !groups.some((group) => group.jid === jid && group.status === "active"));
+  /** A group this campaign could post to. A disconnected line has nothing to
+   *  post through; a paused one is a deliberate stop that one click undoes, so
+   *  it stays pickable and only wears a note. */
+  const pickable = (group: GroupChoice) =>
+    group.status === "active" && !lineWithheld(groupLine(availability.map, group.account));
+  const unavailable = Object.keys(selected).filter((jid) => !groups.some((group) => group.jid === jid && pickable(group)));
   // A paused assignment sends nothing, so it does not lengthen the run.
   const sending = Object.values(selected).filter((settings) => !settings.paused).length;
   function pick(files: FileList | null) {
@@ -172,7 +186,7 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
       <section className="card card-pad"><h2 className="card-title">Groups</h2><p className="card-note">{requirements.groups ? null : "Optional. You can add groups later from the campaign's page. "}Each group uses its existing sending line. {Object.keys(selected).length} selected.
         {sending ? ` Each run takes up to about ${Math.round(worstCaseRunSeconds(sending) / 60)} min; the bot gives it as long as its groups need.` : ""}</p>
         {paginated ? <><button type="button" className="btn" onClick={() => setPickerOpen(true)}>Add groups</button>
-          {pickerOpen ? <PaginatedPicker kind="groups" exclude={Object.keys(selected)} close={() => setPickerOpen(false)} choose={rows => {
+          {pickerOpen ? <PaginatedPicker kind="groups" exclude={Object.keys(selected)} lines={availability.map} close={() => setPickerOpen(false)} choose={rows => {
             setPickedGroups(previous => [...previous, ...rows.map(row => ({ jid: row.id, name: row.name, account: row.account ?? "default", status: row.status ?? "active" }))]);
             setSelected(previous => ({ ...previous, ...Object.fromEntries(rows.map(row => [row.id, {}])) })); setPickerOpen(false);
           }} /> : null}
@@ -180,11 +194,11 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
             <button type="button" className="row-action" aria-label={`Remove ${group.name || group.jid}`} onClick={() => setSelected(previous => { const next = { ...previous }; delete next[group.jid]; return next; })}>Remove</button></div>)}</div>
         </> : <>
         <label className="modal-label" htmlFor="campaign-group-search">Search groups</label><input id="campaign-group-search" className="modal-input" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, group ID or line…" />
-        <div className="campaign-create-group-actions"><button className="btn" type="button" onClick={() => setSelected((current) => ({ ...current, ...Object.fromEntries(matching.filter((group) => group.status === "active").map((group) => [group.jid, current[group.jid] ?? {}])) }))}>Select matching active groups</button>
+        <div className="campaign-create-group-actions"><button className="btn" type="button" onClick={() => setSelected((current) => ({ ...current, ...Object.fromEntries(matching.filter(pickable).map((group) => [group.jid, current[group.jid] ?? {}])) }))}>Select matching active groups</button>
           <button className="btn" type="button" onClick={() => setSelected({})}>Clear selection</button></div>
         <div className="campaign-create-groups" role="group" aria-label="Campaign groups">{matching.map((group) => <label key={group.jid}>
-          <input type="checkbox" checked={Boolean(selected[group.jid])} disabled={group.status !== "active"} onChange={(event) => setSelected((current) => { const next = { ...current }; if (event.target.checked) next[group.jid] = {}; else delete next[group.jid]; return next; })} />
-          <span><strong>{group.name ?? "Unnamed group"}</strong><small>{group.jid} · {group.account}{group.status !== "active" ? ` · ${group.status}` : ""}</small></span></label>)}
+          <input type="checkbox" checked={Boolean(selected[group.jid])} disabled={!pickable(group)} onChange={(event) => setSelected((current) => { const next = { ...current }; if (event.target.checked) next[group.jid] = {}; else delete next[group.jid]; return next; })} />
+          <span><strong>{group.name ?? "Unnamed group"}</strong><small>{group.jid} · {group.account}{group.status !== "active" ? ` · ${group.status}` : ""}{lineNote(groupLine(availability.map, group.account)) ? ` · ${lineNote(groupLine(availability.map, group.account))}` : ""}</small></span></label>)}
           {!matching.length ? <p className="card-note">No groups match.</p> : null}</div>
         </>}
         {unavailable.length ? <p role="alert">Selected groups are unavailable: {unavailable.join(", ")} <button type="button" className="btn" onClick={() => setSelected((current) => Object.fromEntries(Object.entries(current).filter(([jid]) => !unavailable.includes(jid))))}>Remove unavailable groups</button></p> : null}

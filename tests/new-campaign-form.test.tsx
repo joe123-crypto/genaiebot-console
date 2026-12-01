@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NewCampaignForm } from "@/app/campaigns/_components/new-campaign-form";
 import { CAMPAIGN_DRAFT_KEY } from "@/src/lib/campaign-draft";
+import { resetLineAvailability } from "@/app/_components/use-line-availability";
 const mock = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn(), keep: vi.fn(), files: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mock.push, refresh: mock.refresh }) }));
 vi.mock("@/src/lib/campaign-files", () => ({ keepDraftFiles: mock.keep, draftFiles: mock.files, forgetDraftFiles: vi.fn() }));
@@ -18,8 +19,10 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:preview"); URL.revokeObjectURL = vi.fn();
   vi.stubGlobal("fetch", vi.fn());
   mock.files.mockResolvedValue(new Map());
+  // The gateway read is shared between screens, so it lives in a module store.
+  resetLineAvailability();
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetLineAvailability(); });
 function fill() {
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sale" } });
   fireEvent.change(screen.getByLabelText("Posting time"), { target: { value: "10:00" } });
@@ -51,8 +54,9 @@ describe("new campaign form", () => {
     expect(stashed().draft.captions).toBeUndefined();
     expect(stashed().draft.tracking).toBeUndefined();
     expect(stashed().groupNames).toEqual({ "1@g.us": "Market One", "2@g.us": "Market Two" });
-    // Nothing is sent from this step: the pictures are only kept locally.
-    expect(fetch).not.toHaveBeenCalled();
+    // Nothing is sent from this step: the pictures are only kept locally. The
+    // gateway's own line read is a different question and is allowed.
+    expect(vi.mocked(fetch).mock.calls.filter((call) => !String(call[0]).startsWith("/api/account"))).toHaveLength(0);
     expect([...mock.keep.mock.calls[0][0].keys()]).toEqual([stashed().draft.images[0].key]);
     expect(view.container.querySelector("fieldset")!.disabled).toBe(false);
   });
@@ -113,5 +117,48 @@ describe("new campaign form", () => {
     sessionStorage.setItem(CAMPAIGN_DRAFT_KEY, JSON.stringify({ version: 1, draft: { name: "Half a campaign" } }));
     render(<NewCampaignForm {...props} />);
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("");
+  });
+});
+
+/** A campaign can be built toward a line that is about to be started again,
+ *  but not toward one that is simply down. */
+describe("choosing groups while a line is not posting", () => {
+  const account = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, enabled: true, linked: true, running: true, connected: true, ...extra });
+
+  async function form(ads: Record<string, unknown>) {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => Response.json(
+      path === "/api/account-membership"
+        ? { lines: [{ id: "default", groupCount: 1 }, { id: "ads", groupCount: 2 }] }
+        : { observedAt: "now", accounts: [account("default"), account("ads", ads)] })));
+    render(<NewCampaignForm {...props} />);
+    await waitFor(() => expect(screen.getByLabelText(/Market Two/).closest("label")?.textContent)
+      .toContain("line"));
+  }
+
+  const box = (name: RegExp) => screen.getByLabelText(name) as HTMLInputElement;
+
+  it("will not tick a group whose line is disconnected, and says so beside it", async () => {
+    await form({ connected: false, running: false });
+    expect(box(/Market Two/).disabled).toBe(true);
+    expect(screen.getByLabelText(/Market Two/).closest("label")!.textContent).toContain("line disconnected");
+    // The connected line's group is untouched.
+    expect(box(/Market One/).disabled).toBe(false);
+  });
+
+  it("leaves a paused line's group tickable, flagged", async () => {
+    await form({ enabled: false, running: false, connected: false });
+    const paused = box(/Market Two/);
+    expect(paused.disabled).toBe(false);
+    expect(screen.getByLabelText(/Market Two/).closest("label")!.textContent).toContain("line paused");
+    fireEvent.click(paused);
+    expect(paused.checked).toBe(true);
+  });
+
+  it("skips a disconnected line when selecting everything that matches", async () => {
+    await form({ connected: false, running: false });
+    fireEvent.click(screen.getByRole("button", { name: "Select matching active groups" }));
+    expect(box(/Market One/).checked).toBe(true);
+    expect(box(/Market Two/).checked).toBe(false);
   });
 });

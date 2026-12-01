@@ -728,6 +728,27 @@ table.data tbody tr:hover { background: var(--surface-muted); }
 
 .cell-strong { font-weight: 600; }
 .cell-muted { color: var(--text-muted); }
+
+/* ------------------------------------------- a line that is not posting ----
+
+   A row whose WhatsApp line is paused or down. Muted, with an accent on the
+   edge so the table scans without reading every pill -- but the group's own
+   name keeps its weight, because the row is still the record of a group and
+   has to stay identifiable. Nothing here is colour alone: the pill beside the
+   line's id carries the words. */
+tr.row-line-off > td { color: var(--text-muted); }
+tr.row-line-off > td:first-child { box-shadow: inset 2px 0 0 var(--warning-border); }
+tr.row-line-off .cell-strong { color: var(--text); }
+
+/* Beside a line's id, in the line's own tone, so this and the Lines page
+   cannot disagree about how serious a thing is. */
+.line-pill { margin-left: 8px; }
+
+/* The reason a line's configured counts are not being delivered, on its card. */
+.line-off-note { color: var(--warning-ink); }
+
+/* Each stopped line gets its own sentence, wrapping as a unit. */
+.line-notice-item { display: inline-block; margin-right: 8px; }
 .cell-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px;
@@ -1299,6 +1320,10 @@ table.data tbody tr:hover { background: var(--surface-muted); }
    campaign's posting days under their label. */
 .campaign-group-option + .campaign-group-option,
 .campaign-group-option-row + .campaign-group-option-row { border-top: 1px solid var(--border); }
+/* Still offered, still tickable: a paused line is a deliberate stop that one
+   click undoes, so the row is dimmed rather than struck through -- `.tag-off`
+   already means "switched off" and this is not that. */
+.picker-option-off { opacity: 0.68; }
 .campaign-group-option:hover { background: var(--surface-muted); }
 /* The posting days for one chosen campaign, indented under its own row so the
    list still reads as a list of campaigns. */

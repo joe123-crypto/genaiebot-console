@@ -9,8 +9,9 @@ import type { DiscoveredGroup, GroupDiscovery } from "@/src/lib/types";
 import { DmcHeading, DmcValue, MemberValue } from "@/app/groups/_components/group-metrics";
 import { displayStamp } from "@/src/lib/timezone";
 import { BOT_TIMEZONE } from "@/src/config";
+import { groupLine, lineReason, lineStopped, type LineAvailabilityMap } from "@/src/domains/line-availability";
 
-export function DiscoveredGroups({ groups, discovery, addGate, removeGate, total, pagination, scrollRef, zone = BOT_TIMEZONE }: {
+export function DiscoveredGroups({ groups, discovery, addGate, removeGate, total, pagination, scrollRef, lines, zone = BOT_TIMEZONE }: {
   pagination?: ReactNode;
   scrollRef?: RefObject<HTMLDivElement | null>;
   groups?: DiscoveredGroup[];
@@ -18,6 +19,9 @@ export function DiscoveredGroups({ groups, discovery, addGate, removeGate, total
   addGate?: WriteGate;
   removeGate?: WriteGate;
   total?: number;
+  /** The gateway's view of each line, so an unassigned group's accounts read
+   *  the same as an assigned one's Line column. */
+  lines?: LineAvailabilityMap | null;
   zone?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -91,6 +95,10 @@ export function DiscoveredGroups({ groups, discovery, addGate, removeGate, total
                     account.status === "stale" ? "Observations are out of date; the account may be offline or in standby." :
                       "Discovery up to date."}
               {account.lastSuccessAt ? <> Last successful scan: <time dateTime={account.lastSuccessAt}>{displayStamp(account.lastSuccessAt, zone, "Unknown")}</time>.</> : null}
+              {/* Two systems, one sentence per account: the bot says what its
+                  scanning is doing, the gateway says whether the line posts. */}
+              {lineStopped(groupLine(lines, account.accountId))
+                ? <> {lineReason(account.accountId, groupLine(lines, account.accountId))}</> : null}
             </p>
           ))}
           <p>Last seen records an observation, not a guarantee that the bot is still a member.</p>
@@ -113,7 +121,19 @@ export function DiscoveredGroups({ groups, discovery, addGate, removeGate, total
                     <div className="cell-strong">{group.name || "Unnamed group"}</div>
                     <div className="cell-mono">{group.jid}</div>
                   </td>
-                  <td className="cell-muted">{group.accounts.map((account) => account.accountId).join(", ")}</td>
+                  {/* One plain list while every line is posting, which is the
+                      normal case and the markup this cell has always had. It
+                      only breaks into pieces when there is a pill to hang on
+                      one of them. */}
+                  <td className="cell-muted">
+                    {group.accounts.some((account) => lineStopped(groupLine(lines, account.accountId)))
+                      ? group.accounts.map((account, index) => {
+                        const line = groupLine(lines, account.accountId);
+                        return <span key={account.accountId}>{index > 0 ? ", " : ""}{account.accountId}{lineStopped(line) ? " " : ""}
+                          {lineStopped(line) ? <span className={`pill ${line.tone} line-pill`}>{line.label}</span> : null}</span>;
+                      })
+                      : group.accounts.map((account) => account.accountId).join(", ")}
+                  </td>
                   <td><DmcValue metrics={group.metrics} /></td>
                   <td><MemberValue metrics={group.metrics} zone={zone} /></td>
                   <td className="cell-muted"><time dateTime={group.lastSeenAt}>{displayStamp(group.lastSeenAt, zone, "Unknown")}</time></td>

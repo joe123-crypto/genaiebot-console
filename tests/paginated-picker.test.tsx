@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PaginatedPicker } from "@/app/_components/paginated-picker";
 import type { LiveFacets } from "@/src/lib/live-types";
+import type { LineAvailability } from "@/src/domains/line-availability";
 
 const campaigns: LiveFacets["campaigns"] = [
   { slug: "daily", name: "Daily", enabled: true },
@@ -149,5 +150,75 @@ describe("posting days in the campaign picker", () => {
     openPicker();
     fireEvent.click(await screen.findByRole("checkbox", { name: /Fruit Trees/ }));
     expect(screen.queryByRole("checkbox", { name: "Only on certain days" })).toBeNull();
+  });
+});
+
+/**
+ * This dialog exists to offer somewhere to post, so it is the one place a line
+ * that cannot post must not appear. A pause is different: an operator chose it
+ * and one click undoes it, so building a campaign toward it is legitimate.
+ */
+describe("groups whose WhatsApp line is not posting", () => {
+  const line = (standing: "paused" | "offline"): LineAvailability => standing === "paused"
+    ? { label: "Paused", tone: "pill-warning", standing }
+    : { label: "Disconnected", tone: "pill-warning", standing };
+  const lines = (ads: "paused" | "offline") => ({
+    readable: true,
+    observedAt: "now",
+    lines: new Map<string, LineAvailability>([
+      ["default", { label: "Connected", tone: "pill-success", standing: "posting" }],
+      ["ads", line(ads)],
+    ]),
+  });
+  const onDefault = { ...group("1@g.us", "Market", ["daily"]), account: "default" };
+  const onAds = group("2@g.us", "Advert Hub", ["daily"]);
+
+  function serve() {
+    vi.stubGlobal("fetch", vi.fn(async () => page([onDefault, onAds])));
+  }
+
+  function open(props: Partial<Parameters<typeof PaginatedPicker>[0]> = {}) {
+    serve();
+    const choose = vi.fn();
+    render(<PaginatedPicker kind="groups" close={vi.fn()} choose={choose} {...props} />);
+    return choose;
+  }
+
+  it("does not offer a group whose line is disconnected, and counts what it left out", async () => {
+    open({ lines: lines("offline") });
+    await screen.findByRole("checkbox", { name: /^Market · default/ });
+    expect(screen.queryByRole("checkbox", { name: /Advert Hub/ })).toBeNull();
+    expect(screen.getByText("One group loaded is not listed: its line is not connected.")).toBeDefined();
+  });
+
+  it("offers a paused line's group, flagged and still tickable", async () => {
+    const choose = open({ lines: lines("paused") });
+    const paused = await screen.findByRole("checkbox", { name: /^Advert Hub · ads · line paused/ });
+    expect((paused as HTMLInputElement).disabled).toBe(false);
+    expect(paused.closest(".campaign-group-option-row")?.className).toContain("picker-option-off");
+    expect(screen.queryByText(/not listed/)).toBeNull();
+
+    fireEvent.click(paused);
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 selected" }));
+    expect(choose).toHaveBeenCalledWith([{ id: "2@g.us", name: "Advert Hub", account: "ads", status: "active" }]);
+  });
+
+  it("keeps a group already ticked when its line goes down underneath it", async () => {
+    // Dropping it would shrink a selection in progress without saying so.
+    serve();
+    const view = render(<PaginatedPicker kind="groups" close={vi.fn()} choose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Advert Hub/ }));
+
+    view.rerender(<PaginatedPicker kind="groups" close={vi.fn()} choose={vi.fn()} lines={lines("offline")} />);
+    const kept = screen.getByRole("checkbox", { name: /^Advert Hub · ads · line disconnected/ }) as HTMLInputElement;
+    expect(kept.checked).toBe(true);
+    expect(screen.queryByText(/not listed/)).toBeNull();
+  });
+
+  it("offers everything while the gateway has not been read", async () => {
+    open({ lines: { readable: false, observedAt: null, lines: new Map() } });
+    await screen.findByRole("checkbox", { name: /^Market · default/ });
+    screen.getByRole("checkbox", { name: /^Advert Hub · ads\s*1 active campaign$/ });
+    expect(screen.queryByText(/not listed/)).toBeNull();
   });
 });

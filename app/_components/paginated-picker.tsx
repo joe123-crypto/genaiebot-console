@@ -8,6 +8,7 @@ import { ALL_WEEKDAYS } from "@/src/domains/campaign-days";
 import type { CampaignRow, Group } from "@/src/lib/live-types";
 import type { WriteGate } from "@/src/lib/write-capabilities";
 import type { WriteOutcome } from "@/src/lib/write-outcome";
+import { groupLine, lineNote, lineWithheld, type LineAvailabilityMap } from "@/src/domains/line-availability";
 /** `weekdays` is set only where the caller offers a schedule and the operator
  *  restricted this row: absent means "leave the posting days as they are". */
 export type PickerChoice = { id: string; name: string; account?: string; status?: Group["status"]; weekdays?: number[] };
@@ -19,11 +20,16 @@ function activeCampaignLabel(group: Group, enabledCampaigns: Set<string> | undef
   return plural(count, "active campaign");
 }
 
-export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, children }: {
+export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, lines, children }: {
   kind: "groups" | "campaigns"; exclude?: string[]; close: () => void;
   choose: (rows: PickerChoice[]) => void | Promise<WriteOutcome>;
   /** Offers posting days per chosen row. Absent leaves the dialog as it was. */
   schedule?: { gate: WriteGate };
+  /** Groups only: what the gateway says about each WhatsApp line. A dialog
+   *  whose whole purpose is offering somewhere to post must not offer a line
+   *  that is disconnected. Absent means "cannot tell", which offers everything,
+   *  exactly as this dialog always did. */
+  lines?: LineAvailabilityMap | null;
   children?: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -57,6 +63,15 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, c
     const choice: PickerChoice = { id: row.slug, name: row.name || row.slug };
     return { choice, campaignCountLabel: null };
   });
+  const offered = choices.filter(({ choice }) => !exclude.includes(choice.id));
+  /* A disconnected line has nothing to post through, so its groups are not
+     offered. One already ticked stays listed and marked: a selection must
+     never shrink from under the operator. A pause is deliberate and one click
+     undoes it, so a paused line's groups stay tickable -- assigning is
+     configuration, not sending. */
+  const listed = offered.filter(({ choice }) =>
+    !lineWithheld(groupLine(lines, choice.account ?? "")) || selected.has(choice.id));
+  const withheld = offered.length - listed.length;
   const selection = Array.from(selected.values()).filter(row => !exclude.includes(row.id));
   const offerDays = Boolean(schedule?.gate.allowed);
   // A row restricted to no day at all is not a restriction the bot accepts, so
@@ -106,9 +121,10 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, c
       <SyncNotice sync={data.page?.sync} error={data.error} />
       {schedule && !schedule.gate.allowed ? <p className="card-note">{schedule.gate.reason}</p> : null}
       <div className="campaign-group-options" role="group" aria-label={`Available ${kind}`} aria-busy={saving}>
-        {choices.filter(({ choice }) => !exclude.includes(choice.id)).map(({ choice: row, campaignCountLabel }) => {
+        {listed.map(({ choice: row, campaignCountLabel }) => {
           const chosen = selected.get(row.id);
-          return <div key={row.id} className="campaign-group-option-row" data-live-id={row.id}>
+          const note = lineNote(groupLine(lines, row.account ?? ""));
+          return <div key={row.id} className={`campaign-group-option-row${note ? " picker-option-off" : ""}`} data-live-id={row.id}>
             {/* The weekday boxes sit beside this label, never inside it: a day
                 ticked within the label would toggle the campaign itself. */}
             <label className="campaign-group-option">
@@ -121,7 +137,7 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, c
                   return next;
                 });
               }} />
-              <span>{row.name} {row.account ? `· ${row.account}` : ""}</span>
+              <span>{row.name} {row.account ? `· ${row.account}` : ""}{note ? ` · ${note}` : ""}</span>
               {campaignCountLabel ? <span className="pill picker-campaign-count">{campaignCountLabel}</span> : null}
             </label>
             {offerDays && chosen ? <div className="campaign-group-option-schedule">
@@ -143,6 +159,13 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, c
           </div>;
         })}
       </div>
+      {withheld > 0 ? (
+        /* Counted over the rows loaded and saying so: this dialog pages, so a
+           total belongs to the page's own banner, not here. */
+        <p className="card-note" role="status">{withheld === 1
+          ? "One group loaded is not listed: its line is not connected."
+          : `${withheld} of the groups loaded are not listed: their line is not connected.`}</p>
+      ) : null}
       <LoadMore next={data.page?.nextCursor} loading={data.loading} load={data.loadMore} />
       {error ? <div className="modal-error" role="alert">
         <p>{error.detail}</p>

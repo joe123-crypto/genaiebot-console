@@ -11,11 +11,18 @@ import type { LiveMetrics, LivePage } from "@/src/lib/live-types";
 import { SyncNotice, useLivePage } from "@/app/_components/live-page";
 import { liveFetch, LoadMore, useDebounced, useLivePoll, useVisibleIds } from "@/app/_components/use-live";
 import { useMobileLayout } from "@/app/_components/use-mobile-layout";
+import { useLineAvailability } from "@/app/_components/use-line-availability";
+import { StoppedLinesNotice } from "@/app/_components/line-notice";
 
 export function LiveGroups({ initial, initialError, filter: initialFilter, writable }: {
   initial: LivePage<Group> | null; initialError?: string; filter: GroupFilter; writable: boolean;
 }) {
   const displayZone = useDisplayTimezone();
+  const availability = useLineAvailability();
+  /* Component state, deliberately not in the URL: GROUP_FILTER_KEYS are sent
+     to the bot, whose index holds no line state, so a shared link carrying
+     this would show a different table than it promised. */
+  const [showHidden, setShowHidden] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const groupsScroll = useRef<HTMLDivElement>(null);
   const discoveryScroll = useRef<HTMLDivElement>(null);
@@ -49,17 +56,19 @@ export function LiveGroups({ initial, initialError, filter: initialFilter, writa
     lines: context?.accounts.map(line => line.id) ?? [], tiers: groups.page?.facets?.tiers ?? ["busy", "normal", "quiet"],
   };
   return <div ref={root} className="live-groups">
+    <StoppedLinesNotice state={availability} onShowHidden={showHidden ? undefined : () => setShowHidden(true)} />
     <SyncNotice sync={groups.page?.sync} error={groups.error} />
     <SyncNotice sync={discovery.page?.sync} error={discovery.error} />
     <DiscoveredGroups scrollRef={discoveryScroll}
       pagination={<LoadMore next={discovery.page?.nextCursor} loading={discovery.loading} load={discovery.loadMore} />} groups={discovery.rows.map(row => ({ ...row, metrics: metrics[row.jid] ?? row.metrics }))}
-      zone={displayZone} discovery={discovery.page?.discovery} total={discovery.page?.total}
+      zone={displayZone} discovery={discovery.page?.discovery} total={discovery.page?.total} lines={availability.map}
       addGate={writable ? canWrite(writable, context?.writes, "groups", "name", "source", "status", "promos", "daily_cap") : undefined}
       removeGate={writable ? canAct(writable, context?.actions, "removeDiscovery") : undefined} />
     <GroupsTable scrollRef={groupsScroll}
       pagination={<LoadMore next={groups.page?.nextCursor} loading={groups.loading} load={groups.loadMore} />} groups={groups.rows.map(row => ({ ...row, metrics: metrics[row.jid] ?? row.metrics }))}
       disabledPromos={groups.page?.disabledPromos ?? []} rotates={context?.capSettings?.rotation ?? true}
-      writesEnabled={writable} editing={editing}
+      writesEnabled={writable} editing={editing} lines={availability.map}
+      showHidden={showHidden} onShowHidden={() => setShowHidden(true)}
       campaigns={groups.page?.facets?.campaigns ?? []} campaignGate={canWrite(writable, context?.writes, "groups", "promos")}
       removeGate={canWrite(writable, context?.writes, "groups", "promos", "paused_promos", "weekly")}
       scheduleGate={canWrite(writable, context?.writes, "groups", "promos", "weekly")}

@@ -19,6 +19,9 @@ let failLink: boolean;
 let waitForUnlink: Promise<void> | null;
 let deferUnlink: boolean;
 let configApplying: boolean;
+/** Null leaves the membership read failing, which is this suite's default:
+ *  the account controls are deliberately independent of those counts. */
+let groupCount: number | null;
 const payload = () => ({ observedAt: '2026-11-06T00:00:00Z', accounts });
 const mutations = () => calls.filter((call) => call.method === 'POST').map((call) => call.url);
 const confirmRelink = () => fireEvent.click(screen.getByRole('button', { name: 'Replace login and show QR' }));
@@ -29,7 +32,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   accounts = [{ ...account }]; calls = []; failRead = false; scans = false; pairingBusy = false;
   pairingAccount = 'sales'; failUnlink = false; failLink = false; waitForUnlink = null;
-  deferUnlink = false; configApplying = false;
+  deferUnlink = false; configApplying = false; groupCount = null;
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
@@ -37,7 +40,10 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const url = String(input); const method = init.method ?? 'GET'; calls.push({ url, method });
     let data: unknown = payload(); let status = 200;
-    if (url === '/api/account-membership') { status = 503; data = { error: 'membership failed' }; }
+    if (url === '/api/account-membership') {
+      if (groupCount === null) { status = 503; data = { error: 'membership failed' }; }
+      else data = { lines: [{ id: 'ads', number: '+263123456789', isContact: false, groupCount, advertisingCount: groupCount, campaignCount: 0, promos: [] }] };
+    }
     else if (url.includes('/link-sessions/') && pairingBusy) { status = 409; data = { error: 'Another operation is in progress.' }; }
     else if (url.includes('/link-sessions/')) {
       if (scans) accounts = accounts.map((entry) => entry.id === pairingAccount
@@ -356,5 +362,57 @@ describe('WhatsApp account management', () => {
     scans = true; await advance(2000);
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.getByText('WhatsApp linked and the account is active.')).toBeTruthy();
+  });
+});
+
+/**
+ * The card used to hedge -- "deliveries depend on connection and account
+ * state" -- which left the operator to work out for themselves that a line's
+ * configured groups were getting nothing. The page knows; it should say.
+ */
+describe('what a line that is not posting does to its groups', () => {
+  async function card(fields: Partial<WhatsAppAccount>, count: number | null = 3) {
+    groupCount = count;
+    accounts = [{ ...account, ...fields }];
+    render(createElement(AccountManager, { writesEnabled: true }));
+    await settle();
+    await advance(60_000);
+    await settle();
+    return screen.getByLabelText('Account ads');
+  }
+
+  it('says how many groups a paused line is starving, and how to fix it', async () => {
+    const paused = await card({ enabled: false, running: false, connected: false });
+    expect(within(paused).getByText('Paused')).toBeDefined();
+    expect(within(paused).getByText(/Not posting: 3 groups on this line get nothing until it is started\./)).toBeDefined();
+  });
+
+  it('asks for a link rather than a start when there is no login', async () => {
+    const unlinked = await card({ linked: false });
+    expect(within(unlinked).getByText(/Not posting: 3 groups on this line get nothing until it is linked\./)).toBeDefined();
+  });
+
+  it('counts one group as one', async () => {
+    const paused = await card({ enabled: false, running: false, connected: false }, 1);
+    expect(within(paused).getByText(/Not posting: 1 group on this line gets nothing until it is started\./)).toBeDefined();
+  });
+
+  it('claims nothing about deliveries for a connected line', async () => {
+    const live = await card({});
+    expect(within(live).getByText('Counts show configured assignments.')).toBeDefined();
+    expect(within(live).queryByText(/Not posting/)).toBeNull();
+  });
+
+  it('keeps the old hedge when the gateway cannot say', async () => {
+    // Honest exactly when nothing can be told, which is the one case where
+    // naming a consequence would be a guess.
+    const unknown = await card({ connected: null });
+    expect(within(unknown).getByText('Counts show configured assignments; deliveries depend on connection and account state.')).toBeDefined();
+  });
+
+  it('claims no count while the counts themselves are unavailable', async () => {
+    const paused = await card({ enabled: false, running: false, connected: false }, null);
+    expect(within(paused).queryByText(/Not posting/)).toBeNull();
+    expect(within(paused).getByText('Counts show configured assignments.')).toBeDefined();
   });
 });
