@@ -10,6 +10,7 @@ import type { Group, Overview } from "@/src/lib/types";
 export * from "@/src/domains/schedule";
 export * from "@/src/domains/group-filter";
 export * from "@/src/domains/campaign-filter";
+export * from "@/src/domains/line-availability";
 
 /** Deduped so the layout and the page it wraps share one read per request. */
 export const loadOverview = cache(async (): Promise<

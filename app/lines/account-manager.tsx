@@ -6,13 +6,14 @@ import { Link2, Pause, Play, Plus, RefreshCw, Unplug, X } from 'lucide-react';
 import { PageHead } from '@/app/_components/ui';
 import { ACCOUNT_ID, type AccountsPayload, type LinkSession, type WhatsAppAccount } from '@/src/lib/account-types';
 import type { LineSummary } from '@/src/domains/console';
-import { campaignTitle } from '@/src/lib/format';
+import { campaignTitle, plural } from '@/src/lib/format';
 import { displayStamp } from '@/src/lib/timezone';
 import { useDisplayTimezone } from '@/app/_components/timezone-context';
 import { ConfirmDialog } from '@/app/_components/confirm-dialog';
 import { usePolling } from '@/app/_components/use-polling';
 import { createLineAction, setContactLineAction, syncLineNumberAction } from '@/app/lines/actions';
 import { FIRST_LINE_ID, lineRows, linkedNumberChange } from '@/src/domains/line-edit';
+import { LINE_UNKNOWN, lineAvailability, lineStopped } from '@/src/domains/line-availability';
 import { canCreateLine, canWrite } from '@/src/lib/write-capabilities';
 import type { WriteCapabilities } from '@/src/lib/types';
 
@@ -43,16 +44,6 @@ function Modal({ title, children, close }: { title: string; children: ReactNode;
       {children}
     </dialog>
   );
-}
-
-function connection(account: WhatsAppAccount, unavailable: boolean) {
-  if (unavailable) return { label: 'Status unavailable', tone: '' };
-  if (account.linked === false) return { label: 'Unlinked', tone: 'pill-warning' };
-  if (!account.enabled && account.running === false) return { label: 'Paused', tone: 'pill-warning' };
-  if (!account.enabled) return { label: 'Pausing…', tone: 'pill-warning' };
-  if (account.connected === null) return { label: 'Status unavailable', tone: '' };
-  if (account.connected) return { label: 'Connected', tone: 'pill-success' };
-  return { label: account.running ? 'Connecting' : 'Disconnected', tone: 'pill-warning' };
 }
 
 export function AccountManager({ writesEnabled = false, configWrites = false, memberReadOnly = false }: {
@@ -290,7 +281,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
         {ids.map((id) => {
           const account = data?.accounts.find((a) => a.id === id);
           const line = configured.get(id);
-          const state = account ? connection(account, unavailable) : { label: 'Status unavailable', tone: '' };
+          const state = account ? lineAvailability(account, unavailable) : LINE_UNKNOWN;
           // Someone else's pairing attempt is theirs to finish: nothing here may disturb it.
           const blocked = disabled || !account || Boolean(account.pairingBy);
           return (
@@ -310,7 +301,19 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
                   <div><span className="stat-label">Campaigns</span><strong>{membershipError || !membership ? '—' : line?.campaignCount ?? 0}</strong></div>
                 </div>
                 {line?.promos.length ? <div className="tag-row">{line.promos.map((promo) => <span className={`tag${promo.off ? ' tag-off' : ''}`} key={promo.slug}>{campaignTitle(promo.slug)} · {promo.count}</span>)}</div> : null}
-                <p className="card-note">Counts show configured assignments; deliveries depend on connection and account state.</p>
+                {/* The counts above are configuration. Whether anything is reaching
+                    them is this line's own standing -- and this page is where it is
+                    fixed, so the sentence says which way. "Cannot tell" keeps the old
+                    wording, which is honest exactly when nothing can be told. */}
+                {(() => {
+                  const counted = !membershipError && membership ? line?.groupCount ?? 0 : null;
+                  if (lineStopped(state) && counted) return <p className="card-note line-off-note">
+                    Not posting: {plural(counted, 'group')} on this line {counted === 1 ? 'gets' : 'get'} nothing
+                    until it is {state.standing === 'unlinked' ? 'linked' : 'started'}.
+                  </p>;
+                  if (state.standing === 'unknown') return <p className="card-note">Counts show configured assignments; deliveries depend on connection and account state.</p>;
+                  return <p className="card-note">Counts show configured assignments.</p>;
+                })()}
                 {account?.startBlockedReason ? <p className="card-note">{account.startBlockedReason}</p> : null}
                 {configWrites && !line && account?.linked === true && account.number ? (
                   <div className="account-config">

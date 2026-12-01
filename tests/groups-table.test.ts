@@ -43,7 +43,7 @@ const metrics: GroupMetrics = {
   memberCountObservedAt: "2026-11-09T11:00:00.000Z",
 };
 
-function mount(overrides: Partial<typeof props> = {}) {
+function mount(overrides: Partial<Parameters<typeof GroupsTable>[0]> = {}) {
   return render(createElement(GroupsTable, { ...props, ...overrides }));
 }
 
@@ -540,4 +540,88 @@ it("returns to the first result after filters change, but preserves position on 
   expect(scrollRef.current!.scrollTop).toBe(500);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Market" } });
   expect(scrollRef.current!.scrollTop).toBe(0);
+});
+
+/**
+ * A group's own status comes from the bot; whether its line is posting comes
+ * from the gateway. The table used to show only the first, so every group on a
+ * paused or dead line still read Active and still offered a tick box.
+ */
+describe("a group whose WhatsApp line is not posting", () => {
+  const map = (standing: "paused" | "offline") => ({
+    readable: true,
+    observedAt: "now",
+    lines: new Map([["ads", standing === "paused"
+      ? { label: "Paused", tone: "pill-warning", standing: "paused" as const }
+      : { label: "Disconnected", tone: "pill-warning", standing: "offline" as const }]]),
+  });
+  const assignable = {
+    writesEnabled: true, campaignGate: { allowed: true as const },
+    remote: { onFilter: () => {}, total: 3, lines: [], campaigns: [], tiers: [] },
+  };
+  const addButton = (label: string) =>
+    screen.getByRole("button", { name: `Add campaign to ${label}` }) as HTMLButtonElement;
+
+  it("holds a disconnected line's groups back, and says how many without claiming a total", () => {
+    mount({ lines: map("offline") });
+    // Both ads rows are gone; the default line's row is untouched.
+    expect(names()).toEqual(["Harare Market"]);
+    expect(screen.getByText("2 of the groups loaded are hidden: their line is not connected.")).toBeDefined();
+    // The server's own count is never recomputed from what is on screen.
+    expect(screen.getByText("Showing 1 of 3 groups")).toBeDefined();
+  });
+
+  it("offers to list them", () => {
+    const shown = vi.fn();
+    mount({ lines: map("offline"), onShowHidden: shown });
+    fireEvent.click(screen.getByRole("button", { name: "Show them" }));
+    expect(shown).toHaveBeenCalled();
+  });
+
+  it("lists them on request, marked with the line's own pill", () => {
+    mount({ lines: map("offline"), showHidden: true });
+    expect(names()).toEqual(["Held Back", "Harare Market", "Unnamed group"]);
+    const marked = rows().filter((row) => row.className.includes("row-line-off"));
+    expect(marked).toHaveLength(2);
+    expect(within(marked[0]).getByText("Disconnected").className).toContain("line-pill");
+    // The bot's own claim about the group is left exactly as it was.
+    expect(within(marked[0]).getByText("On hold")).toBeDefined();
+  });
+
+  it("will not let a disconnected line's group be put into a campaign", () => {
+    mount({ ...assignable, lines: map("offline"), showHidden: true });
+    expect(addButton("Harare Market").disabled).toBe(false);
+    const dead = addButton("120363222");
+    expect(dead.disabled).toBe(true);
+    expect(dead.title).toBe("ads is disconnected, so nothing posts from it. Relink it on WhatsApp lines.");
+    // Nothing to tick either: a selection could only build toward a dead line.
+    expect(screen.queryByRole("checkbox", { name: /Select 120363222/ })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /Select Harare Market/ })).toBeDefined();
+  });
+
+  it("keeps a paused line's groups listed, marked, and still assignable", () => {
+    // A pause is deliberate and one click on the Lines page undoes it, so a
+    // campaign may still be built toward it. Nothing is hidden.
+    mount({ ...assignable, lines: map("paused") });
+    expect(names()).toEqual(["Harare Market", "Unnamed group", "Held Back"]);
+    expect(screen.queryByText(/groups loaded are hidden/)).toBeNull();
+    expect(screen.getAllByText("Paused").every((pill) => pill.className.includes("line-pill"))).toBe(true);
+    expect(addButton("120363222").disabled).toBe(false);
+    expect(screen.getByRole("checkbox", { name: /Select 120363222/ })).toBeDefined();
+  });
+
+  it("leaves everything alone when the gateway has not been read", () => {
+    for (const lines of [undefined, null, { readable: false, observedAt: null, lines: new Map() }]) {
+      mount({ ...assignable, lines });
+      expect(names()).toEqual(["Harare Market", "Unnamed group", "Held Back"]);
+      expect(screen.queryByText(/groups loaded are hidden/)).toBeNull();
+      expect(addButton("120363222").disabled).toBe(false);
+      cleanup();
+    }
+  });
+
+  it("says why the table is empty when a fault emptied it", () => {
+    mount({ groups: [nameless], lines: map("offline") });
+    expect(screen.getByText("Every group here is on a line that is not connected.")).toBeDefined();
+  });
 });
