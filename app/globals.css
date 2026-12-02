@@ -1575,9 +1575,9 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   margin-bottom: 18px;
 }
 
-/* The overlap card and the counts share a row when there is room. */
+/* The warning stack and the counts share a row when there is room. */
 .schedule-summary { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: stretch; gap: 16px; margin-bottom: 18px; }
-.schedule-summary > .banner { flex: 1 1 380px; margin-bottom: 0; min-width: 0; }
+.schedule-summary > :is(.banner, .card-stack) { flex: 1 1 380px; margin-bottom: 0; min-width: 0; }
 .banner-ok { border-color: var(--success-border); background: var(--success-soft); color: var(--success-ink); }
 /* Something that stops a thing working without being an error: a campaign
    with no cron, a draft that went stale under the operator. */
@@ -1611,6 +1611,35 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   background: var(--danger-soft);
 }
 
+/* Warnings squared up like a deck: the card in front whole, the ones behind
+   showing only their bottom edges. Every card shares one grid cell, so the
+   deck is as tall as its tallest card and paging never moves the timeline. */
+.card-stack { --stack-edge: 9px; --stack-edges: 0; display: grid; min-width: 0; padding-bottom: calc(var(--stack-edge) * var(--stack-edges)); }
+.card-stack[data-edges="1"] { --stack-edges: 1; }
+.card-stack[data-edges="2"] { --stack-edges: 2; }
+.card-stack-item { grid-area: 1 / 1; display: grid; min-width: 0; z-index: 4; transform-origin: 50% 100%; transition: transform .18s ease, opacity .18s ease; }
+.card-stack-face { display: grid; min-width: 0; }
+.card-stack-face > .banner { margin: 0; min-width: 0; }
+.card-stack[data-edges] > .card-stack-item > .card-stack-face > .banner { box-shadow: 0 1px 3px rgb(0 0 0 / .1); }
+.card-stack-item[data-depth="1"] { z-index: 3; transform: translateY(var(--stack-edge)) scale(.97); filter: brightness(.97); }
+.card-stack-item[data-depth="2"] { z-index: 2; transform: translateY(calc(var(--stack-edge) * 2)) scale(.94); filter: brightness(.94); }
+.card-stack-item[data-depth="3"] { z-index: 1; transform: translateY(calc(var(--stack-edge) * 2)) scale(.94); opacity: 0; pointer-events: none; }
+/* A card behind keeps its colour and border, so its edge says what it is, but
+   none of its words: they would only show through as noise. */
+.card-stack-item:not([data-depth="0"]) { cursor: pointer; }
+.card-stack-item:not([data-depth="0"]) > .card-stack-face > * > * { visibility: hidden; }
+.card-stack-item[data-depth="1"]:hover { transform: translateY(calc(var(--stack-edge) + 3px)) scale(.97); }
+.card-stack-item[data-depth="2"]:hover { transform: translateY(calc(var(--stack-edge) * 2 + 3px)) scale(.94); }
+/* The overlap card's extra warnings drop over the timeline, whose bars sit at z-index 4. */
+.card-stack-item[data-depth="0"]:has(.schedule-overlap-disclosure[open]) { z-index: 10; }
+.card-stack-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.card-stack-pager { display: inline-flex; align-items: center; align-self: flex-start; gap: 2px; flex: 0 0 auto; margin-inline-start: auto; margin-block: -3px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card-stack-step { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.card-stack-step:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.card-stack-step:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.card-stack-count { padding-inline: 2px; }
+@media (prefers-reduced-motion: reduce) { .card-stack-item { transition: none; } }
+
 .schedule-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; flex: 1 1 440px; min-width: 0; }
 .schedule-count { min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 12px 14px; overflow-wrap: anywhere; }
 .schedule-count .stat-value { font-size: 22px; margin-top: 2px; }
@@ -1618,7 +1647,7 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 
 /* When the cards stack, keep the warning card next to the timeline. */
 @container (width < 756px) {
-  .schedule-summary > .banner { order: 1; }
+  .schedule-summary > :is(.banner, .card-stack) { order: 1; }
 }
 
 .banner pre {
@@ -1907,9 +1936,15 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .home-summary[data-open] { z-index: 50; }
   .home-summary > .disclosure-panel { inset-inline-start: 0; width: min(36rem, 100%); }
   .home-summary .schedule-summary { flex-direction: column; gap: 10px; margin: 0; }
-  .home-summary .schedule-summary > .banner { flex: none; order: 1; }
+  .home-summary .schedule-summary > :is(.banner, .card-stack) { flex: none; order: 1; }
   .home-summary .schedule-counts { flex: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .home-summary .schedule-count { padding: 8px; }
+  /* The summary is an overlay here, so nothing below moves when the deck
+     changes height: size it to the card in front, not the tallest card. */
+  .home-summary .card-stack { position: relative; }
+  .home-summary .card-stack-item:not([data-depth="0"]) { position: absolute; inset: 0 0 calc(var(--stack-edge) * var(--stack-edges)); }
+  .home-summary .card-stack-item:not([data-depth="0"]) > .card-stack-face { min-height: 0; }
+  .home-summary .card-stack-item:not([data-depth="0"]) > .card-stack-face > .banner { min-height: 0; overflow: hidden; }
   .home-summary .schedule-overlap:has(.schedule-overlap-disclosure[open]) {
     border-color: var(--danger-border);
     border-radius: var(--radius);

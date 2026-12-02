@@ -94,10 +94,8 @@ describe("the counts beside the overlap card", () => {
     expect(screen.getByText("1 paused · 1 disconnected")).toBeDefined();
     // 132 from the lines view, not from whatever the Groups table has paged in.
     expect(screen.getByText("132 on lines that are not posting")).toBeDefined();
-    expect(screen.getByText(/ads is paused\./)).toBeDefined();
-    expect(screen.getByText(/spare is disconnected\./)).toBeDefined();
-    // `spare` has no row in the lines view, so no count is invented for it.
-    expect(screen.getByText("Its groups are not being posted to.")).toBeDefined();
+    // The card naming each line is in Home's warning stack (live-schedule.test.tsx).
+    expect(screen.queryByText(/ads is paused\./)).toBeNull();
   });
 
   it("says nothing about stopped lines while every line is posting", async () => {

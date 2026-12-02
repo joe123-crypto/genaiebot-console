@@ -2,7 +2,6 @@
 import { useEffect, useState } from "react";
 import { LiveError, liveFetch, useLivePoll } from "@/app/_components/use-live";
 import { useLineAvailability } from "@/app/_components/use-line-availability";
-import { StoppedLinesNotice } from "@/app/_components/line-notice";
 import { plural } from "@/src/lib/format";
 import { lineIds, stoppedLines } from "@/src/domains/line-availability";
 
@@ -68,9 +67,7 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
     .map((label) => `${stopped.filter(({ line }) => line.label.replace(/…$/, "").toLowerCase() === label).length} ${label}`)
     .join(" · ");
 
-  return <>
-    <StoppedLinesNotice state={availability} />
-    <div className="schedule-counts" role="status">
+  return <div className="schedule-counts" role="status">
     <div className="card card-pad schedule-count">
       <div className="stat-label">Groups</div>
       <div className="stat-value">{membership ? membership.groups : "—"}</div>
@@ -108,6 +105,5 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
             : `${clicks ? formatCount.format(clicks.todayClicks) : "—"} today${clicks?.todayPartial ? " (since update)" : ""}`}
       </div>
     </div>
-    </div>
-  </>;
+  </div>;
 }

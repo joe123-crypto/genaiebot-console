@@ -8,6 +8,8 @@ import { campaignTitle, clockLabel, plural, worstCaseRunSeconds } from "@/src/li
 import { botMinutes, displayClock, displayTimelineClock, zoneShiftMinutes } from "@/src/lib/timezone";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import { Disclosure } from "@/app/_components/disclosure";
+import { CardStack } from "@/app/_components/card-stack";
+import type { StackCard } from "@/app/_components/card-stack";
 import { CalendarCheck, CalendarOff, CheckCircle2, ClipboardPaste, Copy, Pause, Play, Trash2, X } from "lucide-react";
 import { notifyLiveChange } from "@/app/_components/use-live";
 import { saveScheduleAction, saveScheduleEntriesAction } from "@/app/schedule/actions";
@@ -17,6 +19,10 @@ const POP_WIDTH = 270;
 /** Rough popover height, only used to decide whether it opens below or above its bar. */
 const POP_ESTIMATE = 180;
 const OVERLAP_PREVIEW_COUNT = 5;
+
+/** A card for the summary's warning stack. `count` is how many warnings it
+ *  holds, for the compact label; one when left out. */
+export type SummaryWarning = StackCard & { count?: number };
 
 type Draft = { date: string; base: Map<string, string | null>; slots: DaySlot[] };
 const ordered = (slots: DaySlot[]) => [...slots].sort((first, second) => slotKey(first).localeCompare(slotKey(second)));
@@ -42,11 +48,12 @@ function confirmedNote(slot: DaySlot, shift: number) {
  * sending an empty expectedRevision only earns a misleading "Invalid schedule change." */
 const editable = (slot: DaySlot) => Boolean(slot.scheduleEdit) && slot.scheduleEdit!.editable !== false;
 
-/** `summary` is passed in rather than read here: the counts beside the overlap
- * card poll their own sources, and this component stays free of live fetching. */
-export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, summary, onEditingChange }: {
+/** `summary` and `warnings` are passed in rather than read here: the counts and
+ * the other warning cards poll their own sources, and this component stays free
+ * of live fetching. `warnings` comes most urgent first; the overlaps join last. */
+export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, summary, warnings = [], onEditingChange }: {
   slots: DaySlot[]; nowMinutes: number; timezone: string; date: string;
-  saveUnavailableReason?: string; entriesUnavailableReason?: string; summary?: ReactNode;
+  saveUnavailableReason?: string; entriesUnavailableReason?: string; summary?: ReactNode; warnings?: SummaryWarning[];
   /** Lets the page hold the live poll still while there are unsaved changes. Read through
    *  a ref, so it need not be a stable reference. */
   onEditingChange?: (editing: boolean) => void;
@@ -109,6 +116,28 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     On the {clash.account} line, {label(clash.current)} can still be sending at {displayTimelineClock(clash.finishes, shift)}, after {label(clash.next)} starts at {shown(clash.next)}.
   </div>);
   const moreWarnings = overlapWarnings.slice(OVERLAP_PREVIEW_COUNT);
+  const hasMoreWarnings = moreWarnings.length > 0;
+  const overlapCard = (pager: ReactNode) => <div className="banner schedule-overlap" ref={warningCard}>
+    <div role="status"><div className="card-stack-head"><strong>Two runs on one line could overlap.</strong>{pager}</div>
+      {overlapWarnings.slice(0, OVERLAP_PREVIEW_COUNT)}
+    </div>
+    {hasMoreWarnings && <details className="schedule-overlap-disclosure" onKeyDown={(event) => {
+      const disclosure = event.currentTarget;
+      if (event.key !== "Escape" || !disclosure.open) return;
+      event.stopPropagation();
+      disclosure.open = false;
+      disclosure.querySelector("summary")?.focus();
+    }}>
+      <summary><span>Show {moreWarnings.length} more</span><span>Show fewer</span></summary>
+      <div className="schedule-overlap-extra" role="region" aria-label="Additional overlap warnings" tabIndex={0}>
+        {moreWarnings}
+      </div>
+    </details>}
+  </div>;
+  const cards: SummaryWarning[] = found.length
+    ? [...warnings, { key: "overlaps", name: plural(found.length, "possible overlap"), count: found.length, render: overlapCard }]
+    : warnings;
+  const warningCount = cards.reduce((total, card) => total + (card.count ?? 1), 0);
   const nowOffset = `${nowMinutes / 1440 * 100}%`;
 
   /** A poll that lands mid-draft replaces `serverSlots`, so the page holds it still while
@@ -128,7 +157,6 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   useEffect(() => { editingSignal.current?.(holdPoll); }, [holdPoll]);
   useEffect(() => () => editingSignal.current?.(false), []);
 
-  const hasMoreWarnings = moreWarnings.length > 0;
   useEffect(() => {
     const warning = warningCard.current;
     const timeline = timelineCard.current;
@@ -356,26 +384,10 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   }
 
   return <>
-    <Disclosure className="home-summary" label={`Summary · ${plural(found.length, "warning")}`}>
+    <Disclosure className="home-summary" label={`Summary · ${plural(warningCount, "warning")}`}>
       <div className="schedule-summary">
-        {overlapWarnings.length > 0
-          ? <div className="banner schedule-overlap" ref={warningCard}>
-              <div role="status"><strong>Two runs on one line could overlap.</strong>
-                {overlapWarnings.slice(0, OVERLAP_PREVIEW_COUNT)}
-              </div>
-              {hasMoreWarnings && <details className="schedule-overlap-disclosure" onKeyDown={(event) => {
-                const disclosure = event.currentTarget;
-                if (event.key !== "Escape" || !disclosure.open) return;
-                event.stopPropagation();
-                disclosure.open = false;
-                disclosure.querySelector("summary")?.focus();
-              }}>
-                <summary><span>Show {moreWarnings.length} more</span><span>Show fewer</span></summary>
-                <div className="schedule-overlap-extra" role="region" aria-label="Additional overlap warnings" tabIndex={0}>
-                  {moreWarnings}
-                </div>
-              </details>}
-            </div>
+        {cards.length > 0
+          ? <CardStack label="Warnings" cards={cards} />
           : <div className="banner banner-ok" role="status"><CheckCircle2 size={17} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
               <span><strong>No overlaps.</strong> Every run finishes before the next one on its line starts.</span></div>}
         {summary}

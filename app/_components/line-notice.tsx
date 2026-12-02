@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 import { plural } from "@/src/lib/format";
 import { lineWithheld, stoppedLines } from "@/src/domains/line-availability";
@@ -13,8 +14,10 @@ import type { LineAvailabilityState } from "@/app/_components/use-line-availabil
  * whatever the table has paged in -- which is what lets the Groups table hide
  * rows without having to pretend it knows a total it cannot see.
  */
-export function StoppedLinesNotice({ state, onShowHidden }: {
+export function StoppedLinesNotice({ state, onShowHidden, pager }: {
   state: LineAvailabilityState;
+  /** Home only: the stack's pager, on this card's first line. */
+  pager?: ReactNode;
   /** The Groups page only, and only while it is hiding them: offers to list
    *  the rows it is holding back. */
   onShowHidden?: () => void;
@@ -42,6 +45,7 @@ export function StoppedLinesNotice({ state, onShowHidden }: {
           <Link prefetch={false} className="link" href="/lines">WhatsApp lines</Link> is where to start or relink.
         </span>
       </span>
+      {pager}
     </div>
   );
 }
