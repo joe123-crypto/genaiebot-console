@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { activeSlot, clashes, nextUp, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
+import { activeSlot, allWithheld, clashes, nextUp, postingSlots, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
+import { groupLine, lineNote, lineReason } from "@/src/domains/line-availability";
+import type { LineAvailabilityMap } from "@/src/domains/line-availability";
 import type { DaySlot } from "@/src/domains/schedule";
 import { campaignTitle, clockLabel, plural, worstCaseRunSeconds } from "@/src/lib/format";
 import { botMinutes, displayClock, displayTimelineClock, zoneShiftMinutes } from "@/src/lib/timezone";
@@ -35,6 +37,13 @@ const baseline = (slot: DaySlot | undefined) => slot ? JSON.stringify([desired(s
 const snap = (minutes: number) => Math.min(1435, Math.max(0, Math.round(minutes / 5) * 5));
 const label = (slot: DaySlot) => campaignTitle(slot.slug);
 
+/** Why a run that has lost every group to its lines posts nothing: "line
+ *  disconnected" for one line, the general case for several. */
+function withheldNote(slot: DaySlot, lines: LineAvailabilityMap | undefined) {
+  const ids = slot.withheld?.lines ?? [];
+  return (ids.length === 1 ? lineNote(groupLine(lines, ids[0])) : null) ?? "lines not connected";
+}
+
 /** Entry bots report the last confirmed run as `confirmed`; older ones only as
  * scheduleEdit.confirmedMinutes. Reading one and not the other hides a pending run. */
 function confirmedNote(slot: DaySlot, shift: number) {
@@ -51,8 +60,13 @@ const editable = (slot: DaySlot) => Boolean(slot.scheduleEdit) && slot.scheduleE
 /** `summary` and `warnings` are passed in rather than read here: the counts and
  * the other warning cards poll their own sources, and this component stays free
  * of live fetching. `warnings` comes most urgent first; the overlaps join last. */
-export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, summary, warnings = [], onEditingChange }: {
+export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, summary, warnings = [], onEditingChange, lines }: {
   slots: DaySlot[]; nowMinutes: number; timezone: string; date: string;
+  /** Each line's live state. Groups on a disconnected line are taken out of
+   *  every run's length here, at render time, rather than out of `slots`: the
+   *  draft and the post-save hold both key on the slots as the server sent
+   *  them, and a line changing state is not an edit. */
+  lines?: LineAvailabilityMap;
   saveUnavailableReason?: string; entriesUnavailableReason?: string; summary?: ReactNode; warnings?: SummaryWarning[];
   /** Lets the page hold the live poll still while there are unsaved changes. Read through
    *  a ref, so it need not be a stable reference. */
@@ -96,22 +110,24 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   const locked = pending || uncertain !== null || Boolean(saveUnavailableReason);
   /** Bots without entry support still move times, so this gates the entry actions alone. */
   const entriesEnabled = !entriesUnavailableReason;
-  const selectedSlot = view.find((slot) => slotKey(slot) === selected);
+  /** The view as it will actually run: what is drawn, timed and checked for overlaps. */
+  const posted = postingSlots(view, lines);
+  const selectedSlot = posted.find((slot) => slotKey(slot) === selected);
   const groups = new Map<string, DaySlot[]>();
-  for (const slot of ordered(view)) groups.set(slot.slug, [...(groups.get(slot.slug) ?? []), slot]);
-  const activeView = dirty ? view : view.flatMap((slot) => {
+  for (const slot of ordered(posted)) groups.set(slot.slug, [...(groups.get(slot.slug) ?? []), slot]);
+  const activeView = postingSlots(dirty ? view : view.flatMap((slot) => {
     if (slot.scheduleEdit?.status !== "pending") return [slot];
     if (slot.confirmed) return [{ ...slot, ...slot.confirmed, time: clockLabel(slot.confirmed.minutes) }];
     const minutes = slot.scheduleEdit.confirmedMinutes;
     return typeof minutes === "number" ? [{ ...slot, minutes, time: clockLabel(minutes) }] : [];
-  });
+  }), lines);
   const running = runningNow(activeView, nowMinutes);
   /** Keyed by the minute the run was judged at, not just the slot: a pending move is judged at
    * its confirmed time while its bar is drawn at the unconfirmed one, and highlighting that bar
    * would call a run active before it starts. */
   const runningAt = new Map(running.map((slot) => [slotKey(slot), slot.minutes]));
   const upcoming = nextUp(activeView, nowMinutes);
-  const found = clashes(dirty ? view : activeView);
+  const found = clashes(dirty ? posted : activeView);
   const overlapWarnings = found.map((clash) => <div key={`${clash.account}-${slotKey(clash.current)}-${slotKey(clash.next)}`}>
     On the {clash.account} line, {label(clash.current)} can still be sending at {displayTimelineClock(clash.finishes, shift)}, after {label(clash.next)} starts at {shown(clash.next)}.
   </div>);
@@ -424,13 +440,21 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
             <span className="timeline-now-label" style={{ left: nowOffset }}>{displayClock(nowMinutes, shift)} now</span></div></div>
           {[...groups].map(([slug, campaignSlots]) => <div className="timeline-row" key={slug} data-campaign={slug}>
             <div className="timeline-entry-cell">
-              <span className="timeline-entry-name" title={`${label(campaignSlots[0])} · ${plural(campaignSlots[0].targetCount, "group")}`}><span className="cell-strong">{label(campaignSlots[0])}</span> <span className="card-note">· {plural(campaignSlots[0].targetCount, "group")}</span></span>
+              {(() => {
+                const first = campaignSlots[0], held = first.withheld;
+                const total = plural(first.targetCount + (held?.groups ?? 0), "group");
+                const why = held?.lines.map((id) => lineReason(id, groupLine(lines, id))).filter(Boolean).join(" ");
+                return <span className="timeline-entry-name" title={`${label(first)} · ${total}${held ? ` · ${held.groups} not posting. ${why}` : ""}`}>
+                  <span className="cell-strong">{label(first)}</span> <span className="card-note">· {total}{held && !allWithheld(first) && ` · ${held.groups} not posting`}</span></span>;
+              })()}
               {campaignSlots.map((slot, index) => {
                 const base = saved.get(slotKey(slot)), moved = base && base.minutes !== slot.minutes;
                 return <div className="timeline-entry-label" key={slotKey(slot)}>
                   <button type="button" className="timeline-label-button" aria-haspopup="dialog" onClick={(event) => { suppressClick.current = false; openOptions(slot, event.currentTarget); }} aria-label={`${label(slot)} run ${index + 1} options`}>
                     {campaignSlots.length > 1 && `${index + 1}. `}{moved && <><span className="timeline-was">{shown(base)}</span> → </>}<strong>{shown(slot)}</strong></button>
-                  {" "}<span className="timeline-range">→ {displayTimelineClock(runEndsAt(slot), shift)} · {Math.round(worstCaseRunSeconds(slot.targetCount) / 60)}m</span>
+                  {" "}{allWithheld(slot)
+                    ? <span className="timeline-range" title={`Not posting: ${withheldNote(slot, lines)}`}>· {withheldNote(slot, lines)}</span>
+                    : <span className="timeline-range">→ {displayTimelineClock(runEndsAt(slot), shift)} · {Math.round(worstCaseRunSeconds(slot.targetCount) / 60)}m</span>}
                   {slot.deleted ? <span className="card-note"> · Removal {dirty ? "drafted" : "pending"}</span> : slot.paused ? <span className="card-note"> · Paused</span> : slot.skipped ? <span className="card-note"> · Skipped {date}</span> : null}
                   {slot.campaignEnabled === false && <span className="card-note"> · Campaign off</span>}
                   {slot.scheduleEdit?.status === "pending" && <div className="card-note">Scheduler pending. {confirmedNote(slot, shift)}</div>}
@@ -444,6 +468,8 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
               if (bounds.width) paste(snap((event.clientX - bounds.left) / bounds.width * 1440));
             }}>
               {campaignSlots.map((slot, index) => {
+                // A run with every group on a disconnected line sends nothing, so nothing is drawn.
+                if (allWithheld(slot)) return null;
                 const key = slotKey(slot), base = saved.get(key), moved = base && base.minutes !== slot.minutes;
                 const minutes = worstCaseRunSeconds(slot.targetCount) / 60, endsAt = displayTimelineClock(runEndsAt(slot), shift);
                 return <span key={key}>

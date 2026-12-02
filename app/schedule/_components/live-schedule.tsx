@@ -50,7 +50,7 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
     render: (pager) => <StoppedLinesNotice state={availability} pager={pager} /> });
   const timeline = Boolean(data?.slots && data.date && data.timezone);
   return <>{!timeline && <SyncNotice sync={data?.sync} error={error} />}{data?.slots && data.date && data.timezone ?
-    <EntryTimeline slots={data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings}
+    <EntryTimeline slots={data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
       saveUnavailableReason={gate.allowed ? undefined : gate.reason}
       entriesUnavailableReason={entryGate.allowed ? undefined : entryGate.reason}
       onEditingChange={setEditing}

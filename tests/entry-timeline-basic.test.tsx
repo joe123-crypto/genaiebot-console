@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { ComponentProps } from "react";
 import { EntryTimeline } from "@/app/schedule/_components/entry-timeline";
 import type { DaySlot } from "@/src/domains/schedule";
+import { lineAvailability } from "@/src/domains/line-availability";
 
 const mock = vi.hoisted(() => ({ save: vi.fn(), saveTimes: vi.fn(), notify: vi.fn() }));
 vi.mock("@/app/schedule/actions", () => ({ saveScheduleEntriesAction: mock.save, saveScheduleAction: mock.saveTimes }));
@@ -317,6 +318,41 @@ describe("a bot without entry support", () => {
     // 51 groups take ~75m, so a 23:50 start finishes after midnight.
     expect(view.container.querySelector(".timeline-range")?.textContent).toContain("(+1 day)");
     expect(bar().style.width).not.toBe("");
+  });
+
+  describe("with a WhatsApp line disconnected", () => {
+    const status = (connected: boolean) => lineAvailability({ enabled: true, linked: true, running: false, connected });
+    const lines = (adsConnected: boolean) => ({ lines: new Map([["default", status(true)], ["ads", status(adsConnected)]]), readable: true, observedAt: null });
+    const split = (slug: string, minutes: number) => basic(slug, minutes, { accounts: { default: 3, ads: 2 } });
+
+    it("draws the run to the groups that will still post, and says how many will not", () => {
+      const view = mount({ slots: [split("alpha", 540)], lines: lines(false) });
+      // 3 groups: 900 + 120 + 36 s (17.6m, shown rounded up), so 09:18 rather than 09:20 for all 5.
+      expect(bar().getAttribute("aria-valuetext")).toBe("09:00, to 09:18 at worst");
+      expect(view.container.querySelector(".timeline-entry-name")?.textContent).toBe("Alpha · 5 groups · 2 not posting");
+    });
+
+    it("draws the full run while every line is connected", () => {
+      const view = mount({ slots: [split("alpha", 540)], lines: lines(true) });
+      expect(bar().getAttribute("aria-valuetext")).toBe("09:00, to 09:20 at worst");
+      expect(view.container.querySelector(".timeline-entry-name")?.textContent).toBe("Alpha · 5 groups");
+    });
+
+    it("draws no bar for a run whose every group is on the disconnected line, but keeps its options", () => {
+      const view = mount({ slots: [basic("alpha", 540, { accounts: { ads: 5 } }), basic("beta", 900)], lines: lines(false) });
+      expect(screen.queryByRole("slider", { name: "Alpha run 1 start time" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Alpha run 1 options" })).toBeDefined();
+      expect(view.container.querySelector('[data-campaign="alpha"] .timeline-range')?.textContent).toBe("· line disconnected");
+      expect(view.container.querySelector('[data-campaign="alpha"] .timeline-entry-name')?.textContent).toBe("Alpha · 5 groups");
+    });
+
+    it("keeps a draft when a line changes state underneath it", () => {
+      const view = mount({ slots: [split("alpha", 540)], lines: lines(true) });
+      fireEvent.keyDown(bar(), { key: "ArrowRight" });
+      view.rerender(<EntryTimeline {...props} slots={[split("alpha", 540)]} lines={lines(false)} />);
+      expect(bar().getAttribute("aria-valuetext")).toBe("09:05, to 09:23 at worst");
+      expect(screen.getByRole("button", { name: "Reset" })).toBeDefined();
+    });
   });
 
   it("has nothing to save until a bar has moved", async () => {
