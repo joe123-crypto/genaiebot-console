@@ -8,6 +8,7 @@ import type { Group, Overview } from "@/src/lib/types";
  *  screen's draggable timeline and the Groups table are client components,
  *  which cannot import anything that reaches the bot adapters. */
 export * from "@/src/domains/schedule";
+export * from "@/src/domains/send-safety";
 export * from "@/src/domains/group-filter";
 export * from "@/src/domains/campaign-filter";
 

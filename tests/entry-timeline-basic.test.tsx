@@ -206,22 +206,70 @@ describe("a bot without entry support", () => {
     expect(bar().getAttribute("aria-disabled")).toBe("true");
   });
 
-  it("warns about an overlap before anything is saved, and clears it again", () => {
-    // alpha runs 09:00 and takes ~75m for 51 groups, so it is still sending at 10:15.
-    mount({ slots: [basic("alpha", 540, { targetCount: 51 }), basic("beta", 660)] });
-    expect(screen.queryByText("Two runs on one line could overlap.")).toBeNull();
+  /** The guardrail's whole point: a time that would stack two runs on one line
+   *  cannot be dragged to in the first place, so the card never has to report
+   *  one the operator just made. */
+  it("will not let a drag put two runs on one line at the same time", () => {
+    // alpha runs 09:00 and takes ~75m for 51 groups, so it holds the default
+    // line, plus a quiet half hour each side, until 10:45.
+    mount({ slots: [basic("alpha", 540, { targetCount: 51, accounts: { default: 51 } }), basic("beta", 780)] });
     fireEvent.keyDown(bar("Beta run 1 start time"), { key: "PageDown" });
-    expect(screen.getByText("Two runs on one line could overlap.")).toBeDefined();
-    expect(screen.getByText(/can still be sending at/).textContent).toContain("10:15");
-    fireEvent.keyDown(bar("Beta run 1 start time"), { key: "PageUp" });
-    expect(screen.queryByText("Two runs on one line could overlap.")).toBeNull();
+    fireEvent.keyDown(bar("Beta run 1 start time"), { key: "PageDown" });
+    expect(Number(bar("Beta run 1 start time").getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(645);
+    expect(screen.queryByText(/can still be sending at/)).toBeNull();
   });
 
-  it("says so in the same place when nothing overlaps", () => {
-    mount({ slots: [basic("alpha", 540, { targetCount: 51 }), basic("beta", 660)] });
-    expect(screen.getByText("No overlaps.")).toBeDefined();
+  it("lets a campaign on another line sit at the same minute", () => {
+    mount({ slots: [basic("alpha", 540, { targetCount: 51, accounts: { default: 51 } }),
+      basic("beta", 780, { accounts: { ads: 5 } })] });
     fireEvent.keyDown(bar("Beta run 1 start time"), { key: "PageDown" });
-    expect(screen.queryByText("No overlaps.")).toBeNull();
+    fireEvent.keyDown(bar("Beta run 1 start time"), { key: "PageDown" });
+    fireEvent.keyDown(bar("Beta run 1 start time"), { key: "PageDown" });
+    fireEvent.keyDown(bar("Beta run 1 start time"), { key: "PageDown" });
+    expect(bar("Beta run 1 start time").getAttribute("aria-valuenow")).toBe("540");
+  });
+
+  /** The jump has to be legible, or it reads as the screen misbehaving. */
+  it("draws the times a run may not take, and only while it is being moved", () => {
+    const busy = [basic("alpha", 540, { targetCount: 51, accounts: { default: 51 } }), basic("beta", 780)];
+    const view = mount({ slots: busy });
+    expect(view.container.querySelectorAll(".timeline-blocked")).toHaveLength(0);
+
+    fireEvent.click(bar("Beta run 1 start time"));
+    const bands = view.container.querySelectorAll('[data-campaign="beta"] .timeline-blocked');
+    expect(bands).toHaveLength(1);
+    expect(bands[0].getAttribute("title")).toBe("Alpha is on the default line then");
+    expect(view.container.querySelectorAll('[data-campaign="alpha"] .timeline-blocked')).toHaveLength(0);
+  });
+
+  it("says which run is holding a drag back", () => {
+    const view = mount({ slots: [basic("alpha", 540, { targetCount: 51, accounts: { default: 51 } }), basic("beta", 780)] });
+    const beta = bar("Beta run 1 start time");
+    fireEvent.pointerDown(beta, { button: 0, clientX: 780 });
+    fireEvent.pointerMove(beta, { clientX: 640 });
+    // The sentence interpolates the run, the line and the time, so it reaches
+    // the DOM as several text nodes.
+    expect(view.container.textContent).toContain("Kept clear of Alpha, which is on the default line until 10:15.");
+    expect(beta.getAttribute("aria-valuenow")).toBe("490");
+    fireEvent.pointerUp(beta, { clientX: 640 });
+    expect(view.container.textContent).not.toContain("Kept clear of Alpha");
+  });
+
+  it("names the line a schedule saved this way puts at risk", () => {
+    mount({ slots: [basic("alpha", 540, { targetCount: 51, accounts: { default: 51 } }), basic("beta", 600)] });
+    expect(screen.getByText("This schedule puts a WhatsApp line at risk.")).toBeDefined();
+    const overlap = screen.getByText(/can still be sending at/).textContent ?? "";
+    expect(overlap).toContain("the default line");
+    expect(overlap).toContain("10:15");
+    expect(overlap).toMatch(/one message on the line about every \d+ s/);
+  });
+
+  it("says so in the same place when the lines are clear", () => {
+    const view = mount({ slots: [basic("alpha", 540), basic("beta", 780)] });
+    expect(screen.getByText("The lines look safe.")).toBeDefined();
+    view.rerender(<EntryTimeline {...props} slots={[basic("alpha", 540), basic("beta", 550)]} />);
+    expect(screen.queryByText("The lines look safe.")).toBeNull();
+    expect(screen.getByText(/can still be sending at/)).toBeDefined();
   });
 
   it("shows all five warnings when there is nothing to expand", () => {
@@ -233,8 +281,8 @@ describe("a bot without entry support", () => {
 
   it("discloses the remaining warnings and closes with Escape", () => {
     mount({ slots: overlappingSlots(9) });
-    const preview = screen.getByText("Two runs on one line could overlap.").parentElement!;
-    const toggle = screen.getByText("Show 3 more").closest("summary")!;
+    const preview = screen.getByText("This schedule puts a WhatsApp line at risk.").parentElement!;
+    const toggle = screen.getByText("Show 4 more").closest("summary")!;
     const disclosure = toggle.closest("details")!;
 
     expect(within(preview).getAllByText(/can still be sending at/)).toHaveLength(5);
@@ -242,11 +290,11 @@ describe("a bot without entry support", () => {
 
     fireEvent.click(toggle);
     expect(disclosure.open).toBe(true);
-    const extra = screen.getByRole("region", { name: "Additional overlap warnings" });
+    const extra = screen.getByRole("region", { name: "Additional warnings" });
     const warnings = within(extra).getAllByText(/can still be sending at/);
     expect(warnings).toHaveLength(3);
-    expect(warnings[0].textContent).toContain("Campaign 5 can still be sending");
-    expect(warnings[2].textContent).toContain("Campaign 7 can still be sending");
+    expect(warnings[0].textContent).toContain("Campaign 5");
+    expect(warnings[2].textContent).toContain("Campaign 7");
 
     extra.focus();
     fireEvent.keyDown(extra, { key: "Escape" });
@@ -254,13 +302,13 @@ describe("a bot without entry support", () => {
     expect(document.activeElement).toBe(toggle);
   });
 
-  it("keeps the disclosure open through overlap updates until five warnings remain", () => {
+  it("keeps the disclosure open through warning updates until five remain", () => {
     const slots = overlappingSlots(9);
     const view = mount({ slots });
-    fireEvent.click(screen.getByText("Show 3 more").closest("summary")!);
+    fireEvent.click(screen.getByText("Show 4 more").closest("summary")!);
 
     view.rerender(<EntryTimeline {...props} slots={slots.slice(0, 8)} />);
-    const extra = screen.getByRole("region", { name: "Additional overlap warnings" });
+    const extra = screen.getByRole("region", { name: "Additional warnings" });
     expect(extra.closest("details")?.open).toBe(true);
     expect(within(extra).getAllByText(/can still be sending at/)).toHaveLength(2);
 
@@ -268,7 +316,7 @@ describe("a bot without entry support", () => {
     expect(view.container.querySelector("summary")).toBeNull();
 
     view.rerender(<EntryTimeline {...props} slots={slots} />);
-    expect(screen.getByText("Show 3 more").closest("details")?.open).toBe(false);
+    expect(screen.getByText("Show 4 more").closest("details")?.open).toBe(false);
   });
 
   it("keeps the counts beside the overlap card in both states", () => {

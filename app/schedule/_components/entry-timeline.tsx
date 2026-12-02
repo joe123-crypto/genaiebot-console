@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { activeSlot, clashes, nextUp, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
+import { activeSlot, nextUp, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
+import { blockedRanges, freeSpans, lineLabel, nearestAllowed, sendSafety } from "@/src/domains/send-safety";
+import type { BlockedRange, SafetyContext } from "@/src/domains/send-safety";
 import type { DaySlot } from "@/src/domains/schedule";
 import { campaignTitle, clockLabel, plural, worstCaseRunSeconds } from "@/src/lib/format";
 import { botMinutes, displayClock, displayTimelineClock, zoneShiftMinutes } from "@/src/lib/timezone";
@@ -16,7 +18,11 @@ import type { ScheduleEntriesRequest, ScheduleEntryChange } from "@/src/lib/type
 const POP_WIDTH = 270;
 /** Rough popover height, only used to decide whether it opens below or above its bar. */
 const POP_ESTIMATE = 180;
-const OVERLAP_PREVIEW_COUNT = 5;
+const WARNING_PREVIEW_COUNT = 5;
+/** The card's `schedule-overlap*` class names predate it widening from overlaps
+ *  alone to everything that puts a line at risk; they are left as they are so
+ *  the stylesheet and the height measurement below keep one name between
+ *  them. */
 
 type Draft = { date: string; base: Map<string, string | null>; slots: DaySlot[] };
 const ordered = (slots: DaySlot[]) => [...slots].sort((first, second) => slotKey(first).localeCompare(slotKey(second)));
@@ -44,9 +50,13 @@ const editable = (slot: DaySlot) => Boolean(slot.scheduleEdit) && slot.scheduleE
 
 /** `summary` is passed in rather than read here: the counts beside the overlap
  * card poll their own sources, and this component stays free of live fetching. */
-export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, summary, onEditingChange }: {
+export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, summary, safetyContext, onEditingChange }: {
   slots: DaySlot[]; nowMinutes: number; timezone: string; date: string;
   saveUnavailableReason?: string; entriesUnavailableReason?: string; summary?: ReactNode;
+  /** Campaign facts the guardrail cannot read off a slot -- whether daily caps
+   *  are on, how many captions each campaign has. Absent until that poll lands,
+   *  which only costs the two warnings that need it. */
+  safetyContext?: SafetyContext;
   /** Lets the page hold the live poll still while there are unsaved changes. Read through
    *  a ref, so it need not be a stable reference. */
   onEditingChange?: (editing: boolean) => void;
@@ -104,11 +114,37 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
    * would call a run active before it starts. */
   const runningAt = new Map(running.map((slot) => [slotKey(slot), slot.minutes]));
   const upcoming = nextUp(activeView, nowMinutes);
-  const found = clashes(dirty ? view : activeView);
-  const overlapWarnings = found.map((clash) => <div key={`${clash.account}-${slotKey(clash.current)}-${slotKey(clash.next)}`}>
-    On the {clash.account} line, {label(clash.current)} can still be sending at {displayTimelineClock(clash.finishes, shift)}, after {label(clash.next)} starts at {shown(clash.next)}.
-  </div>);
-  const moreWarnings = overlapWarnings.slice(OVERLAP_PREVIEW_COUNT);
+  /** What is wrong with the day that moving a bar cannot put right. Computed
+   *  per render rather than memoised: a drag changes `view` every frame, so a
+   *  memo keyed on it would recompute anyway, and a dozen slots across two
+   *  lines is not work worth caching. */
+  const found = sendSafety(dirty ? view : activeView, { ...safetyContext, clock: (minutes) => displayTimelineClock(minutes, shift) });
+  const warningRows = found.map((warning) => <div key={warning.id} className={warning.severity === "danger" ? "schedule-risk" : undefined}>{warning.text}</div>);
+  const moreRows = warningRows.slice(WARNING_PREVIEW_COUNT);
+
+  /** Start times a run may not take, because taking one would put it in flight
+   *  beside another run that shares a WhatsApp line with it. Runs on lines it
+   *  does not touch produce nothing here, which is the point: they can sit at
+   *  the same minute quite safely.
+   *
+   *  Asked per slot rather than read off `dragging`: the first pointer move
+   *  both starts the drag and applies a time, and `dragging` is still null in
+   *  that pass -- taking the ranges from it would let the first frame of every
+   *  drag through unguarded. */
+  const rangesFor = (slot: DaySlot) => blockedRanges(slot, view);
+  /** The run the bands and the held-back line are drawn for: the one under the
+   *  pointer, or the one whose options are open and whose arrow keys move it. */
+  const guarded = view.find((slot) => slotKey(slot) === (dragging ?? selected));
+  const guardRanges = guarded ? rangesFor(guarded) : [];
+  const copySource = copied ? view.find((slot) => slot.slug === copied && !slot.deleted) : undefined;
+  const copyRanges = copySource ? blockedRanges(copySource, view) : [];
+  /** The run a dragged bar is currently butting up against -- it was let go
+   *  inside that span and came out at this edge. Said under the timeline so the
+   *  jump reads as a rule rather than as the screen misbehaving. */
+  const heldBy = dragging && guarded
+    ? guardRanges.find((range) => Math.abs(guarded.minutes - range.from) < 5 || Math.abs(guarded.minutes - range.to) < 5)
+    : undefined;
+  const guardedNowhere = guarded !== undefined && guardRanges.length > 0 && freeSpans(guardRanges).length === 0;
   const nowOffset = `${nowMinutes / 1440 * 100}%`;
 
   /** A poll that lands mid-draft replaces `serverSlots`, so the page holds it still while
@@ -128,7 +164,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   useEffect(() => { editingSignal.current?.(holdPoll); }, [holdPoll]);
   useEffect(() => () => editingSignal.current?.(false), []);
 
-  const hasMoreWarnings = moreWarnings.length > 0;
+  const hasMoreWarnings = moreRows.length > 0;
   useEffect(() => {
     const warning = warningCard.current;
     const timeline = timelineCard.current;
@@ -214,6 +250,13 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
       slots: (previous?.slots ?? slots).map((row) => slotKey(row) === slotKey(slot) ? { ...row, ...values } : row) }));
   }
   function move(slot: DaySlot, minutes: number) { edit(slot, { minutes, time: clockLabel(minutes) }); }
+  /** Every way a start time gets picked goes through here, so the drag, the
+   *  arrow keys and the two paste routes cannot disagree about what is legal.
+   *  `from` is where the run is coming from, which decides which side of a
+   *  forbidden span it comes out of. */
+  function allowed(minutes: number, ranges: BlockedRange[], from?: number) {
+    return nearestAllowed(minutes, ranges, from === undefined ? 0 : Math.sign(minutes - from) as 1 | -1 | 0);
+  }
   function closeOptions() {
     if (selection) (selection.trigger ?? barRefs.current.get(selection.key))?.focus({ preventScroll: true });
     setSelection(null);
@@ -335,7 +378,10 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     if (!state.moved && Math.abs(event.clientX - state.startX) < 4) return;
     state.moved = true;
     setDragging(state.key);
-    move(slot, snap(state.minutes + (event.clientX - state.startX) / state.width * 1440));
+    // Measured against where the drag STARTED, not where the bar is now: once
+    // it has jumped the far side of a span, a frame that reads slightly short
+    // of it must not count as travelling backwards and throw it back.
+    move(slot, allowed(snap(state.minutes + (event.clientX - state.startX) / state.width * 1440), rangesFor(slot), state.minutes));
   }
   function pointerUp(event: PointerEvent<HTMLSpanElement>, cancelled = false) {
     if (!drag.current) return;
@@ -352,16 +398,20 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     const step = event.shiftKey ? 1 : 5;
     const values: Record<string, number> = { ArrowLeft: slot.minutes - step, ArrowDown: slot.minutes - step,
       ArrowRight: slot.minutes + step, ArrowUp: slot.minutes + step, PageDown: slot.minutes - 60, PageUp: slot.minutes + 60, Home: 0, End: 1435 };
-    if (values[event.key] !== undefined) { event.preventDefault(); move(slot, Math.max(0, Math.min(1439, values[event.key]))); }
+    if (values[event.key] !== undefined) {
+      event.preventDefault();
+      move(slot, allowed(Math.max(0, Math.min(1439, values[event.key])), rangesFor(slot), slot.minutes));
+    }
   }
 
   return <>
     <HomeDisclosure className="home-summary" label={`Summary · ${plural(found.length, "warning")}`}>
       <div className="schedule-summary">
-        {overlapWarnings.length > 0
-          ? <div className="banner schedule-overlap" ref={warningCard}>
-              <div role="status"><strong>Two runs on one line could overlap.</strong>
-                {overlapWarnings.slice(0, OVERLAP_PREVIEW_COUNT)}
+        {warningRows.length > 0
+          ? <div className={`banner schedule-overlap${found.some((warning) => warning.severity === "danger") ? " banner-warning" : ""}`} ref={warningCard}>
+              <div role="status"><strong>{found.some((warning) => warning.severity === "danger")
+                ? "This schedule puts a WhatsApp line at risk." : "Worth checking before this day sends."}</strong>
+                {warningRows.slice(0, WARNING_PREVIEW_COUNT)}
               </div>
               {hasMoreWarnings && <details className="schedule-overlap-disclosure" onKeyDown={(event) => {
                 const disclosure = event.currentTarget;
@@ -370,14 +420,14 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
                 disclosure.open = false;
                 disclosure.querySelector("summary")?.focus();
               }}>
-                <summary><span>Show {moreWarnings.length} more</span><span>Show fewer</span></summary>
-                <div className="schedule-overlap-extra" role="region" aria-label="Additional overlap warnings" tabIndex={0}>
-                  {moreWarnings}
+                <summary><span>Show {moreRows.length} more</span><span>Show fewer</span></summary>
+                <div className="schedule-overlap-extra" role="region" aria-label="Additional warnings" tabIndex={0}>
+                  {moreRows}
                 </div>
               </details>}
             </div>
           : <div className="banner banner-ok" role="status"><CheckCircle2 size={17} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
-              <span><strong>No overlaps.</strong> Every run finishes before the next one on its line starts.</span></div>}
+              <span><strong>The lines look safe.</strong> No line is scheduled past the volume or rate this console treats as safe, and no two runs share one.</span></div>}
         {summary}
       </div>
     </HomeDisclosure>
@@ -392,6 +442,8 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
         {!saveUnavailableReason && entriesUnavailableReason && <p className="card-note">{entriesUnavailableReason}</p>}
         {feedback && <p className={feedback.error ? "caption-error" : "card-note"} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
         {stale && !uncertain && <p className="caption-error" role="alert">The schedule changed while you were editing. Reset to load the latest times.</p>}
+        {heldBy && <p className="card-note" role="status">Kept clear of {label(heldBy.because)}, which is on {lineLabel(heldBy.line)} until {displayTimelineClock(runEndsAt(heldBy.because), shift)}. Two runs sharing a line double its send rate.</p>}
+        {guardedNowhere && guarded && <p className="caption-error" role="alert">There is no time of day {label(guarded)} can run without overlapping another campaign on a line they share. Move it to a line of its own, or take groups off the campaigns it collides with.</p>}
         {holdPoll && <p className="card-note" role="status">Live updates are paused while you have unsaved changes.</p>}
         <p className="card-note" role="status">{dirty ? "Unsaved changes. The bot still runs the saved schedule until you save." : "Saved schedule. Pending updates retain their last-confirmed times."}</p>
       </div>
@@ -429,8 +481,12 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
             <div className="timeline-track" onClick={(event) => {
               if (event.target !== event.currentTarget || copied !== slug || suppressClick.current) { suppressClick.current = false; return; }
               const bounds = event.currentTarget.getBoundingClientRect();
-              if (bounds.width) paste(snap((event.clientX - bounds.left) / bounds.width * 1440));
+              if (bounds.width) paste(allowed(snap((event.clientX - bounds.left) / bounds.width * 1440), copyRanges));
             }}>
+              {(dragging || selected) && guarded?.slug === slug && guardRanges.map((range, index) =>
+                <span className="timeline-blocked" key={`${range.line}-${range.from}-${index}`} aria-hidden
+                  title={`${label(range.because)} is on ${lineLabel(range.line)} then`}
+                  style={{ left: `${range.from / 1440 * 100}%`, width: `${(range.to - range.from) / 1440 * 100}%` }} />)}
               {campaignSlots.map((slot, index) => {
                 const key = slotKey(slot), base = saved.get(key), moved = base && base.minutes !== slot.minutes;
                 const minutes = worstCaseRunSeconds(slot.targetCount) / 60, endsAt = displayTimelineClock(runEndsAt(slot), shift);
@@ -471,7 +527,15 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
             <span className="timeline-pop-paste"><input aria-label="Paste time" type="time" value={pasteTime} onChange={(event) => setPasteTime(event.target.value)} />
               <button type="button" className="icon-btn" aria-label="Paste daily repeat" title="Paste a daily repeat at this time"
                 disabled={!copied || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(pasteTime)}
-                onClick={() => { const [hour, minute] = pasteTime.split(":").map(Number); paste(botMinutes(hour * 60 + minute, shift)); }}><ClipboardPaste size={15} aria-hidden /></button></span>
+                onClick={() => {
+                  const [hour, minute] = pasteTime.split(":").map(Number);
+                  const asked = botMinutes(hour * 60 + minute, shift);
+                  const given = allowed(asked, copyRanges);
+                  paste(given);
+                  // A typed time is a deliberate choice, so moving it silently
+                  // would be the screen lying about what it did.
+                  if (given !== asked) setFeedback({ error: false, text: `${displayClock(asked, shift)} would have run alongside another campaign on the same line. Pasted at ${displayClock(given, shift)} instead.` });
+                }}><ClipboardPaste size={15} aria-hidden /></button></span>
             <button type="button" className="icon-btn is-danger" aria-label="Delete scheduled run" title="Delete this recurring run"
               onClick={() => setConfirmDelete(true)}><Trash2 size={15} aria-hidden /></button>
             {confirmDelete && <div className="timeline-pop-confirm"><p>Delete this recurring run? Its campaign and other runs stay.</p>

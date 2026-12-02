@@ -11,15 +11,20 @@ const slots = [{ slug: "later", name: "Later", minutes: 900, time: "15:00", acco
   { slug: "earlier", name: "Earlier", minutes: 600, time: "10:00", accounts: {}, targetCount: 2 }];
 const initial = { revision: "1", date: "2026-11-10", timezone: "Africa/Harare",
   sync: { revision: "1", syncedAt: "2026-11-10T11:00:00Z", stale: false, state: "live" as const }, slots };
+/** The page reads the campaigns view once as well, for the two send-safety
+ *  warnings that ask about a campaign rather than about its place in the day.
+ *  The poll tests are about the schedule poll, so they count only that. */
+const polls = (fetch: { mock: { calls: unknown[][] } }) =>
+  fetch.mock.calls.filter((call) => String(call[0]).includes("/api/live/schedule")).length;
 
 it("passes occurrences without time-based row sorting and advances the clock without fetching", async () => {
   vi.useFakeTimers(); const fetch = vi.fn().mockResolvedValue(Response.json({ unchanged: true, revision: "1", sync: { stale: false } })); vi.stubGlobal("fetch", fetch);
   render(<LiveScheduleView initial={initial} writable={false} />);
   expect(screen.getByText("Timeline")).toBeTruthy();
   expect(calls.timeline.mock.lastCall?.[0].slots.map((slot: { slug: string }) => slot.slug)).toEqual(["later", "earlier"]);
-  await act(async () => { vi.advanceTimersByTime(15_000); }); expect(fetch).not.toHaveBeenCalled();
-  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); }); expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch.mock.calls[0][0]).toContain("/api/live/schedule?since=1");
+  await act(async () => { vi.advanceTimersByTime(15_000); }); expect(polls(fetch)).toBe(0);
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); }); expect(polls(fetch)).toBe(1);
+  expect(fetch.mock.calls.map((call) => String(call[0]))).toContain("/api/live/schedule?since=1");
 });
 
 /** A poll that lands mid-draft swaps the saved times out from under the editor. The timeline
@@ -29,15 +34,15 @@ it("holds the poll still while the timeline has a draft", async () => {
   vi.useFakeTimers(); const fetch = vi.fn().mockResolvedValue(Response.json({ unchanged: true, revision: "1", sync: { stale: false } })); vi.stubGlobal("fetch", fetch);
   render(<LiveScheduleView initial={initial} writable={false} />);
   await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(polls(fetch)).toBe(1);
 
   await act(async () => { calls.timeline.mock.lastCall?.[0].onEditingChange(true); });
   await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(polls(fetch)).toBe(1);
 
   await act(async () => { calls.timeline.mock.lastCall?.[0].onEditingChange(false); });
   await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(polls(fetch)).toBe(2);
 });
 
 /** The save's own notifyLiveChange fires before React re-renders, so the hook is still in
@@ -48,10 +53,37 @@ it("still refetches on an explicit change while the poll is held", async () => {
   render(<LiveScheduleView initial={initial} writable={false} />);
   await act(async () => { calls.timeline.mock.lastCall?.[0].onEditingChange(true); });
   await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
-  expect(fetch).not.toHaveBeenCalled();
+  expect(polls(fetch)).toBe(0);
 
   await act(async () => { window.dispatchEvent(new Event("genaie:changed")); });
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(polls(fetch)).toBe(1);
+});
+
+/** Its own read, so a campaigns view that fails costs the two warnings that
+ *  need it and leaves the schedule's own warnings standing. */
+it("hands the timeline the campaign facts the send-safety warnings need", async () => {
+  const fetch = vi.fn().mockImplementation(async (url: string) => Response.json(
+    url.includes("/api/live/campaigns")
+      ? { rows: [{ slug: "alpha", captionCount: 1 }, { slug: "beta", captionCount: 4 }],
+          context: { capSettings: { enabled: false } }, revision: "1", sync: { stale: false } }
+      : { unchanged: true, revision: "1", sync: { stale: false } }));
+  vi.stubGlobal("fetch", fetch);
+  render(<LiveScheduleView initial={initial} writable={false} />);
+  await act(async () => {});
+  expect(calls.timeline.mock.lastCall?.[0].safetyContext).toEqual({
+    capsEnabled: false, captionCounts: { alpha: 1, beta: 4 } });
+  expect(fetch.mock.calls.filter((call) => String(call[0]).includes("/api/live/campaigns"))).toHaveLength(1);
+});
+
+it("leaves the timeline without that context when the campaigns view fails", async () => {
+  const fetch = vi.fn().mockImplementation(async (url: string) => url.includes("/api/live/campaigns")
+    ? Response.json({ error: "Unavailable." }, { status: 503 })
+    : Response.json({ unchanged: true, revision: "1", sync: { stale: false } }));
+  vi.stubGlobal("fetch", fetch);
+  render(<LiveScheduleView initial={initial} writable={false} />);
+  await act(async () => {});
+  expect(calls.timeline.mock.lastCall?.[0].safetyContext).toBeUndefined();
+  expect(screen.getByText("Timeline")).toBeTruthy();
 });
 
 /** One timeline for both bot generations: the two capabilities arrive as separate reasons so a

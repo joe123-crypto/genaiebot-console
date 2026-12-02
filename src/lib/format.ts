@@ -63,6 +63,19 @@ export function worstCaseRunSeconds(groupCount: number) {
 }
 
 /**
+ * The same run at its quickest: no start jitter, and every gap at the engine's
+ * lower bound rather than its upper one. `worstCaseRunSeconds` answers "when
+ * can this run still be going", which is what decides a collision; this answers
+ * "how fast can this line be made to send", which is what decides whether
+ * WhatsApp sees a burst. Both read off the same constants
+ * (`promo_broadcast.py` DEFAULT_SEND_DELAY_MIN/MAX, SEND_ALLOWANCE_SECONDS).
+ */
+export function fastestRunSeconds(groupCount: number) {
+  if (groupCount <= 0) return 0;
+  return (groupCount - 1) * 20 + groupCount * 12;
+}
+
+/**
  * Minutes since midnight in the bot's own timezone, which is the scale every
  * slot on the timeline is already drawn on. The campaign day belongs to the
  * manifest's timezone rather than to the machine rendering it, so the zone is
