@@ -29,6 +29,7 @@ let accounts: ReturnType<typeof live>[];
 
 async function settle() { await act(async () => { for (let i = 0; i < 4; i += 1) await Promise.resolve(); }); }
 function card(id: string) { return screen.getByRole('article', { name: `Account ${id}` }); }
+function contactSelect() { return screen.getByLabelText('Number adverts give customers') as HTMLSelectElement; }
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -58,6 +59,7 @@ describe('line configuration controls', () => {
   it('are absent while the console is read-only', async () => {
     render(createElement(AccountManager, { writesEnabled: true, configWrites: false })); await settle();
     expect(screen.queryByRole('button', { name: /contact line/ })).toBeNull();
+    expect(screen.queryByLabelText('Number adverts give customers')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Use the linked number' })).toBeNull();
   });
 
@@ -86,11 +88,12 @@ describe('line configuration controls', () => {
   it('choose the contact line, and can stop using one', async () => {
     setContact.mockResolvedValue({ ok: true });
     render(createElement(AccountManager, { configWrites: true })); await settle();
-    fireEvent.click(within(card('ads')).getByRole('button', { name: 'Make this the contact line' }));
+    fireEvent.change(contactSelect(), { target: { value: 'ads' } });
     const dialog = screen.getByRole('alertdialog', { name: 'Make ads the contact line?' });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Make contact line' })); });
     expect(setContact).toHaveBeenCalledWith('ads');
-    fireEvent.click(within(card('default')).getByRole('button', { name: 'Stop using as contact line' }));
+    fireEvent.change(contactSelect(), { target: { value: '' } });
+    expect(screen.getByRole('alertdialog', { name: 'Stop using default as the contact line?' })).toBeTruthy();
     await act(async () => {
       fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Stop using it' }));
     });
@@ -100,7 +103,7 @@ describe('line configuration controls', () => {
   it('keep the question open on the reason when the bot refuses', async () => {
     setContact.mockResolvedValue({ ok: false, detail: 'refused', problems: ['defaults.contact_account must name an account with a number'] });
     render(createElement(AccountManager, { configWrites: true })); await settle();
-    fireEvent.click(within(card('ads')).getByRole('button', { name: 'Make this the contact line' }));
+    fireEvent.change(contactSelect(), { target: { value: 'ads' } });
     await act(async () => {
       fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Make contact line' }));
     });
@@ -111,9 +114,9 @@ describe('line configuration controls', () => {
   it('are disabled, saying why, when the bot is too old to report what it accepts', async () => {
     membership = { lines: membership.lines };
     render(createElement(AccountManager, { configWrites: true })); await settle();
-    const button = within(card('ads')).getByRole('button', { name: 'Make this the contact line' }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.title).toMatch(/predates editing/);
+    const select = contactSelect();
+    expect(select.disabled).toBe(true);
+    expect(select.title).toMatch(/predates editing/);
   });
 });
 

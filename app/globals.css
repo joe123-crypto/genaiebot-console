@@ -966,6 +966,32 @@ tr.row-line-off .cell-strong { color: var(--text); }
 
 .timeline-was { text-decoration: line-through; color: var(--text-faint); }
 
+/* Where a dragged run may not stop, because another campaign is on a line it
+   shares. Drawn behind the bars and under the now line, hatched rather than
+   filled: a solid block at this width reads as a bar of its own. Shown only
+   while a run is being moved or has its options open, so a resting timeline
+   stays about what runs, not about what cannot. */
+.timeline-blocked {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 4px;
+  pointer-events: none;
+  background: repeating-linear-gradient(135deg,
+    var(--danger-soft) 0 5px, transparent 5px 10px);
+  box-shadow: inset 0 0 0 1px var(--danger-border);
+}
+
+/* The warnings in the summary card that are about a line being put at risk,
+   rather than about the day being untidy. Marked with a rule down the side
+   instead of red text: the card is already amber, and recolouring the sentence
+   would leave the two kinds competing for the same attention. */
+.schedule-risk {
+  border-left: 2px solid var(--danger-border);
+  padding-left: 8px;
+  margin-left: -10px;
+}
+
 .day-timeline, .timeline-body { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
 .day-timeline > :not(.timeline-body) { flex: none; }
 .timeline-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -1962,41 +1988,22 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .timeline-body { padding: 8px 12px; }
 }
 
-/* Live WhatsApp account management. */
-.account-toolbar, .account-actions, .account-dialog-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+/* Live WhatsApp account management: the dialogs. The page itself is laid
+   out with the Settings bands and rows, under "Lines" further down. */
+.account-actions, .account-dialog-head {
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-wrap: wrap;
 }
-.account-toolbar { margin-bottom: 22px; color: var(--text-muted); font-size: 13px; }
-.account-observed { display: block; font-size: 12px; color: var(--text-muted); }
-.account-button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-  padding: 9px 13px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
-  background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
-}
-.account-button:hover:not(:disabled) { background: var(--surface-muted); }
-.account-button:disabled { opacity: .5; cursor: not-allowed; }
-.account-button:focus-visible, .account-icon-button:focus-visible, .account-form input:focus-visible { outline: 3px solid var(--primary-border); outline-offset: 3px; }
-.account-button-primary { background: var(--primary); border-color: var(--primary); color: var(--text-inverse); }
-.account-button-primary:hover:not(:disabled) { background: var(--primary-strong); }
-.account-button-danger { color: var(--danger-text); border-color: var(--danger-border); }
-.account-button-danger:hover:not(:disabled) { background: var(--danger-soft); }
-.account-card-body { display: grid; gap: 16px; }
-.account-number { font-size: 20px; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; }
-.account-policy { margin-top: -10px !important; }
-.account-contact { margin-left: 8px; }
-.account-stats { display: flex; gap: 32px; }
-.account-stats strong { display: block; font-size: 23px; font-weight: 600; }
-.account-actions { justify-content: flex-start; }
-.account-card-body .card-note { margin: 0; }
-.account-notice { padding: 12px 16px; border: 1px solid var(--success-border); border-radius: var(--radius-sm); background: var(--success-soft); color: var(--success-ink); }
+.account-icon-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .account-dialog { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; margin: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow-pop); color: var(--text); background: var(--surface); }
 .account-dialog::backdrop { background: var(--scrim); }
-.account-dialog-head { flex-wrap: nowrap; margin-bottom: 18px; }
+.account-dialog-head { flex-wrap: nowrap; justify-content: space-between; margin-bottom: 18px; }
+.account-dialog .account-actions { justify-content: flex-end; margin-top: 18px; }
+.account-form .btn { justify-self: end; }
 .account-dialog-head h2 { margin: 0; font-size: 19px; }
 .account-icon-button { display: inline-flex; background: none; border: 0; color: var(--text-muted); padding: 6px; cursor: pointer; }
 .account-form { display: grid; gap: 12px; }
 .account-form label { font-weight: 600; }
-.account-form input { width: 100%; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; }
+.account-form input { width: 100%; }
 .account-pairing { text-align: center; }
 .account-pairing img { display: block; width: min(280px, 100%); height: auto; margin: 18px auto; image-rendering: pixelated; }
 /* Where the code will be, the size it will be, so nothing moves when it comes. */
@@ -2009,7 +2016,7 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 /* A QR code only scans with a light quiet zone round it. White in either theme;
    an outline so it costs no layout, and on light's white card it is unseen. */
 .account-pairing img { background: #ffffff; outline: 12px solid #ffffff; border-radius: 2px; }
-@media (max-width: 600px) { .account-stats { gap: 22px; } .account-actions { gap: 8px; } }
+@media (max-width: 600px) { .account-actions { gap: 8px; } }
 
 /* --------------------------------------------------------------- setup ----- */
 /* Creating a workspace's bot: the stages it is waiting on, in order. */
@@ -2173,7 +2180,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .campaign-unavailable { margin-bottom: 16px; }
 .campaign-unavailable .card-note { margin-top: 8px; }
 .campaign-switch { display: inline-flex; align-items: center; gap: 6px; }
-.account-config { border-top: 1px solid var(--border); padding-top: 12px; }
 
 /* Settings and Account: bands, each with what it is about on the left -- held in place
    while its cards scroll past -- and nothing but rows of controls on the
@@ -2425,6 +2431,96 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .theme-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cap-tiers { grid-template-columns: minmax(0, 1fr); }
   .settings-danger .setting-control .btn { width: 100%; }
+}
+
+/* WhatsApp lines: the Settings bands, holding one card per line. Each card
+   says who the line is and what state it is in across its head, what it
+   carries as a strip of counts, then a row per thing the operator can do,
+   with the control on the right -- the same rows Settings is made of. */
+.lines-page .btn:has(> svg) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn-icon { padding: 7px 9px; color: var(--text-muted); }
+/* Unlink sits beside Relink as its equal in size, but not in weight: red
+   ink on the card, not a red slab that outshouts the safe actions. */
+.btn-danger-quiet { color: var(--danger-text); border-color: var(--danger-border); }
+.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-soft); }
+
+/* The live status, a fact about the page rather than an action. */
+.live-indicator { display: inline-flex; align-items: center; gap: 7px; margin-right: 6px; color: var(--text-muted); font-size: 12.5px; }
+.live-indicator .run-dot.is-off { background: var(--warning); }
+.live-indicator time { font-variant-numeric: tabular-nums; }
+
+/* The actions wrap under the title on a narrow window instead of squeezing it. */
+.lines-page > .page-head { flex-wrap: wrap; row-gap: 12px; }
+.lines-page > .page-head > .page-heading { flex: 1 1 22rem; min-width: 0; }
+.lines-page > .page-head .page-actions { margin-left: auto; }
+
+.lines-messages { display: flex; flex-direction: column; gap: 8px; max-width: 1080px; }
+.lines-messages:not(:empty) { margin-bottom: 8px; }
+.lines-messages > .banner { margin: 0; }
+
+.settings-group-meta { margin-top: 16px; }
+.lines-summary { display: grid; gap: 8px; margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-muted); }
+.lines-summary > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+.lines-summary dt { color: var(--text-muted); font-size: 12.5px; }
+.lines-summary dd { margin: 0; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+.lines-loading { color: var(--text-muted); font-size: 13px; }
+
+.line-card-head { flex-wrap: nowrap; align-items: center; gap: 14px; padding-top: 16px; padding-bottom: 16px; }
+.line-card-head > .section-heading { flex: 1 1 auto; }
+.line-card-head > .section-actions { flex: none; }
+.line-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+  color: var(--success-ink);
+}
+.line-avatar.is-large { width: 52px; height: 52px; }
+.line-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 15px; overflow-wrap: anywhere; }
+.line-meta { display: flex; flex-wrap: wrap; gap: 2px 0; margin: 0; color: var(--text-muted); font-size: 12.5px; }
+.line-meta > span + span::before { content: "·"; margin: 0 8px; color: var(--text-faint); }
+.line-number { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.line-busy { color: var(--text-muted); font-size: 12.5px; }
+
+/* Three counts in a row, ruled apart, compared across like the cap tiers. */
+.line-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 12px 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+.line-stats > div { display: flex; flex-direction: column; gap: 1px; padding: 8px 14px; min-width: 0; }
+.line-stats > div + div { border-left: 1px solid var(--border); }
+.line-stats dt { color: var(--text-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.line-stats dd { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.line-campaigns { margin: 8px 0 4px; }
+.line-stats + .setting-row, .line-campaigns + .setting-row { margin-top: 8px; border-top: 1px solid var(--border); }
+.line-controls { gap: 8px; flex-wrap: wrap; }
+/* The callout's button sits at its end, level with the sentence. */
+.line-callout { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.line-callout > p { margin: 0; flex: 1 1 260px; min-width: 0; }
+.line-callout strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.line-callout.is-warning strong { color: inherit; }
+.line-card .section-body > .setting-callout:last-child { margin-bottom: 16px; }
+
+.lines-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 36px 24px; text-align: center; }
+.lines-empty > p { margin: 0; max-width: 52ch; color: var(--text-muted); font-size: 13px; line-height: 1.55; }
+.lines-empty > .setting-callout { margin: 0; text-align: left; }
+.lines-empty > .btn { margin-top: 6px; }
+
+@media (max-width: 640px) {
+  .line-card-head { flex-wrap: wrap; }
+  .line-card-head > .section-heading { flex-basis: calc(100% - 54px); }
+  .line-card-head > .section-actions { margin-left: 54px; }
+  .line-stats > div { padding: 8px 10px; }
+  .line-stats dd { font-size: 16px; }
+  .line-controls > .btn { flex: 1 1 0; }
 }
 
 /* -------------------------------------------------------- account page ---- */

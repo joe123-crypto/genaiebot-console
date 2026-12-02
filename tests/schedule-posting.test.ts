@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { allWithheld, clashes, nextUp, postingSlots, runEndsAt, runningNow, type DaySlot } from "@/src/domains/schedule";
+import { blockedRanges, sendSafety } from "@/src/domains/send-safety";
 import { NO_LINE_AVAILABILITY, lineAvailability, type LineAvailabilityMap, type LineStatus } from "@/src/domains/line-availability";
 
 const POSTING: LineStatus = { enabled: true, linked: true, running: true, connected: true };
@@ -64,4 +65,13 @@ describe("the day with a line down", () => {
     expect(runningNow(posted, 545)).toEqual([]);
     expect(nextUp(posted, 500)?.slug).toBe("beta");
   });
+});
+
+
+it("excludes wholly withheld runs from safety warnings and forbidden times", () => {
+  const slots = [slot("alpha", 540, { ads: 300 }), slot("beta", 550, { default: 5 })];
+  const posted = postingSlots(slots, map({ default: POSTING, ads: OFFLINE }));
+  expect(sendSafety(posted)).toEqual([]);
+  expect(blockedRanges(posted[0], posted)).toEqual([]);
+  expect(blockedRanges(posted[1], posted)).toEqual([]);
 });

@@ -10,7 +10,8 @@ import { useLineAvailability } from "@/app/_components/use-line-availability";
 import { stoppedLines } from "@/src/domains/line-availability";
 import type { SummaryWarning } from "./entry-timeline";
 import { liveFetch, useLivePoll } from "@/app/_components/use-live";
-import type { LiveSchedule } from "@/src/lib/live-types";
+import type { CampaignRow, LivePage, LiveSchedule } from "@/src/lib/live-types";
+import type { SafetyContext } from "@/src/domains/send-safety";
 
 export function LiveScheduleView({ initial, initialError, writable }: { initial: LiveSchedule | null; initialError?: string; writable: boolean }) {
   const [data, setData] = useState(initial);
@@ -20,6 +21,12 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
    *  from under the operator mid-edit. Saving dispatches genaie:changed, which refetches
    *  immediately regardless of the interval. */
   const [editing, setEditing] = useState(false);
+  /** Two of the send-safety warnings ask about the campaign rather than about
+   *  its place in the day -- whether daily ad caps are on, how many captions it
+   *  rotates. Read from the campaigns view on its own, the way the counts
+   *  beside the card already read from theirs, so a failure here costs those
+   *  two warnings and nothing else. */
+  const [safetyContext, setSafetyContext] = useState<SafetyContext | undefined>(undefined);
   const latest = useRef(data); latest.current = data;
   useEffect(() => { const update = () => setNow(minutesOfDay(new Date(), data?.timezone)); update();
     const timer = setInterval(update, 15_000); return () => clearInterval(timer); }, [data?.timezone]);
@@ -32,6 +39,19 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
     } catch (reason) { if (!signal?.aborted) setError(reason instanceof Error ? reason.message : "Schedule updates unavailable."); }
   }
   useEffect(() => { if (initial) return; const controller = new AbortController(); void read(controller.signal); return () => controller.abort(); }, [initial]);
+  useEffect(() => {
+    const controller = new AbortController();
+    liveFetch<LivePage<CampaignRow>>("campaigns", new URLSearchParams(), controller.signal)
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setSafetyContext({
+          capsEnabled: page.context?.capSettings?.enabled,
+          captionCounts: Object.fromEntries((page.rows ?? []).map((row) => [row.slug, row.captionCount])),
+        });
+      })
+      .catch(() => { /* The schedule's own warnings do not depend on this. */ });
+    return () => controller.abort();
+  }, []);
   useLivePoll(read, !editing);
   const gate = canEditSchedule(writable, data?.writes);
   const entryGate = canEditScheduleEntries(writable, data?.writes);
@@ -54,5 +74,6 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
       saveUnavailableReason={gate.allowed ? undefined : gate.reason}
       entriesUnavailableReason={entryGate.allowed ? undefined : entryGate.reason}
       onEditingChange={setEditing}
+      safetyContext={safetyContext}
       summary={<ScheduleCounts campaignsToday={new Set(data.slots.map((slot) => slot.slug)).size} />} /> : <p role="status">Loading the live schedule…</p>}</>;
 }

@@ -105,17 +105,29 @@ describe("independent timeline entries", () => {
     expect(bar().className).not.toContain("is-inactive");
   });
   it("pastes a daily repeat with a stable unique entry ID and preserves the source", async () => {
+    // 12:00 is clear of alpha's own 11:00 run and of beta's 15:00 one, on the
+    // line all three share; a time that is not gets moved, which is its own
+    // test below.
     const view = mount(); fireEvent.click(bar()); click("Copy");
-    fireEvent.change(screen.getByLabelText("Paste time"), { target: { value: "14:25" } }); click("Paste daily repeat");
+    fireEvent.change(screen.getByLabelText("Paste time"), { target: { value: "12:00" } }); click("Paste daily repeat");
     expect(view.container.querySelector('[data-campaign="alpha"]')?.querySelectorAll('[role="slider"]').length).toBe(3);
-    expect(screen.getByLabelText("Start time").getAttribute("value")).toBe("14:25");
+    expect(screen.getByLabelText("Start time").getAttribute("value")).toBe("12:00");
     click("Save changes");
     await waitFor(() => expect(mock.notify).toHaveBeenCalledOnce());
     const input = mock.save.mock.calls[0][0] as ScheduleEntriesRequest;
     expect(input.changes).toHaveLength(1);
-    expect(input.changes[0]).toMatchObject({ slug: "alpha", time: "14:25", create: true });
+    expect(input.changes[0]).toMatchObject({ slug: "alpha", time: "12:00", create: true });
     expect(input.changes[0].entryId).not.toBe("primary");
     expect(input.changes[0].entryId).not.toBe("repeat");
+  });
+
+  /** A typed time is a deliberate choice, so the guardrail moving it has to be
+   *  said out loud rather than silently applied. */
+  it("moves a pasted time clear of another run on the same line, and says so", () => {
+    mount(); fireEvent.click(bar()); click("Copy");
+    fireEvent.change(screen.getByLabelText("Paste time"), { target: { value: "14:25" } }); click("Paste daily repeat");
+    expect(screen.getByLabelText("Start time").getAttribute("value")).toBe("14:10");
+    expect(screen.getByText(/14:25 would have run alongside another campaign on the same line\. Pasted at 14:10 instead\./)).toBeDefined();
   });
   it("pastes on an empty track time and Reset discards all staged actions", () => {
     const view = mount(); fireEvent.click(bar()); click("Copy");

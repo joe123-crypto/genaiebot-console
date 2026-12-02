@@ -142,44 +142,116 @@ export function lineOf(slot: DaySlot) {
   return Object.entries(slot.accounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "default";
 }
 
+/**
+ * The lines a run actually posts from: every line carrying at least one of its
+ * groups. A slot naming none falls back to the default line, which is what the
+ * bot does for a group whose doc has no `account` (`promo_broadcast.py`
+ * DEFAULT_ACCOUNT).
+ */
+export function linesOf(slot: DaySlot): string[] {
+  const named = Object.entries(slot.accounts).filter(([, count]) => count > 0).map(([line]) => line);
+  return named.length ? named : ["default"];
+}
+
+/**
+ * How many groups this run posts to on one line -- that is, the messages it
+ * puts on that WhatsApp number.
+ *
+ * `targetCount` is the run's total across every line it uses, so it overstates
+ * any single line's load and must never stand in for this. A campaign split 88
+ * default / 15 ads is one run of 103 but two very different loads, and reading
+ * the total as the line's load is what made the overlap card report the ads
+ * line as badly as the default one.
+ */
+export function sendsOn(slot: DaySlot, line: string): number {
+  const named = Object.entries(slot.accounts).filter(([, count]) => count > 0);
+  if (!named.length) return line === "default" ? slot.targetCount : 0;
+  return slot.accounts[line] ?? 0;
+}
+
+/**
+ * The minutes a run occupies, worst case. The end is open-ended on purpose: a
+ * run starting late in the day can still be posting after midnight, and the
+ * callers that care wrap it themselves rather than having it silently clipped.
+ */
+export function busyWindow(slot: DaySlot): [number, number] {
+  return [slot.minutes, runEndsAt(slot)];
+}
+
 export type Clash = {
+  /** The line both runs put messages on. */
   account: string;
   /** The run that is still going. */
   current: DaySlot;
   /** The run it would be going into. */
   next: DaySlot;
-  /** Minutes since midnight at which `current`'s worst case ends. */
+  /** Minutes since midnight at which `current`'s worst case ends. May run past
+   *  1440 for a run that bleeds over midnight. */
   finishes: number;
+  /** Messages each run puts on THIS line, which is what decides whether the
+   *  collision matters. A pair meeting on a line they each touch twice is not
+   *  the same event as one meeting on a line carrying ninety groups. */
+  sends: number;
+  nextSends: number;
+  /** Both runs are the same campaign. Its later entry finds the per-campaign
+   *  run lock taken (`console_campaigns.py` flock) and posts nothing at all --
+   *  a silent miss, not a doubled send rate, so it is reported apart. */
+  selfCollision: boolean;
 };
 
 /**
- * Two campaigns on the same line must not overlap: a run can start up to
- * 15 min late and then needs a random 20-60s per group. This is the rule
- * `deploy/test_promo_send_spacing.py` asserts, reported rather than assumed.
+ * Two runs that share a WhatsApp line must not be in flight together: the
+ * 20-60 s spacing the engine applies is per run, not per line, so two
+ * overlapping runs interleave and halve the line's effective gap. That is the
+ * mechanism behind a line being limited, and the bot says so in its own words
+ * (`deploy/gateway_campaigns.py` `problems`), which this mirrors:
+ *
+ * - runs are grouped by line, and only the lines a run actually posts from
+ *   count -- two campaigns on disjoint lines never collide, however close
+ *   their times;
+ * - each run is compared with the next one on that line, the last wrapping
+ *   round to the first, because a run late in the day can still be posting
+ *   after midnight;
+ * - a campaign meeting its OWN next entry is a different fault and is marked
+ *   as such, reported once rather than once per shared line.
  *
  * Only adjacent pairs are compared, so one long run swallowing two later slots
- * is reported once — as the collision an operator has to fix first.
+ * is reported once -- as the collision an operator has to fix first.
  *
  * The slots are sorted here rather than taken on trust: `daySlots` returns them
  * in order, but a time being dragged on the Schedule screen can cross its
  * neighbour, and comparing that unsorted would quietly miss the clash.
+ *
+ * How much a clash matters is deliberately left to the caller, which has the
+ * `sends` counts to weigh it with; reporting is not judging.
  */
 export function clashes(slots: DaySlot[]): Clash[] {
   const perAccount = new Map<string, DaySlot[]>();
   for (const slot of slots.filter(posts).sort((a, b) => a.minutes - b.minutes)) {
-    const accounts = Object.entries(slot.accounts).filter(([, count]) => count > 0).map(([account]) => account);
-    for (const account of accounts.length ? accounts : ["default"]) {
+    for (const account of linesOf(slot)) {
       perAccount.set(account, [...(perAccount.get(account) ?? []), slot]);
     }
   }
 
   const found: Clash[] = [];
+  const reportedSelf = new Set<string>();
   for (const [account, accountSlots] of perAccount) {
-    for (let index = 0; index < accountSlots.length - 1; index += 1) {
+    if (accountSlots.length < 2) continue;
+    for (let index = 0; index < accountSlots.length; index += 1) {
       const current = accountSlots[index];
-      const next = accountSlots[index + 1];
+      const wraps = index === accountSlots.length - 1;
+      const next = wraps ? accountSlots[0] : accountSlots[index + 1];
       const finishes = runEndsAt(current);
-      if (finishes > next.minutes) found.push({ account, current, next, finishes });
+      if (finishes <= next.minutes + (wraps ? 1440 : 0)) continue;
+      const selfCollision = current.slug === next.slug;
+      // Said once for the campaign, not once for each line it happens to share
+      // with itself: the run lock is per campaign, so the miss is too.
+      if (selfCollision) {
+        if (reportedSelf.has(current.slug)) continue;
+        reportedSelf.add(current.slug);
+      }
+      found.push({ account, current, next, finishes, selfCollision,
+        sends: sendsOn(current, account), nextSends: sendsOn(next, account) });
     }
   }
   return found;
