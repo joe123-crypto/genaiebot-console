@@ -144,11 +144,20 @@ export function heldBackLabel(
  * Why a declared campaign is not posting, in a few words -- or null when it is.
  * Two switches decide it: the operator's own (in Firestore) and whether a cron
  * is registered. A bot older than the split reports only the combined one.
+ *
+ * A campaign with no posting time at all is reported apart from both. It is not
+ * a cron that failed to register, which is a fault; it is a campaign nobody has
+ * put on the timeline yet, which is a step the operator still has to take, and
+ * saying "no cron registered" for it would send them looking for a problem that
+ * is not there.
  */
-export function campaignOffLabel(campaign: { enabled: boolean; storeEnabled?: boolean; cronEnabled?: boolean; scheduleStatus?: "ready" | "pending" }) {
+export function campaignOffLabel(campaign: { enabled: boolean; storeEnabled?: boolean; cronEnabled?: boolean; scheduleStatus?: "ready" | "pending"; hour?: number | null }) {
   if (campaign.scheduleStatus === "pending") return "scheduling pending";
   if (campaign.enabled) return null;
   const switchedOff = campaign.storeEnabled === false;
+  const unscheduled = campaign.hour === null;
+  if (switchedOff && unscheduled) return "switched off · not scheduled";
+  if (unscheduled) return "not scheduled";
   const noCron = campaign.cronEnabled === false;
   if (switchedOff && noCron) return "switched off · no cron";
   if (noCron) return "no cron registered";

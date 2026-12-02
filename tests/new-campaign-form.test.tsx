@@ -70,7 +70,7 @@ describe("new campaign form", () => {
     expect(mock.push).not.toHaveBeenCalled();
   });
   it("goes on with just a name and a time when the bot needs no pictures or groups", async () => {
-    render(<NewCampaignForm {...props} requirements={{ pictures: false, groups: false }} />);
+    render(<NewCampaignForm {...props} requirements={{ pictures: false, groups: false, schedule: true }} />);
     expect(screen.getByText(/Optional\. Without a picture, each post is the caption as a text message\./)).toBeTruthy();
     expect(screen.getByText(/Optional\. You can add groups later/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sale" } });
@@ -78,6 +78,20 @@ describe("new campaign form", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => expect(mock.push).toHaveBeenCalledWith("/campaigns/new/caption"));
     expect(stashed().draft).toMatchObject({ name: "Sale", images: [], groups: [] });
+  });
+
+  it("asks for no posting time when the bot stores a campaign without one", async () => {
+    // The whole point of the flow: a campaign is created with no time and does
+    // not appear on the timeline until the operator puts it there.
+    render(<NewCampaignForm {...props} requirements={{ pictures: false, groups: false, schedule: false }} />);
+    expect(screen.queryByLabelText("Posting time")).toBeNull();
+    expect(screen.queryByLabelText("Repeat")).toBeNull();
+    expect(screen.getByText(/Add it to the Day timeline on Home to choose when it posts/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sale" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(mock.push).toHaveBeenCalledWith("/campaigns/new/caption"));
+    // No invented time rides along in the stash.
+    expect(stashed().draft.schedule).toBeUndefined();
   });
   it("keeps the draft on failed refresh and still prepares the details", () => {
     const view = render(<NewCampaignForm {...props} />); fill();

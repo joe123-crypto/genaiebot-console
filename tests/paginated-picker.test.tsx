@@ -15,6 +15,12 @@ function group(jid: string, name: string, promos: string[], pausedPromos?: strin
   return { jid, name, account: "ads", status: "active", promos, pausedPromos, allowedToday: [] };
 }
 
+/** A campaign row as the live view serves it. The picker hands the whole row
+ *  back, because a caller placing one on the Day timeline needs its group
+ *  count, its lines and the revision an entry write has to quote. */
+const FRUIT = { slug: "fruit-trees", name: "Fruit Trees" };
+const WEB = { slug: "web-design", name: "Web Design" };
+
 function page(rows: ReturnType<typeof group>[], options: { nextCursor?: string; campaignMetadata?: boolean } = {}) {
   return Response.json({
     rows,
@@ -82,7 +88,7 @@ describe("campaign counts in the group picker", () => {
 describe("posting days in the campaign picker", () => {
   const schedule = { gate: { allowed: true } as const };
   const campaignPage = Response.json({
-    rows: [{ slug: "fruit-trees", name: "Fruit Trees" }, { slug: "web-design", name: "Web Design" }],
+    rows: [FRUIT, WEB],
     revision: "1", sync: { stale: false, revision: "1", state: "live", syncedAt: null }, nextCursor: null,
   });
 
@@ -111,8 +117,8 @@ describe("posting days in the campaign picker", () => {
     expect(screen.getAllByRole("checkbox", { name: "Only on certain days" })).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Add 2 selected" }));
     expect(choose).toHaveBeenCalledWith([
-      { id: "fruit-trees", name: "Fruit Trees", weekdays: [1, 3] },
-      { id: "web-design", name: "Web Design" },
+      { id: "fruit-trees", name: "Fruit Trees", weekdays: [1, 3], campaign: FRUIT },
+      { id: "web-design", name: "Web Design", campaign: WEB },
     ]);
   });
 
@@ -134,7 +140,7 @@ describe("posting days in the campaign picker", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Fruit Trees/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Fruit Trees/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add 1 selected" }));
-    expect(choose).toHaveBeenCalledWith([{ id: "fruit-trees", name: "Fruit Trees" }]);
+    expect(choose).toHaveBeenCalledWith([{ id: "fruit-trees", name: "Fruit Trees", campaign: FRUIT }]);
   });
 
   it("says why days are unavailable and still adds campaigns without them", async () => {
@@ -143,7 +149,7 @@ describe("posting days in the campaign picker", () => {
     expect(screen.getByText("The bot does not accept changes to weekly yet.")).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "Only on certain days" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add 1 selected" }));
-    expect(choose).toHaveBeenCalledWith([{ id: "fruit-trees", name: "Fruit Trees" }]);
+    expect(choose).toHaveBeenCalledWith([{ id: "fruit-trees", name: "Fruit Trees", campaign: FRUIT }]);
   });
 
   it("leaves a picker with no schedule offer alone", async () => {

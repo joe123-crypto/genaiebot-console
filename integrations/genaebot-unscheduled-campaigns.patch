@@ -1,0 +1,637 @@
+diff --git a/deploy/gateway_campaigns.py b/deploy/gateway_campaigns.py
+index 66ec815..efe8ab5 100644
+--- a/deploy/gateway_campaigns.py
++++ b/deploy/gateway_campaigns.py
+@@ -74,8 +74,22 @@ TIMEOUT_SECONDS = 180
+ # What a gate is allowed to act on. A campaign is only included when all of
+ # these are present and of the right type, because a gate that silently defaults
+ # a missing schedule to midnight is worse than one that says it cannot tell.
+-REQUIRED = ("slug", "enabled", "hour", "minute", "timezone", "targetCount",
+-            "timeoutSeconds")
++REQUIRED = ("slug", "enabled", "timezone", "targetCount", "timeoutSeconds")
++# Only a campaign with a run to report has a time of day. One that has never
++# been put on the timeline, or whose last run was taken off it, reports none --
++# and a gate that demanded one refused to read the whole fleet over a campaign
++# that is correctly unscheduled, before it ever got as far as job_names.
++SCHEDULED_REQUIRED = ("hour", "minute")
++
++
++def unscheduled(row):
++    """No live run at all, as the gateway reports it.
++
++    An older bot reports no entries list at all, which is never this: absent is
++    "this bot does not break runs out into entries", while an empty list is
++    "this campaign has none"."""
++    entries = row.get("scheduleEntries")
++    return isinstance(entries, list) and not entries and row.get("hour") is None
+ 
+ 
+ # Mirrors of workspace/lib/promo_broadcast.py's defaults, pinned by a test. The
+@@ -156,7 +170,8 @@ def parse(text):
+     for row in rows:
+         if not isinstance(row, dict):
+             raise Unavailable("a campaign row is not an object")
+-        missing = [name for name in REQUIRED if row.get(name) is None]
++        names = REQUIRED if unscheduled(row) else REQUIRED + SCHEDULED_REQUIRED
++        missing = [name for name in names if row.get(name) is None]
+         if missing:
+             raise Unavailable("campaign %r is missing %s"
+                               % (row.get("slug"), ", ".join(missing)))
+@@ -222,11 +237,23 @@ def job_names(rows):
+     A campaign converted from a script keeps its original ``<slug>-promo`` job;
+     one created in the console has ``console-<slug>-promo``. Either way the
+     gateway reports the name. Its campaign switch can be on while its primary
+-    entry is paused, so also honor the last confirmed primary pause."""
++    entry is paused, so also honor the last confirmed primary pause.
++
++    A campaign with no live entries requires no job at all. That covers one
++    created unscheduled -- whose runs, when it gets any, are
++    ``console-entry-<slug>-<id>`` and never the primary name -- and one whose
++    last run was removed from the timeline. Without this, taking a campaign off
++    the timeline would fail the next deploy with "required campaigns are not
++    enabled" for a job that is correctly absent."""
+     names = set()
+     for row in enabled(rows):
++        entries = row.get("scheduleEntries")
++        if entries is not None and not entries:
++            continue
+         if any(entry.get("entryId") == "primary" and (entry.get("confirmed") or {}).get("paused") is True
+-               for entry in row.get("scheduleEntries") or []):
++               for entry in entries or []):
++            continue
++        if entries and not any(entry.get("entryId") == "primary" for entry in entries):
+             continue
+         name = row.get("jobName")
+         if not isinstance(name, str) or not name:
+@@ -276,6 +303,12 @@ def starts(row):
+ 
+     A row without entries (an older bot) falls back to its own time."""
+     entries = row.get("scheduleEntries")
++    # Nothing fires, so it holds no window and can collide with nothing. Asked
++    # of `unscheduled` rather than of an empty list alone: a weekday-restricted
++    # campaign with no occurrence today also reports no entries while keeping an
++    # hour, and silently dropping it would stop the overlap lint checking it.
++    if unscheduled(row):
++        return []
+     if not isinstance(entries, list) or not entries:
+         return [(row.get("jobName") or row["slug"], ZoneInfo(row["timezone"]),
+                  int(row["hour"]), int(row["minute"]))]
+diff --git a/deploy/promo_fixture.py b/deploy/promo_fixture.py
+index c737188..a1cdbf1 100644
+--- a/deploy/promo_fixture.py
++++ b/deploy/promo_fixture.py
+@@ -67,12 +67,17 @@ def schedule(time, *, weekdays=None, timezone="Africa/Harare"):
+ 
+ def campaign(name, time, *, enabled=True, captions=None, prefix="XX",
+              images=1, weekdays=None, job=None, timeout=7200, status="ready"):
+-    """One data-defined campaign document, as the store holds it."""
++    """One data-defined campaign document, as the store holds it.
++
++    ``time=None`` is a campaign with no schedule at all: it exists and posts
++    nothing until the console's timeline gives it a run, which it holds as an
++    empty ``scheduleEntries`` map and no ``schedule`` key."""
+     doc = {"kind": "console", "name": name.replace("-", " ").title(),
+            "enabled": enabled,
+            "captions": captions or ["%s caption one" % name, "%s caption two" % name],
+            "tracking": {"label": name, "prefix": prefix},
+-           "schedule": schedule(time, weekdays=weekdays),
++           **({"schedule": schedule(time, weekdays=weekdays)} if time is not None
++              else {"scheduleEntries": {}}),
+            "timeoutSeconds": timeout, "failureAlertTo": LINES["default"],
+            "images": [{"filename": "%s-%d.jpg" % (name, n + 1),
+                        "key": "ads/%s/%s.jpg" % (name, "%064x" % (n + 1)),
+@@ -108,6 +113,9 @@ def membership():
+                               job="alpha-promo"),
+             "beta": campaign("beta", "13:21", prefix="BE"),
+             "paused": campaign("paused", "15:43", prefix="PA", enabled=False),
++            # Switched on and never given a posting time: it must read as "not
++            # scheduled" everywhere rather than breaking a reader or a gate.
++            "unplaced": campaign("unplaced", None, prefix="UN"),
+         },
+         "groups": groups,
+     }
+diff --git a/deploy/test_console_read.py b/deploy/test_console_read.py
+index c82cdb8..08400f2 100644
+--- a/deploy/test_console_read.py
++++ b/deploy/test_console_read.py
+@@ -189,7 +189,9 @@ class ConsoleReadTests(BridgeCase):
+             self.assertIsInstance(record["assets"], list)
+             for asset in record["assets"]:
+                 self.assertEqual(set(asset), ASSET_KEYS, record["slug"])
+-        slots = [(r["hour"], r["minute"]) for r in records]
++        # console-read sorts an unscheduled campaign last rather than at
++        # midnight, so the expected order uses the same key it does.
++        slots = [(r["hour"] if r["hour"] is not None else 99, r["minute"] or 0) for r in records]
+         self.assertEqual(slots, sorted(slots))
+ 
+     def test_a_converted_campaign_reports_the_job_name_it_kept(self):
+@@ -295,7 +297,12 @@ class ConsoleReadTests(BridgeCase):
+         off = self.disabled()
+         self.assertTrue(off, "expected the fixture to switch one campaign off")
+         for record in self.ok("campaigns", "--date", DAY)["campaigns"]:
+-            self.assertTrue(record["scheduleEntries"], record["slug"])
++            # A campaign with no posting time has no runs to carry the switch.
++            # Every other one must still have at least one.
++            if record["hour"] is None:
++                self.assertEqual(record["scheduleEntries"], [], record["slug"])
++            else:
++                self.assertTrue(record["scheduleEntries"], record["slug"])
+             for entry in record["scheduleEntries"]:
+                 self.assertIs(entry["campaignEnabled"], record["storeEnabled"], record["slug"])
+ 
+@@ -304,10 +311,20 @@ class ConsoleReadTests(BridgeCase):
+         self.assertTrue(off, "expected the fixture to switch one campaign off")
+         for record in self.ok("campaigns", "--date", DAY)["campaigns"]:
+             self.assertIsInstance(record["enabled"], bool, record["slug"])
+-            self.assertEqual(record["enabled"], record["slug"] not in off,
++            self.assertIsInstance(record["storeEnabled"], bool, record["slug"])
++            self.assertEqual(record["storeEnabled"], record["slug"] not in off,
+                              record["slug"])
+-        self.assertEqual(self.ok("groups", "--date", DAY)["disabledPromos"],
+-                         sorted(off))
++            # `enabled` is "will post", which a campaign with no runs is not
++            # however its switch is set -- so it is never reported as posting.
++            expected = record["slug"] not in off and record["hour"] is not None
++            self.assertEqual(record["enabled"], expected, record["slug"])
++        # `disabledPromos` is "nothing may predict a send for it today", which
++        # is a wider set than the switch: it already covered a campaign with no
++        # occurrence on this date, and now covers one with no runs at all.
++        records = self.ok("campaigns", "--date", DAY)["campaigns"]
++        silent = sorted(off | {r["slug"] for r in records if r["scheduleMinutes"] is None})
++        self.assertEqual(self.ok("groups", "--date", DAY)["disabledPromos"], silent)
++        self.assertIn("unplaced", silent)
+ 
+     def test_a_switched_off_campaign_is_never_predicted_to_send(self):
+         """It stands down whatever the caps say. It stays in each group's
+diff --git a/deploy/test_gateway_campaigns.py b/deploy/test_gateway_campaigns.py
+index 60d3ac7..8854849 100644
+--- a/deploy/test_gateway_campaigns.py
++++ b/deploy/test_gateway_campaigns.py
+@@ -67,6 +67,35 @@ class ParseTest(unittest.TestCase):
+         ]))
+         self.assertEqual(gc.job_names(rows), {"active-promo", "pending-promo"})
+ 
++    def test_a_campaign_with_no_runs_is_read_rather_than_refused(self):
++        """`parse` runs before any gate. Demanding a time from a campaign that
++        has none refused the whole fleet -- failing the release gate and the
++        deploy window together, before either could reach its own rules."""
++        rows = gc.parse(reply([row("unscheduled", hour=None, minute=None, scheduleEntries=[]),
++                               row("active")]))
++        self.assertEqual([entry["slug"] for entry in rows], ["unscheduled", "active"])
++        # Nothing fires, so it occupies no window and collides with nothing.
++        self.assertEqual(gc.starts(rows[0]), [])
++
++    def test_a_campaign_with_no_occurrence_today_still_reports_its_window(self):
++        """An empty entries list alone is not "unscheduled": a weekday-restricted
++        campaign reports none on a day it does not run while keeping its hour,
++        and dropping it would stop the overlap lint checking it."""
++        self.assertEqual(len(gc.starts(row("weekly", scheduleEntries=[]))), 1)
++
++    def test_release_does_not_require_a_job_for_a_campaign_with_no_live_runs(self):
++        """Taking a campaign off the timeline, or never putting it on, leaves no
++        primary job. Requiring one failed the next deploy with "required
++        campaigns are not enabled" for a job correctly absent."""
++        rows = gc.parse(reply([
++            row("unscheduled", scheduleEntries=[]),
++            row("entry-only", scheduleEntries=[{"entryId": "d3f2a1", "paused": False,
++                                                "confirmed": {"paused": False}}]),
++            row("active", scheduleEntries=[{"entryId": "primary", "paused": False,
++                                            "confirmed": {"paused": False}}]),
++        ]))
++        self.assertEqual(gc.job_names(rows), {"active-promo"})
++
+     def test_an_error_reply_is_unavailable_not_an_empty_list(self):
+         # console-read reports a failed read as {"error": ...} with exit 0, so
+         # this is the shape most likely to be mistaken for "no campaigns".
+@@ -85,7 +114,7 @@ class ParseTest(unittest.TestCase):
+         self.assertEqual(gc.job_names(rows), set())
+ 
+     def test_a_missing_field_names_itself_and_its_campaign(self):
+-        for field in gc.REQUIRED:
++        for field in gc.REQUIRED + gc.SCHEDULED_REQUIRED:
+             incomplete = row("a")
+             del incomplete[field]
+             with self.assertRaises(gc.Unavailable) as caught:
+diff --git a/workspace/bin/console-read b/workspace/bin/console-read
+index 872518d..76faca1 100755
+--- a/workspace/bin/console-read
++++ b/workspace/bin/console-read
+@@ -539,7 +539,11 @@ def write_capabilities():
+         "campaignDeletion": __import__("campaign_deletion").capability(),
+         "scheduleEditing": {"edit": os.path.isfile(str(Path(__file__).with_name("console-schedule"))),
+                             "entries": os.path.isfile(str(Path(__file__).with_name("run-schedule-entry")))},
+-        "campaignCreation": {"create": True,
++        # `scheduleOptional`: the console may omit `schedule` when creating, and the
++        # campaign is stored with no runs until its timeline gives it one. A
++        # console talking to an older bot keeps asking for a posting time,
++        # because that bot would refuse a request without one.
++        "campaignCreation": {"create": True, "scheduleOptional": True,
+                              "images": ad_assets.display_origin()[0] is not None and prefix is not None,
+                              "scheduling": True,
+                              "keyPrefix": prefix},
+@@ -733,7 +737,7 @@ def main(argv):
+                 deleted = resolved().get("deleted", [])
+                 choices = [{"slug": slug, "name": row.get("name"),
+                             "enabled": bool(resolved().get("storeSwitches", {}).get(slug))
+-                                       and row.get("scheduleStatus") == "ready"}
++                                       and console_campaigns.is_scheduled(row)}
+                            for slug, row in console_campaigns.definitions(membership()).items()
+                            if slug not in deleted]
+                 payload["context"] = {"writes": write_capabilities(), "actions": action_capabilities(),
+diff --git a/workspace/lib/console_campaigns.py b/workspace/lib/console_campaigns.py
+index d7fb2d0..779bfcd 100644
+--- a/workspace/lib/console_campaigns.py
++++ b/workspace/lib/console_campaigns.py
+@@ -79,16 +79,22 @@ def validate_definition(slug, data):
+     need(type(data.get("trackClicks", True)) is bool, "trackClicks must be boolean")
+     captions = data.get("captions")
+     need(isinstance(captions, list) and captions and all(isinstance(text, str) and text.strip() for text in captions), "keep at least one nonblank caption")
++    # A campaign may be created with no schedule at all: it exists, it has copy,
++    # pictures and groups, and it posts nothing until the console's timeline
++    # gives it a run. Such a campaign is stored with an empty ``scheduleEntries``
++    # map and no ``schedule`` key, so no reader has to invent a time for it --
++    # see ``console_schedule.definition``.
+     schedule = data.get("schedule")
+-    need(isinstance(schedule, dict) and not set(schedule) - {"time", "timezone", "weekdays"}, "invalid schedule")
+-    need(isinstance(schedule.get("time"), str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", schedule["time"]), "invalid posting time")
+-    # Every campaign firing at :00 makes the account's day perfectly periodic.
+-    need(not schedule["time"].endswith(":00"), "choose a posting time that is not on the hour")
+-    need(valid_days(schedule.get("weekdays")), "choose campaign weekdays")
+-    try:
+-        ZoneInfo(schedule.get("timezone", ""))
+-    except (ValueError, KeyError, TypeError):
+-        raise writer.WriteRefused("invalid timezone")
++    if schedule is not None:
++        need(isinstance(schedule, dict) and not set(schedule) - {"time", "timezone", "weekdays"}, "invalid schedule")
++        need(isinstance(schedule.get("time"), str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", schedule["time"]), "invalid posting time")
++        # Every campaign firing at :00 makes the account's day perfectly periodic.
++        need(not schedule["time"].endswith(":00"), "choose a posting time that is not on the hour")
++        need(valid_days(schedule.get("weekdays")), "choose campaign weekdays")
++        try:
++            ZoneInfo(schedule.get("timezone", ""))
++        except (ValueError, KeyError, TypeError):
++            raise writer.WriteRefused("invalid timezone")
+     images = data.get("images")
+     need(isinstance(images, list) and 0 < len(images) <= 20, "choose between 1 and 20 pictures")
+     filenames, keys = set(), set()
+@@ -139,7 +145,7 @@ def validate(data):
+     need(isinstance(data.get("requestId"), str) and re.fullmatch(r"[a-f0-9-]{36}", data["requestId"]), "invalid request ID")
+     need(isinstance(data.get("slug"), str) and SLUG.fullmatch(data["slug"]) and data["slug"] != "new", "invalid or reserved campaign ID")
+     validate_definition(data["slug"], data)
+-    schedule = data["schedule"]
++    schedule = data.get("schedule")
+     groups = data.get("groups")
+     # No upper bound: a campaign's run is given as long as its groups need (see
+     # sync_run_timeouts). The request size cap above still bounds one request.
+@@ -152,6 +158,9 @@ def validate(data):
+         seen.add(jid)
+         need(type(group.get("paused", False)) is bool, "group pause must be boolean")
+         if "weekdays" in group:
++            # With no campaign schedule there are no campaign weekdays for a
++            # restriction to be a subset of, so there is nothing to restrict yet.
++            need(schedule is not None, "a campaign with no schedule cannot restrict a group to weekdays")
+             need(valid_days(group["weekdays"]) and set(group["weekdays"]) <= set(schedule["weekdays"]), "group weekdays must be a nonempty subset of campaign weekdays")
+     for key in ("comment", "weeklyComment"):
+         need(isinstance(data.get(key, ""), str) and len(data.get(key, "")) <= 2000, "notes must be at most 2000 characters")
+@@ -308,8 +317,13 @@ def create(data, store, env=None, verify=verify_image, reconcile=None):
+             if group is not None:
+                 raw["groups"].append((selection["jid"], config.encode_fields(group)))
+         need(slug not in dict(raw["campaigns"]), "a campaign with this ID already exists; choose a different name")
++        # No schedule means no runs: an empty ``scheduleEntries`` map rather
++        # than a ``schedule`` key. ``_reconcile_one`` already routes a document
++        # carrying that key to the entry reconciler, which registers no gateway
++        # job for an empty map -- exactly what an unscheduled campaign wants.
++        timing = {"schedule": data["schedule"]} if data.get("schedule") is not None else {"scheduleEntries": {}}
+         campaign = {"kind": "console", "name": data["name"].strip(), "enabled": data["enabled"],
+-                    "captions": data["captions"], "schedule": data["schedule"], "tracking": data.get("tracking", {}), "trackClicks": data.get("trackClicks", True),
++                    "captions": data["captions"], **timing, "tracking": data.get("tracking", {}), "trackClicks": data.get("trackClicks", True),
+                     "comment": data.get("comment", ""), "weekly_comment": data.get("weeklyComment", ""),
+                     # Derived from the groups, never the form: an older console
+                     # still sends its own figure, and it is not what the run needs.
+@@ -327,7 +341,10 @@ def create(data, store, env=None, verify=verify_image, reconcile=None):
+             group["promos"] = list(dict.fromkeys(list(group.get("promos") or []) + [slug]))
+             if selection.get("paused"):
+                 group["paused_promos"] = list(dict.fromkeys(list(group.get("paused_promos") or []) + [slug]))
+-            restriction = selection.get("weekdays", data["schedule"]["weekdays"])
++            # With no campaign schedule every day is unrestricted: the runs that
++            # decide the posting days do not exist yet, and `validate` has
++            # already refused a per-group restriction in that case.
++            restriction = selection.get("weekdays", (data.get("schedule") or {}).get("weekdays", list(range(7))))
+             if set(restriction) != set(range(7)):
+                 group.setdefault("weekly", {})[slug] = [DAYS[day] for day in sorted(restriction)]
+             raw["groups"] = [(key, fields) for key, fields in raw["groups"] if key != jid] + [(jid, config.encode_fields(group))]
+@@ -577,6 +594,10 @@ def reconcile_all(store, problems=None, sync_timeouts=True):
+ 
+ def schedule_occurrence(campaign, day):
+     """The local and displayed occurrence on a Harare Schedule date."""
++    # An unscheduled campaign has no occurrence on any day, which is a fact
++    # about it rather than a fault: say so instead of raising.
++    if campaign.get("schedule") is None:
++        return None
+     display = ZoneInfo("Africa/Harare")
+     zone = ZoneInfo(campaign["schedule"]["timezone"])
+     hour, minute = map(int, campaign["schedule"]["time"].split(":"))
+@@ -591,6 +612,19 @@ def schedule_occurrence(campaign, day):
+     return None
+ 
+ 
++def is_scheduled(campaign):
++    """Whether this campaign has a run that will actually fire.
++
++    Not "was it born with a time": a campaign created unscheduled and later
++    placed on the console's timeline has runs but never a ``schedule`` key, and
++    one created with a time has none left once its last entry is deleted. Every
++    reader that reports a campaign as posting asks here, so the campaigns
++    payload and the group picker's own switch cannot drift apart."""
++    import console_schedule_entries
++    return (any(not entry.get("deleted") for entry in console_schedule_entries.entries(campaign).values())
++            and campaign.get("scheduleStatus") == "ready")
++
++
+ def schedule_minutes(campaign, day):
+     occurrence = schedule_occurrence(campaign, day)
+     return occurrence[1] if occurrence else None
+@@ -610,11 +644,24 @@ def records(membership, day, switches=None, only_slug=None):
+         for jid in list(daily) + list(weekly):
+             line = promo_membership.account_of(membership["groups"][jid])
+             accounts[line] = accounts.get(line, 0) + 1
+-        hour, minute = map(int, campaign["schedule"]["time"].split(":"))
+-        result.append({"slug": slug, "name": campaign["name"], "enabled": bool((switches or {}).get(slug)) and campaign.get("scheduleStatus") == "ready",
+-                       "storeEnabled": bool((switches or {}).get(slug)), "cronEnabled": campaign.get("scheduleStatus") == "ready",
+-                       "cron": cron_expression(campaign["schedule"]), "hour": hour, "minute": minute,
+-                       "scheduleMinutes": schedule_minutes(campaign, day), "timezone": campaign["schedule"]["timezone"],
++        # An unscheduled campaign reports no time at all rather than a stale or
++        # invented one, and no cron, because none is registered for it. The
++        # console reads `hour is None` as "not scheduled" and says so beside the
++        # name, so a campaign switched on but never placed on the timeline
++        # cannot be reported as posting.
++        # "Scheduled" is whether any run survives, not whether the campaign was
++        # born with a time: one created unscheduled and later placed on the
++        # timeline has runs but never a `schedule` key, and one created with a
++        # time has none left once its last entry is deleted. `read_fields`
++        # overlays cron/hour/minute below from the same entries, so the two
++        # cannot disagree.
++        timing = campaign.get("schedule")
++        hour, minute = map(int, timing["time"].split(":")) if timing else (None, None)
++        scheduled = is_scheduled(campaign)
++        result.append({"slug": slug, "name": campaign["name"], "enabled": bool((switches or {}).get(slug)) and scheduled,
++                       "storeEnabled": bool((switches or {}).get(slug)), "cronEnabled": scheduled,
++                       "cron": cron_expression(timing) if timing else "", "hour": hour, "minute": minute,
++                       "scheduleMinutes": schedule_minutes(campaign, day), "timezone": (timing or {}).get("timezone", "Africa/Harare"),
+                        "failureAlertTo": campaign.get("failureAlertTo", ""),
+                        "timeoutSeconds": campaign["timeoutSeconds"], "captions": campaign["captions"], "tracking": campaign.get("tracking", {}), "trackClicks": campaign.get("trackClicks", True),
+                        "images": [image["filename"] for image in campaign["images"]],
+@@ -640,8 +687,13 @@ def run_campaign(slug, argv=None, now=None, resolve=None, broadcast=None, ensure
+     now = now or dt.datetime.now(dt.timezone.utc)
+     entry_id = os.environ.get("GENAIE_SCHEDULE_ENTRY", "primary")
+     entry = campaign.get("scheduleEntries", {}).get(entry_id)
+-    day = now.astimezone(ZoneInfo(entry["timezone"] if entry else campaign["schedule"]["timezone"])).date()
+-    if not dry and entry is None and day.weekday() not in campaign["schedule"]["weekdays"]:
++    # A campaign with no schedule and no named entry was never asked to post
++    # anything: there is no day to check it against. Reachable from a stale
++    # gateway job, a dry run or console-campaign-check, none of which should
++    # raise over a campaign that simply has no runs.
++    timing = campaign.get("schedule")
++    day = now.astimezone(ZoneInfo(entry["timezone"] if entry else (timing or {}).get("timezone", "Africa/Harare"))).date()
++    if not dry and entry is None and (timing is None or day.weekday() not in timing["weekdays"]):
+         return 0
+     # Keep strict all-picture validation for data-only campaigns: there are no
+     # baked files to fall back to, and a missing asset must never change rotation.
+diff --git a/workspace/lib/console_schedule.py b/workspace/lib/console_schedule.py
+index 31e6519..4642a1f 100644
+--- a/workspace/lib/console_schedule.py
++++ b/workspace/lib/console_schedule.py
+@@ -30,7 +30,16 @@ def need(condition, message, status=400):
+ 
+ 
+ def definition(doc):
++    """The campaign's own daily time, or ``None`` when it has no schedule.
++
++    A campaign created without one never gains a ``schedule`` key: its runs live
++    in ``scheduleEntries`` from the first one onwards. Returning ``None`` rather
++    than raising keeps that an ordinary state -- the readers below report no
++    time for it, and a bare ``KeyError`` here used to take the whole campaigns
++    read down with it."""
+     need(doc.get("kind") == "console", "unknown campaign", 404)
++    if doc.get("schedule") is None:
++        return None
+     return {"cron": campaigns.cron_expression(doc["schedule"]), "timezone": doc["schedule"]["timezone"]}
+ 
+ 
+@@ -70,6 +79,13 @@ def occurrence(value, day):
+ def describe(doc, day):
+     value = definition(doc)
+     state = doc.get("scheduleEdit") or {}
++    if value is None:
++        # Not a broken cron: a campaign that has never been given a run. Say so
++        # in its own words, so a screen does not report a parse failure for a
++        # campaign whose operator simply has not scheduled it yet.
++        return {"revision": revision(doc), "editable": False,
++                "reason": "This campaign has no scheduled runs.",
++                "status": "pending" if state.get("pending") else "ready", "confirmedMinutes": None}
+     try:
+         parse(value)
+         editable, reason = True, None
+@@ -85,17 +101,36 @@ def describe(doc, day):
+ def read_fields(doc, day, slug=""):
+     value = definition(doc)
+     edit = describe(doc, day)
+-    if not edit["editable"]:
+-        return {"scheduleEdit": edit}
+     import console_schedule_entries
++    if "scheduleEntries" in doc:
++        # Once a campaign keeps its runs in entries, the only revision worth
++        # quoting is the entries one: it is what `console_schedule_entries.save`
++        # checks. Reporting the schedule-level revision here would hand the
++        # console a value guaranteed to be refused when it adds the first run to
++        # a campaign that has none on the timeline.
++        edit = {**edit, "revision": console_schedule_entries.revision(doc),
++                "editable": False, "reason": "Use the independent schedule entry controls."}
++    if edit["editable"] is False and value is None:
++        # No runs and no campaign-level time: report the absence plainly rather
++        # than a time nothing fires at.
++        return {"scheduleEntries": console_schedule_entries.rows(slug, doc, day) if "scheduleEntries" in doc else [],
++                "cron": "", "timezone": DISPLAY_ZONE, "hour": None, "minute": None,
++                "scheduleMinutes": None, "scheduleEdit": edit}
++    if not edit["editable"] and "scheduleEntries" not in doc:
++        return {"scheduleEdit": edit}
+     entry_rows = console_schedule_entries.rows(slug, doc, day)
+     if "scheduleEntries" in doc:
+-        edit = {**edit, "editable": False, "reason": "Use the independent schedule entry controls."}
+         # The campaign's own time stopped firing anything when it got entries;
+         # report the entry that does, or every reader shows a stale time.
+         lead = console_schedule_entries.lead_entry(doc)
+-        if lead is not None:
+-            value = {"cron": lead["cron"], "timezone": lead["timezone"]}
++        if lead is None:
++            # Every entry is deleted, so nothing fires at all. Falling back to
++            # the campaign's original `schedule` here is what made this report a
++            # time at which nothing runs -- the exact fault `lead_entry` exists
++            # to prevent.
++            return {"scheduleEntries": entry_rows, "cron": "", "timezone": (value or {}).get("timezone", DISPLAY_ZONE),
++                    "hour": None, "minute": None, "scheduleMinutes": None, "scheduleEdit": edit}
++        value = {"cron": lead["cron"], "timezone": lead["timezone"]}
+     parts = parse(value)
+     return {"scheduleEntries": entry_rows, "cron": value["cron"], "timezone": value["timezone"],
+             "hour": int(parts[1]), "minute": int(parts[0]), "scheduleMinutes": occurrence(value, day), "scheduleEdit": edit}
+diff --git a/workspace/lib/console_schedule_entries.py b/workspace/lib/console_schedule_entries.py
+index 31b2e82..340dc92 100644
+--- a/workspace/lib/console_schedule_entries.py
++++ b/workspace/lib/console_schedule_entries.py
+@@ -17,8 +17,12 @@ IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+ 
+ 
+ def entries(doc):
+-    return copy.deepcopy(doc.get("scheduleEntries") if "scheduleEntries" in doc else {
+-        "primary": {**schedule.definition(doc), "paused": False, "deleted": False, "skipDates": []}})
++    if "scheduleEntries" in doc:
++        return copy.deepcopy(doc["scheduleEntries"])
++    # `definition` reports None for a campaign with no schedule, so there is no
++    # primary run to synthesise and no time to invent one from.
++    value = schedule.definition(doc)
++    return {} if value is None else {"primary": {**value, "paused": False, "deleted": False, "skipDates": []}}
+ 
+ 
+ def lead_entry(doc):
+diff --git a/workspace/lib/public_campaigns.py b/workspace/lib/public_campaigns.py
+index fb19a93..d412415 100644
+--- a/workspace/lib/public_campaigns.py
++++ b/workspace/lib/public_campaigns.py
+@@ -108,8 +108,13 @@ def live_documents(env, campaign_id, *, opener, signer, now, sleep):
+ def public_schedule(doc, day):
+     result = []
+     desired = entries.entries(doc)
+-    if not isinstance(desired, dict) or not desired:
++    if not isinstance(desired, dict):
+         raise ValueError("Invalid schedule entries")
++    # An empty map is a campaign with no runs, not a malformed document. It
++    # publishes an empty schedule, and `project` below reads that as not
++    # advertising rather than as a fault.
++    if not desired:
++        return []
+     for entry in desired.values():
+         if entry.get("deleted", False):
+             continue
+diff --git a/workspace/lib/test_console_campaigns.py b/workspace/lib/test_console_campaigns.py
+index e0c63de..058b2b1 100644
+--- a/workspace/lib/test_console_campaigns.py
++++ b/workspace/lib/test_console_campaigns.py
+@@ -214,6 +214,36 @@ class Creation(unittest.TestCase):
+         self.assertEqual(self.store.get("campaigns", "cv"), other)
+         self.assertEqual(self.store.get("audit", result["audit"])["after"], dict(before, **fields))
+ 
++    def test_campaign_created_without_a_schedule_has_no_runs_and_no_job(self):
++        """A campaign may be created unscheduled: it exists and posts nothing
++        until the console's timeline gives it a run."""
++        self.data.pop("schedule")
++        gateway = FakeGateway()
++        result = cc.create(self.data, self.store, env=ENV, verify=lambda *args: None,
++                           reconcile=lambda slug, store: cc.reconcile_one(slug, store, call=gateway))
++        self.assertEqual(result["scheduling"], "ready")
++        campaign = self.store.get("campaigns", "demo")
++        self.assertNotIn("schedule", campaign)
++        self.assertEqual(campaign["scheduleEntries"], {})
++        # No gateway job: there is nothing to fire.
++        self.assertEqual(gateway.jobs, [])
++
++    def test_unscheduled_campaign_reads_as_having_no_time(self):
++        self.data.pop("schedule")
++        self.data["enabled"] = True
++        self.create()
++        self.store.docs["campaigns"]["demo"].update(config.encode_fields({"scheduleStatus": "ready"}))
++        membership, enabled, _ = config.assemble({name: self.store.list(name) for name in config.COLLECTIONS})
++        row = next(row for row in cc.records(membership, dt.date(2026, 11, 9), enabled) if row["slug"] == "demo")
++        self.assertIsNone(row["hour"])
++        self.assertIsNone(row["minute"])
++        self.assertIsNone(row["scheduleMinutes"])
++        self.assertEqual(row["cron"], "")
++        # Switched on but never placed on the timeline is not "posting".
++        self.assertFalse(row["enabled"])
++        self.assertFalse(row["cronEnabled"])
++        self.assertTrue(row["storeEnabled"])
++
+     def test_same_operation_retries_without_writes_and_changed_payload_is_refused(self):
+         self.create()
+         self.create()
+diff --git a/workspace/lib/test_console_schedule_entries.py b/workspace/lib/test_console_schedule_entries.py
+index 44c45fb..921862c 100644
+--- a/workspace/lib/test_console_schedule_entries.py
++++ b/workspace/lib/test_console_schedule_entries.py
+@@ -54,6 +54,56 @@ class Entries(unittest.TestCase):
+             entries.save({**body, "changes": [{**body["changes"][0], "time": "13:00"}]}, self.store, self.env)
+         self.assertEqual(len(self.store.docs["audit"]), 1)
+ 
++    def unscheduled(self):
++        """The campaign as the console creates it with no posting time."""
++        doc = {key: value for key, value in self.store.get("campaigns", self.slug).items() if key != "schedule"}
++        doc["scheduleEntries"] = {}
++        self.store.docs["campaigns"][self.slug] = config.encode_fields(doc)
++        return self.store.get("campaigns", self.slug)
++
++    def test_first_run_can_be_added_to_a_campaign_that_has_none(self):
++        """Adding a campaign to the timeline is the only way an unscheduled one
++        ever gets a run, so `create` must work with no primary to copy."""
++        doc = self.unscheduled()
++        self.assertEqual(entries.entries(doc), {})
++        body = self.body(entry_id="first-run")
++        self.assertTrue(body["changes"][0]["create"])
++        result = entries.save(body, self.store, self.env)
++        saved = self.store.get("campaigns", self.slug)
++        self.assertEqual(list(saved["scheduleEntries"]), ["first-run"])
++        self.assertNotIn("schedule", saved)
++        self.assertEqual(result["entries"][0]["time"], "12:15")
++        self.assertEqual(result["entries"][0]["recurrence"]["weekdays"], list(range(7)))
++
++    def test_revision_quoted_for_an_unscheduled_campaign_is_the_one_save_checks(self):
++        """The console reads the campaign row's revision when it adds a first
++        run. A row quoting the schedule-level revision would always be refused."""
++        doc = self.unscheduled()
++        row = schedule.read_fields(doc, DAY, self.slug)
++        self.assertEqual(row["scheduleEntries"], [])
++        self.assertIsNone(row["hour"])
++        self.assertEqual(row["cron"], "")
++        self.assertEqual(row["scheduleEdit"]["revision"], entries.revision(doc))
++        body = self.body(entry_id="first-run")
++        body["changes"][0]["expectedRevision"] = row["scheduleEdit"]["revision"]
++        entries.save(body, self.store, self.env)
++        self.assertEqual(list(self.store.get("campaigns", self.slug)["scheduleEntries"]), ["first-run"])
++
++    def test_deleting_the_last_run_keeps_the_campaign_and_reports_no_time(self):
++        """Removing a campaign from the timeline must not delete it, and must
++        not leave readers reporting a time at which nothing fires."""
++        entries.save(self.body(entry_id="primary", deleted=True), self.store, self.env)
++        doc = self.store.get("campaigns", self.slug)
++        self.assertIsNotNone(doc)
++        self.assertFalse(doc.get("deleted", False))
++        self.assertTrue(doc["scheduleEntries"]["primary"]["deleted"])
++        row = schedule.read_fields(doc, DAY, self.slug)
++        self.assertEqual(row["scheduleEntries"], [])
++        self.assertIsNone(row["hour"])
++        self.assertIsNone(row["minute"])
++        self.assertIsNone(row["scheduleMinutes"])
++        self.assertEqual(row["cron"], "")
++
+     def test_conflicts_and_failed_commit_leave_all_entries_unchanged(self):
+         body = self.body()
+         body["changes"].append({**body["changes"][0], "entryId": "repeat-2", "expectedRevision": "b" * 64})
+diff --git a/workspace/lib/test_public_campaigns.py b/workspace/lib/test_public_campaigns.py
+index 60c321b..4bad2ed 100644
+--- a/workspace/lib/test_public_campaigns.py
++++ b/workspace/lib/test_public_campaigns.py
+@@ -57,6 +57,16 @@ class PublicCampaignTests(Harness):
+         self.assertEqual(self.lookup(campaign_id="bricks")["campaigns"][0],
+                          {"campaign_id": "bricks", "name": "Bricks", "advertising_status": "disabled"})
+ 
++    def test_unscheduled_campaign_still_answers_about_its_offer(self):
++        """A campaign created with no posting time, or taken off the timeline,
++        has an empty entries map. That is a campaign that posts nothing, not a
++        malformed document, so the offer still answers a customer."""
++        self.put("bricks", captions=["Red commons: $95 per 1000."], scheduleEntries={})
++        row = self.lookup(campaign_id="bricks")["campaigns"][0]
++        self.assertEqual(row["advertising_status"], "paused")
++        self.assertEqual(row["schedule"], [])
++        self.assertIn("$95", row["advertised_content"][0])
++
+     def test_ambiguous_offers_require_clarification_and_conflicting_captions_stay_separate(self):
+         self.put("brick-sale", captions=["Red bricks $90 per 1000"])
+         result = self.lookup(query="bricks")

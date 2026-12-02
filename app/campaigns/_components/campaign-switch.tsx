@@ -31,7 +31,10 @@ export function switchTitle(turningOn: boolean, title: string) {
  * registered for it AND its schedule is ready. The pill names the first
  * thing in that chain that is stopping it, so "on" is never shown for a
  * campaign that will stay silent. `offLabel` is `campaignOffLabel` of the
- * same row: it is what catches a schedule still pending.
+ * same row: it is what catches a schedule still pending, and what tells a
+ * campaign nobody has scheduled yet from one whose cron failed to register --
+ * the first is a step still to take, the second is a fault, and
+ * "Switched on, but not posting" would say the same thing for both.
  */
 export function CampaignStatus({ storeEnabled, cronEnabled, offLabel }: {
   storeEnabled: boolean;
@@ -39,6 +42,7 @@ export function CampaignStatus({ storeEnabled, cronEnabled, offLabel }: {
   offLabel?: string | null;
 }) {
   if (!storeEnabled) return <span className="pill pill-dot">Switched off</span>;
+  if (offLabel === "not scheduled") return <span className="pill pill-warning pill-dot">Not posting · not scheduled</span>;
   if (cronEnabled === false) return <span className="pill pill-warning pill-dot">Switched on, but not posting</span>;
   if (offLabel) return <span className="pill pill-warning pill-dot">Not posting · {offLabel}</span>;
   return <span className="pill pill-success pill-dot">Posting</span>;

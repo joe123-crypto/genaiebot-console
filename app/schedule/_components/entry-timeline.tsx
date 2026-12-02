@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { activeSlot, clashes, nextUp, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
+import { activeSlot, clashes, firstSafeStart, nextUp, PREFERRED_START, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
+import { AddCampaigns } from "./add-campaigns";
+import type { CampaignRow } from "@/src/lib/live-types";
 import type { DaySlot } from "@/src/domains/schedule";
 import { campaignTitle, clockLabel, plural, worstCaseRunSeconds } from "@/src/lib/format";
 import { botMinutes, displayClock, displayTimelineClock, zoneShiftMinutes } from "@/src/lib/timezone";
@@ -272,6 +274,51 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     setConfirmDelete(false);
     setFeedback(null);
   }
+  /**
+   * Puts chosen campaigns on the day as unsaved bars.
+   *
+   * Each is placed against the day as it stands including the ones added just
+   * before it, not against the saved day: two campaigns chosen together would
+   * otherwise be handed the same minute and collide on arrival.
+   *
+   * The bar is built the way `paste` builds one -- a fresh `entryId`, a daily
+   * recurrence, nothing confirmed -- so it travels the same route to the bot
+   * and is saved as `create`. Two fields cannot be taken from the row as they
+   * stand:
+   *
+   * - `scheduleEdit.editable` is false on any campaign that keeps its runs in
+   *   entries ("Use the independent schedule entry controls"), which is about
+   *   the campaign's own legacy time, not about this new run. Left as-is the
+   *   bar could be neither dragged nor saved.
+   * - `campaignEnabled` is the operator's switch, which is `storeEnabled`. A
+   *   campaign with no runs is reported `enabled: false` because it posts
+   *   nothing, and reading that would paint "Campaign off" on a campaign that
+   *   is switched on and drop the bar out of the overlap maths.
+   */
+  function addCampaigns(rows: CampaignRow[]) {
+    if (locked || stale || saving.current) return;
+    setFeedback(null);
+    setDraft((previous) => {
+      let next = previous?.slots ?? slots;
+      const base = new Map(previous?.base);
+      for (const row of rows) {
+        if (!row.scheduleEdit) continue;
+        const candidate: DaySlot = { slug: row.slug, name: row.name, minutes: PREFERRED_START, time: clockLabel(PREFERRED_START),
+          targetCount: row.targetCount, accounts: row.accounts, entryId: crypto.randomUUID(),
+          paused: false, skipped: false, deleted: false, confirmed: null,
+          campaignEnabled: row.storeEnabled ?? row.enabled,
+          recurrence: { timezone, weekdays: [0, 1, 2, 3, 4, 5, 6] },
+          scheduleEdit: { ...row.scheduleEdit, editable: true } };
+        const minutes = firstSafeStart(candidate, next);
+        const entry = { ...candidate, minutes, time: clockLabel(minutes) };
+        // `baseline` of a run the server does not have is null, which is how a
+        // created run records that it must stay absent server-side.
+        if (!base.has(slotKey(entry))) base.set(slotKey(entry), baseline(saved.get(slotKey(entry))));
+        next = [...next, entry];
+      }
+      return { date, base, slots: next };
+    });
+  }
   function remove(slot: DaySlot) {
     if (!saved.has(slotKey(slot))) {
       setDraft((previous) => {
@@ -396,6 +443,12 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     <section className="card day-timeline" ref={timelineCard} aria-labelledby="day-timeline-title">
       <div className="card-head"><h2 className="card-title" id="day-timeline-title">Day timeline</h2>
         <div className="timeline-actions">{draft && <button type="button" className="btn" onClick={reset} disabled={locked}>Reset</button>}
+          {/* Beside Save, never in place of it: adding a bar only drafts it, and
+              the day is unchanged until the operator saves. */}
+          <AddCampaigns exclude={[...new Set(view.map((slot) => slot.slug))]}
+            disabled={locked || stale || !entriesEnabled}
+            reason={entriesUnavailableReason ?? saveUnavailableReason}
+            onAdd={addCampaigns} />
           <button type="button" className="btn btn-primary" title={saveUnavailableReason} disabled={pending || Boolean(saveUnavailableReason) || !date || (!uncertain && (!dirty || stale))} onClick={save}>
             {pending ? "Saving…" : uncertain ? "Retry original request" : "Save changes"}</button></div>
       </div>

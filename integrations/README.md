@@ -639,3 +639,93 @@ click counts, as with the existing posting implementation. Unconfigured or
 unavailable tracking retains the engine's existing direct-link fallback in both
 posting and previews. Existing sent links and their click history are preserved;
 this update does not rewrite stored campaign copy or send any adverts.
+
+# Bot support for unscheduled campaigns
+
+Campaigns are no longer created with a posting time. A campaign is created,
+has copy, pictures and groups, and posts nothing until the console's Day
+timeline gives it a run; removing its last run takes it off the timeline
+without deleting it. `genaebot-unscheduled-campaigns.patch` is the bot half of
+that, based on genaebot commit `97f258a`.
+
+```bash
+git apply --check /path/to/genaiebot_console/integrations/genaebot-unscheduled-campaigns.patch
+git apply /path/to/genaiebot_console/integrations/genaebot-unscheduled-campaigns.patch
+python3 workspace/lib/test_console_campaigns.py
+python3 workspace/lib/test_console_schedule.py
+python3 workspace/lib/test_console_schedule_entries.py
+python3 workspace/lib/test_public_campaigns.py
+python3 deploy/test_console_read.py
+python3 deploy/test_gateway_campaigns.py
+python3 deploy/test_railway_release.py
+```
+
+An unscheduled campaign is stored with an empty `scheduleEntries` map and no
+`schedule` key. Most of the entry machinery already accepted that shape:
+`entries()` returns `{}` without synthesising a `primary`, and `_reconcile_one`
+already routes a document carrying `scheduleEntries` to the entry reconciler,
+which registers no gateway job for an empty map. The read path did not —
+`console_schedule.definition` raised a bare `KeyError` that took the whole
+campaigns read down with it — so this patch is mostly about readers reporting
+an absence instead of assuming a time.
+
+Two faults it makes reachable are fixed with it, and both are the reason this
+cannot ship as a console-only change:
+
+- `gateway_campaigns.parse` required `hour` and `minute` of every campaign row,
+  enabled or not, and it runs before any gate's own rules. A single unscheduled
+  campaign made it raise "campaign 'x' is missing hour, minute", which failed
+  the release gate and the deploy window together. The time is now required
+  only of a campaign that has a run to report it for, and `starts` treats a
+  campaign with no runs as holding no window rather than reading a missing
+  hour.
+- `gateway_campaigns.job_names` required the primary job of every enabled
+  campaign whose primary entry was not confirmed-paused. A campaign taken off
+  the timeline has no primary entry at all, and one created unscheduled gets
+  `console-entry-<slug>-<id>` jobs and never the primary name. Either would
+  have failed the next deploy through `railway-release.py` with "required
+  campaigns are not enabled" for a job that is correctly absent.
+- `console_schedule.read_fields` fell back to the campaign's own `schedule`
+  when every entry was deleted, reporting a time at which nothing fires. That
+  is the exact fault `lead_entry` was written to prevent, so it now reports no
+  time at all.
+
+A campaign that keeps its runs in entries now quotes the **entries** revision
+in its row, not the schedule-level one. That matters because the console reads
+the campaign row's revision when it adds a first run to a campaign with none on
+the timeline, and `console_schedule_entries.save` checks the entries revision —
+the old value would have been refused every time. `enabled` and `cronEnabled`
+follow the live runs rather than the `schedule` key, so a campaign switched on
+but never placed on the timeline is not reported as posting, and one created
+unscheduled is reported correctly once the timeline gives it a run.
+
+The public projection treats an empty entries map as a campaign that posts
+nothing rather than a malformed document: `public_schedule` returns `[]` and
+the advertising status stays `paused`, which keeps the offer answerable in
+customer lookups. No new public status is introduced, because `LIVE` gates
+customer-bot search and a new value would quietly change what customers find.
+
+`is_scheduled` is the one shared answer to "will this campaign post", because
+the group picker computed its own switch from `scheduleStatus` alone and would
+otherwise have disagreed with the campaigns payload about a campaign with no
+runs. `records` reports `enabled` and `cronEnabled` from it, so a campaign
+switched on but never placed on the timeline is never reported as posting,
+while `storeEnabled` still carries the operator's own switch.
+
+`deploy/promo_fixture.py` now includes a switched-on campaign with no posting
+time (`campaign(name, None)`), so the contract tests exercise this state rather
+than only asserting against it. Three of their expectations were true only
+because no such campaign existed: slot order now uses the reader's own sort key,
+an empty `scheduleEntries` list is allowed for a campaign with no runs, and
+`disabledPromos` is compared against "not sending today" rather than the switch
+— it already covered a campaign with no occurrence on the requested date.
+
+Deploy the bot update as usual. `write_capabilities()` then advertises
+`campaignCreation.scheduleOptional` — named to sit with its `picturesOptional`
+and `groupsOptional` siblings, which the console reads through the same
+`campaignRequirements` — and only then does the console stop asking for a
+posting time — against an older bot it keeps the posting-time field, because
+that bot refuses a creation request without one. The **Add campaigns** button on
+the timeline is gated separately on `scheduleEditing.entries` and works on any
+bot that already has entry support. Nothing in this patch changes an existing
+campaign's schedule, registers or removes a job on its own, or sends adverts.

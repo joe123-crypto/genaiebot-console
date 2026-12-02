@@ -216,8 +216,12 @@ export type WriteCapabilities = {
    *  absent means it has nowhere to put them, and creating with pictures is off. */
   /** `picturesOptional` / `groupsOptional`: the bot saves a campaign without
    *  them (no pictures posts the caption as text). Absent means required. */
+  /** `scheduleOptional`: the bot accepts a campaign created with no `schedule` at
+   *  all, which posts nothing until the timeline gives it a run. Absent means
+   *  an older bot that refuses such a request, so the form keeps asking for a
+   *  posting time rather than sending one the bot will reject. */
   campaignCreation?: { create: boolean; images: boolean; scheduling: boolean; keyPrefix?: string | null;
-    picturesOptional?: boolean; groupsOptional?: boolean };
+    picturesOptional?: boolean; groupsOptional?: boolean; scheduleOptional?: boolean };
   campaignDeletion?: { delete: boolean; reason?: string };
   scheduleEditing?: { edit: boolean; entries?: boolean; reason?: string };
   /** Whether the bot's writer will CREATE a `lines` document. Absent from a bot

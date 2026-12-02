@@ -175,7 +175,7 @@ describe("campaign caption step", () => {
   });
   it("creates a campaign with no pictures or groups, uploading nothing, when the bot takes one", async () => {
     stash({ version: 1, draft: { ...draft, images: [], groups: [] } });
-    render(<CampaignCaptionStep {...props} requirements={{ pictures: false, groups: false }} />);
+    render(<CampaignCaptionStep {...props} requirements={{ pictures: false, groups: false, schedule: true }} />);
     write("Our latest sale"); await keep();
     await create();
     expect(fetch).not.toHaveBeenCalled();

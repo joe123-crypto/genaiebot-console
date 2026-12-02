@@ -64,8 +64,11 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
     } catch { return; }
     const { draft, groupNames } = stashed;
     requestId.current = draft.requestId;
-    setName(draft.name); setEnabled(draft.enabled); setTime(draft.schedule.time); setTimezone(draft.schedule.timezone);
-    setCadence(draft.schedule.weekdays.length === 7 ? "daily" : "weekdays"); setDays([...draft.schedule.weekdays]);
+    setName(draft.name); setEnabled(draft.enabled);
+    if (draft.schedule) {
+      setTime(draft.schedule.time); setTimezone(draft.schedule.timezone);
+      setCadence(draft.schedule.weekdays.length === 7 ? "daily" : "weekdays"); setDays([...draft.schedule.weekdays]);
+    }
     setSelected(Object.fromEntries(draft.groups.map(({ jid, ...settings }) => [jid, settings])));
     // A draft keeps each group's jid, not its line, so this restore cannot say
     // which line these are on: the empty account means exactly that. It used to
@@ -136,7 +139,9 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
       const images = await Promise.all(pictures.map(describe));
       const configuredTracking = Object.fromEntries(Object.entries(tracking).filter(([, value]) => value?.trim()).map(([key, value]) => [key, value!.trim()]));
       const draft: CampaignDraft = { requestId: requestId.current, slug, name: name.trim(), enabled, images,
-        schedule: { time, timezone: timezone.trim() || "Africa/Harare", weekdays: [...campaignDays] },
+        // Omitted entirely unless this bot still needs one: a campaign is given
+        // its time on the Day timeline, not here.
+        ...(requirements.schedule ? { schedule: { time, timezone: timezone.trim() || "Africa/Harare", weekdays: [...campaignDays] } } : {}),
         groups: Object.entries(selected).map(([jid, settings]) => ({ jid, ...settings })),
         ...(Object.keys(configuredTracking).length ? { tracking: configuredTracking } : {}),
         ...(comment.trim() ? { comment: comment.trim() } : {}), ...(weeklyComment.trim() ? { weeklyComment: weeklyComment.trim() } : {}),
@@ -165,7 +170,9 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
         <label className="modal-label" htmlFor="campaign-name">Name</label><input className="modal-input" id="campaign-name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
         {slug ? <p className="card-note">Campaign ID: {slug}</p> : null}
         <label className="campaign-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />Enabled</label>
-        <p className="card-note">Starts switched off. When enabled, it posts at the next scheduled time.</p>
+        <p className="card-note">{requirements.schedule
+          ? "Starts switched off. When enabled, it posts at the next scheduled time."
+          : "Starts switched off, and with no posting time. Add it to the Day timeline on Home to choose when it posts."}</p>
       </section>
       <section className="card card-pad"><h2 className="card-title">Pictures</h2>
         <p className="card-note">{requirements.pictures ? null : "Optional. Without a picture, each post is the caption as a text message. "}JPEG or PNG, up to 6 MiB each. Multiple pictures rotate one per scheduled run in this order.</p>
@@ -180,11 +187,14 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
             <button className="btn" type="button" aria-label={`Remove picture ${index + 1}`} onClick={() => remove(picture.id)}><Trash2 size={14} /></button>
           </div></figure>)}</div>
       </section>
-      <section className="card card-pad"><h2 className="card-title">Schedule</h2><div className="campaign-create-columns">
+      {/* The posting time is asked for only by a bot that cannot store a
+          campaign without one. Otherwise the campaign is created with no runs
+          and the Day timeline is where it is given a time. */}
+      {requirements.schedule ? <section className="card card-pad"><h2 className="card-title">Schedule</h2><div className="campaign-create-columns">
         <div><label className="modal-label" htmlFor="campaign-time">Posting time</label><input className="modal-input" id="campaign-time" type="time" required value={time} onChange={(event) => setTime(event.target.value)} /><p className="card-note">{timezone || "Africa/Harare"}</p></div>
         <div><label className="modal-label" htmlFor="campaign-cadence">Repeat</label><select className="modal-input" id="campaign-cadence" value={cadence} onChange={(event) => setCadence(event.target.value)}><option value="daily">Every day</option><option value="weekdays">Selected weekdays</option></select></div></div>
         {cadence === "weekdays" ? <Days label="Campaign weekdays" value={days} onChange={setDays} /> : null}
-      </section>
+      </section> : null}
       <section className="card card-pad"><h2 className="card-title">Groups</h2><p className="card-note">{requirements.groups ? null : "Optional. You can add groups later from the campaign's page. "}Each group uses its existing sending line. {Object.keys(selected).length} selected.
         {sending ? ` Each run takes up to about ${Math.round(worstCaseRunSeconds(sending) / 60)} min; the bot gives it as long as its groups need.` : ""}</p>
         {paginated ? <><button type="button" className="btn" onClick={() => setPickerOpen(true)}>Add groups</button>
@@ -210,11 +220,13 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
         <label className="modal-label" htmlFor="campaign-timezone">Timezone</label><input className="modal-input" id="campaign-timezone" placeholder="Africa/Harare" value={timezone} onChange={(event) => setTimezone(event.target.value)} />
         <h3>Tracking and contact</h3>{([ ["prefix", "Ref prefix"], ["label", "Tracking label"], ["number", "Contact number override"], ["prefill", "WhatsApp message template"], ["link_line", "Link line template"] ] as const).map(([key, label]) => <div key={key}><label className="modal-label" htmlFor={`tracking-${key}`}>{label}</label><input className="modal-input" id={`tracking-${key}`} value={tracking[key] ?? ""} onChange={(event) => setTracking((current) => ({ ...current, [key]: event.target.value }))} /></div>)}
         <p className="card-note">Tracking is off when blank. Set a ref prefix to enable it. Without a contact override, the existing shared contact or posting number is used.</p>
-        <h3>Group restrictions</h3><p className="card-note">Groups inherit campaign weekdays. Optional restrictions must use those weekdays; pausing affects this campaign only.</p>
+        <h3>Group restrictions</h3><p className="card-note">{requirements.schedule
+          ? "Groups inherit campaign weekdays. Optional restrictions must use those weekdays; pausing affects this campaign only."
+          : "Pausing affects this campaign only. Weekday restrictions need a posting time, which this campaign is given on the Day timeline."}</p>
         {Object.entries(selected).map(([jid, settings]) => <div className="campaign-create-restriction" key={jid}><strong>{groups.find((group) => group.jid === jid)?.name ?? jid}</strong>
           <label className="campaign-check"><input type="checkbox" checked={settings.paused ?? false} onChange={(event) => setSelected((current) => ({ ...current, [jid]: { ...current[jid], paused: event.target.checked } }))} />Pause for this campaign</label>
-          <label className="campaign-check"><input type="checkbox" checked={settings.weekdays !== undefined} onChange={(event) => setSelected((current) => ({ ...current, [jid]: { ...current[jid], weekdays: event.target.checked ? [...campaignDays] : undefined } }))} />Restrict weekdays</label>
-          {settings.weekdays !== undefined ? <Days label={`Weekdays for ${jid}`} value={settings.weekdays} allowed={campaignDays} onChange={(weekdays) => setSelected((current) => ({ ...current, [jid]: { ...current[jid], weekdays } }))} /> : null}</div>)}
+          {requirements.schedule ? <label className="campaign-check"><input type="checkbox" checked={settings.weekdays !== undefined} onChange={(event) => setSelected((current) => ({ ...current, [jid]: { ...current[jid], weekdays: event.target.checked ? [...campaignDays] : undefined } }))} />Restrict weekdays</label> : null}
+          {requirements.schedule && settings.weekdays !== undefined ? <Days label={`Weekdays for ${jid}`} value={settings.weekdays} allowed={campaignDays} onChange={(weekdays) => setSelected((current) => ({ ...current, [jid]: { ...current[jid], weekdays } }))} /> : null}</div>)}
         <h3>Operational settings</h3>
         <label className="modal-label" htmlFor="campaign-note">Campaign note</label><textarea id="campaign-note" className="modal-input" maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} />
         <label className="modal-label" htmlFor="campaign-weekly-note">Weekly note</label><textarea id="campaign-weekly-note" className="modal-input" maxLength={2000} value={weeklyComment} onChange={(event) => setWeeklyComment(event.target.value)} />

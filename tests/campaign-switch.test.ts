@@ -92,6 +92,9 @@ describe("CampaignStatus", () => {
     [{ storeEnabled: false, cronEnabled: false, offLabel: "switched off · no cron" }, "Switched off"],
     [{ storeEnabled: true, cronEnabled: false, offLabel: "no cron registered" }, "Switched on, but not posting"],
     [{ storeEnabled: true, cronEnabled: true, offLabel: "scheduling pending" }, "Not posting · scheduling pending"],
+    // A campaign nobody has put on the timeline is a step still to take, not a
+    // cron that failed to register, and must not read the same as one.
+    [{ storeEnabled: true, cronEnabled: false, offLabel: "not scheduled" }, "Not posting · not scheduled"],
   ])("names the first thing stopping %j", (props, label) => {
     const { container } = render(createElement(CampaignStatus, props));
     expect(container.textContent).toBe(label);
@@ -105,6 +108,10 @@ describe("campaignOffLabel", () => {
     [{ enabled: false, storeEnabled: false, cronEnabled: true }, "switched off"],
     [{ enabled: false, storeEnabled: true, cronEnabled: false }, "no cron registered"],
     [{ enabled: false, storeEnabled: false, cronEnabled: false }, "switched off · no cron"],
+    // `hour: null` is a campaign with no posting time at all.
+    [{ enabled: false, storeEnabled: true, cronEnabled: false, hour: null }, "not scheduled"],
+    [{ enabled: false, storeEnabled: false, cronEnabled: false, hour: null }, "switched off · not scheduled"],
+    [{ enabled: false, storeEnabled: true, cronEnabled: false, hour: 9 }, "no cron registered"],
   ])("names why %j is not posting", (campaign, label) => {
     expect(campaignOffLabel(campaign)).toBe(label);
   });

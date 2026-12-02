@@ -19,7 +19,10 @@ export type CampaignImageUpload = {
 export type NewCampaign = {
   requestId: string; slug: string; name: string; enabled: boolean;
   captions: string[]; images: CampaignImageUpload[];
-  schedule: { time: string; timezone: string; weekdays: number[] };
+  /** Absent for a campaign created unscheduled: it posts nothing until the Day
+   *  timeline gives it a run. Still sent to a bot that does not report
+   *  `campaignCreation.unscheduled`, which refuses a request without one. */
+  schedule?: { time: string; timezone: string; weekdays: number[] };
   groups: { jid: string; weekdays?: number[]; paused?: boolean }[];
   tracking?: Tracking; comment?: string; weeklyComment?: string;
   /** No run timeout: the bot derives it from the group count, so a campaign's
@@ -93,20 +96,22 @@ export function uploadError(value: unknown, slug: string, keyPrefix?: string): s
   const prefix = image.key.slice(0, image.key.length - tail.length);
   if (!KEY_PREFIX.test(prefix) || (keyPrefix !== undefined && prefix !== keyPrefix)) return "The picture does not belong to this campaign.";
 }
-/** Whether a new campaign must have pictures and groups. */
-export type CampaignRequirements = { pictures: boolean; groups: boolean };
-/** What an older bot needs: both. */
-export const CAMPAIGN_REQUIRES_ALL: CampaignRequirements = { pictures: true, groups: true };
+/** Whether a new campaign must have pictures, groups and a posting time. */
+export type CampaignRequirements = { pictures: boolean; groups: boolean; schedule: boolean };
+/** What an older bot needs: all three. */
+export const CAMPAIGN_REQUIRES_ALL: CampaignRequirements = { pictures: true, groups: true, schedule: true };
 /** The shape alone, for a stashed draft; the create step checks the bot's rule. */
-export const CAMPAIGN_REQUIRES_NONE: CampaignRequirements = { pictures: false, groups: false };
+export const CAMPAIGN_REQUIRES_NONE: CampaignRequirements = { pictures: false, groups: false, schedule: false };
 
 /**
  * What this bot needs a new campaign to have. A bot saves one without pictures
- * (it posts the caption as text) or groups (added from the campaign's page)
- * only once it says so; one that says nothing is read as needing both.
+ * (it posts the caption as text), groups (added from the campaign's page) or a
+ * posting time (the Day timeline gives it one) only once it says so; one that
+ * says nothing is read as needing all three.
  */
-export function campaignRequirements(writes: { campaignCreation?: { picturesOptional?: boolean; groupsOptional?: boolean } } | undefined): CampaignRequirements {
-  return { pictures: writes?.campaignCreation?.picturesOptional !== true, groups: writes?.campaignCreation?.groupsOptional !== true };
+export function campaignRequirements(writes: { campaignCreation?: { picturesOptional?: boolean; groupsOptional?: boolean; scheduleOptional?: boolean } } | undefined): CampaignRequirements {
+  return { pictures: writes?.campaignCreation?.picturesOptional !== true, groups: writes?.campaignCreation?.groupsOptional !== true,
+    schedule: writes?.campaignCreation?.scheduleOptional !== true };
 }
 
 /** Everything but the captions, which the create form collects on its own. */
@@ -122,8 +127,13 @@ export function campaignDraftError(value: unknown, keyPrefix?: string, required:
   }
   for (const image of campaign.images) { const error = uploadError(image, campaign.slug, keyPrefix); if (error) return error; }
   if (new Set(campaign.images.map((image) => image.filename)).size !== campaign.images.length || new Set(campaign.images.map((image) => image.key)).size !== campaign.images.length) return "Remove duplicate pictures or filenames.";
-  if (!campaign.schedule || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(campaign.schedule.time) || !weekdays(campaign.schedule.weekdays)) return "Choose a posting time and at least one weekday.";
-  try { if (!campaign.schedule.timezone) return "Choose a timezone."; new Intl.DateTimeFormat("en", { timeZone: campaign.schedule.timezone }); } catch { return "Enter a valid timezone, such as Africa/Harare."; }
+  // A campaign may carry no schedule at all; when it does carry one, every
+  // rule still applies. `required.schedule` is what makes it mandatory against
+  // a bot that cannot store a campaign without one.
+  if (campaign.schedule !== undefined) {
+    if (!campaign.schedule || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(campaign.schedule.time) || !weekdays(campaign.schedule.weekdays)) return "Choose a posting time and at least one weekday.";
+    try { if (!campaign.schedule.timezone) return "Choose a timezone."; new Intl.DateTimeFormat("en", { timeZone: campaign.schedule.timezone }); } catch { return "Enter a valid timezone, such as Africa/Harare."; }
+  } else if (required.schedule) return "Choose a posting time and at least one weekday.";
   // No upper bound: the bot gives a bigger campaign a longer run rather than a
   // ceiling. The 60 KiB request cap below still bounds one request.
   if (!Array.isArray(campaign.groups) || (required.groups && !campaign.groups.length) || new Set(campaign.groups.map((group) => group?.jid)).size !== campaign.groups.length) {
@@ -132,7 +142,10 @@ export function campaignDraftError(value: unknown, keyPrefix?: string, required:
   for (const group of campaign.groups) {
     if (!group || typeof group.jid !== "string" || !/^[0-9-]+@g\.us$/.test(group.jid)) return "A selected group ID is invalid.";
     if (group.paused !== undefined && typeof group.paused !== "boolean") return "A group pause must be on or off.";
-    if (group.weekdays !== undefined && (!weekdays(group.weekdays) || group.weekdays.some((day) => !campaign.schedule.weekdays.includes(day)))) return "Group weekdays must be a nonempty subset of the campaign weekdays.";
+    // With no campaign schedule there are no campaign weekdays for a group's to
+    // be a subset of, which is why the bot refuses the pair outright.
+    if (group.weekdays !== undefined && !campaign.schedule) return "A campaign with no posting time cannot restrict a group to weekdays.";
+    if (group.weekdays !== undefined && (!weekdays(group.weekdays) || group.weekdays.some((day) => !campaign.schedule!.weekdays.includes(day)))) return "Group weekdays must be a nonempty subset of the campaign weekdays.";
   }
   if (campaign.failureAlertTo && !/^\+[1-9][0-9]{6,14}$/.test(campaign.failureAlertTo)) return "Use an international phone number for failure alerts.";
   if (campaign.tracking !== undefined) {

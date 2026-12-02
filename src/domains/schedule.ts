@@ -158,3 +158,41 @@ export function withTimes(slots: DaySlot[], times: Record<string, number>): DayS
     })
     .sort((a, b) => a.minutes - b.minutes);
 }
+
+/**
+ * Where a newly added run starts looking for a place in the day. Not midnight:
+ * an advert nobody asked to post at 00:05 should not be put there by default.
+ */
+export const PREFERRED_START = 8 * 60;
+
+/**
+ * The first start minute `candidate` can take without sharing a line with a run
+ * already in flight, searching forward from `from` and wrapping past midnight.
+ *
+ * Two rules decide what is legal, and both are the bot's rather than this
+ * screen's:
+ *
+ * - it must introduce no clash, which is asked of `clashes` itself rather than
+ *   reimplemented here, so a bar the console places and a bar the operator
+ *   drags are judged by one rule;
+ * - it must not land on the hour. The bot refuses a cron minute of 0 ("Choose
+ *   a posting time that is not on the hour") because every campaign firing at
+ *   :00 makes the account's day perfectly periodic. The 5-minute grid means
+ *   only one candidate in twelve is lost to this.
+ *
+ * Returns the preferred time, moved off the hour, when nothing in the day is
+ * free -- the overlap warning then says so, exactly as it does for a saved
+ * schedule that already overlaps. Refusing to place the bar at all would leave
+ * the operator with nothing to drag.
+ */
+export function firstSafeStart(candidate: DaySlot, others: DaySlot[], from = PREFERRED_START): number {
+  const offTheHour = (minutes: number) => minutes % 60 !== 0;
+  for (let step = 0; step < 288; step += 1) {
+    const minutes = (from + step * 5) % 1440;
+    if (!offTheHour(minutes)) continue;
+    const placed = { ...candidate, minutes, time: clockLabel(minutes) };
+    if (!clashes([...others, placed]).some((clash) =>
+      slotKey(clash.current) === slotKey(placed) || slotKey(clash.next) === slotKey(placed))) return minutes;
+  }
+  return offTheHour(from) ? from : from + 5;
+}

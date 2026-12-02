@@ -19,18 +19,35 @@ describe("campaign creation", () => {
     expect(campaignCreateError(bare)).toBe("Choose between 1 and 20 pictures.");
     expect(campaignCreateError({ ...bare, images: validCampaign().images })).toBe("Select at least one active group, each only once.");
     expect(campaignCreateError(bare, undefined, CAMPAIGN_REQUIRES_NONE)).toBeUndefined();
-    expect(campaignCreateError(bare, undefined, { pictures: false, groups: true })).toBe("Select at least one active group, each only once.");
+    expect(campaignCreateError(bare, undefined, { pictures: false, groups: true, schedule: false })).toBe("Select at least one active group, each only once.");
     const image = validCampaign().images[0];
     const many = Array.from({ length: 21 }, (_, n) => ({ ...image, filename: `p${n}.png`, key: image.key.replace(/[a-f0-9]{64}/, String(n).padStart(64, "0")) }));
     expect(campaignCreateError({ ...bare, images: many }, undefined, CAMPAIGN_REQUIRES_NONE)).toBe("Choose at most 20 pictures.");
     expect(campaignCreateError({ ...bare, groups: [{ jid: "1@g.us" }, { jid: "1@g.us" }] }, undefined, CAMPAIGN_REQUIRES_NONE))
       .toBe("Select each group only once.");
   });
-  it("reads a bot that says nothing about optional pictures or groups as needing both", () => {
-    expect(campaignRequirements(undefined)).toEqual({ pictures: true, groups: true });
-    expect(campaignRequirements({ campaignCreation: {} })).toEqual({ pictures: true, groups: true });
-    expect(campaignRequirements({ campaignCreation: { picturesOptional: true } })).toEqual({ pictures: false, groups: true });
-    expect(campaignRequirements({ campaignCreation: { picturesOptional: true, groupsOptional: true } })).toEqual({ pictures: false, groups: false });
+  it("reads a bot that says nothing about optional pictures, groups or scheduling as needing all three", () => {
+    expect(campaignRequirements(undefined)).toEqual({ pictures: true, groups: true, schedule: true });
+    expect(campaignRequirements({ campaignCreation: {} })).toEqual({ pictures: true, groups: true, schedule: true });
+    expect(campaignRequirements({ campaignCreation: { picturesOptional: true } })).toEqual({ pictures: false, groups: true, schedule: true });
+    expect(campaignRequirements({ campaignCreation: { picturesOptional: true, groupsOptional: true } })).toEqual({ pictures: false, groups: false, schedule: true });
+    expect(campaignRequirements({ campaignCreation: { scheduleOptional: true } })).toEqual({ pictures: true, groups: true, schedule: false });
+  });
+
+  it("accepts a campaign with no posting time only when the bot takes one", () => {
+    // The timeline is where an unscheduled campaign is given a time, so the
+    // form omits the schedule entirely rather than inventing one.
+    const { schedule: _omitted, ...unscheduled } = validCampaign();
+    expect(campaignCreateError(unscheduled, undefined, { pictures: true, groups: true, schedule: false })).toBeUndefined();
+    // An older bot refuses a request without one, so the form must still ask.
+    expect(campaignCreateError(unscheduled)).toBe("Choose a posting time and at least one weekday.");
+    // A schedule that IS sent is still held to every rule.
+    expect(campaignCreateError({ ...unscheduled, schedule: { time: "25:00", timezone: "Africa/Harare", weekdays: [0] } },
+      undefined, { pictures: true, groups: true, schedule: false })).toBe("Choose a posting time and at least one weekday.");
+    // Group weekdays have nothing to be a subset of without a campaign schedule.
+    expect(campaignCreateError({ ...unscheduled, groups: [{ jid: "1@g.us", weekdays: [0] }] },
+      undefined, { pictures: true, groups: true, schedule: false }))
+      .toBe("A campaign with no posting time cannot restrict a group to weekdays.");
   });
   it("has no ceiling on how many groups a campaign posts to", () => {
     // The bot used to refuse more than 100, and more than its two-hour job

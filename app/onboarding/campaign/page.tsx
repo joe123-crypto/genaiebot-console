@@ -29,7 +29,7 @@ export default async function OnboardingCampaignPage() {
   }
   return (
     <OnboardingFrame operator={operator} step="campaign" title="Create your first campaign" width="wide"
-      subtitle="An advert your bot posts to your WhatsApp groups on a schedule.">
+      subtitle="An advert your bot posts to your WhatsApp groups. You choose when it posts on the Home timeline.">
       <NewCampaignForm groups={[]} paginated gate={gate} keyPrefix={keyPrefix} loadError={loadError} requirements={requirements}
         nextHref="/onboarding/campaign/caption" cancelHref="/onboarding/campaign" />
     </OnboardingFrame>

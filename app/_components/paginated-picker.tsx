@@ -11,7 +11,15 @@ import type { WriteOutcome } from "@/src/lib/write-outcome";
 import { groupLine, lineNote, lineWithheld, type LineAvailabilityMap } from "@/src/domains/line-availability";
 /** `weekdays` is set only where the caller offers a schedule and the operator
  *  restricted this row: absent means "leave the posting days as they are". */
-export type PickerChoice = { id: string; name: string; account?: string; status?: Group["status"]; weekdays?: number[] };
+export type PickerChoice = { id: string; name: string; account?: string; status?: Group["status"]; weekdays?: number[];
+  /** The live row behind a campaign choice. A caller placing one on the Day
+   *  timeline needs its group count and lines to size and colour the bar, and
+   *  the revision any schedule-entry write has to quote; the dialog itself has
+   *  no use for any of it. */
+  campaign?: CampaignRow;
+  /** A caller's own note about a row, shown after the name -- something the
+   *  dialog cannot know, such as a campaign being switched off. */
+  note?: string };
 
 function activeCampaignLabel(group: Group, enabledCampaigns: Set<string> | undefined) {
   if (!enabledCampaigns) return "Campaign count unavailable";
@@ -60,7 +68,7 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, l
       const choice: PickerChoice = { id: row.jid, name: row.name || row.jid, account: row.account, status: row.status };
       return { choice, campaignCountLabel: activeCampaignLabel(row, enabledCampaigns) };
     }
-    const choice: PickerChoice = { id: row.slug, name: row.name || row.slug };
+    const choice: PickerChoice = { id: row.slug, name: row.name || row.slug, campaign: row };
     return { choice, campaignCountLabel: null };
   });
   const offered = choices.filter(({ choice }) => !exclude.includes(choice.id));
@@ -123,7 +131,9 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, l
       <div className="campaign-group-options" role="group" aria-label={`Available ${kind}`} aria-busy={saving}>
         {listed.map(({ choice: row, campaignCountLabel }) => {
           const chosen = selected.get(row.id);
-          const note = lineNote(groupLine(lines, row.account ?? ""));
+          // A group's note comes from its line's availability; a campaign has no
+          // line, so a caller's own note is what there is to say about it.
+          const note = lineNote(groupLine(lines, row.account ?? "")) || row.note;
           return <div key={row.id} className={`campaign-group-option-row${note ? " picker-option-off" : ""}`} data-live-id={row.id}>
             {/* The weekday boxes sit beside this label, never inside it: a day
                 ticked within the label would toggle the campaign itself. */}
