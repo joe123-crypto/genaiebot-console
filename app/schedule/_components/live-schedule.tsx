@@ -3,8 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { EntryTimeline } from "./entry-timeline";
 import { ScheduleCounts } from "./schedule-counts";
 import { canEditSchedule, canEditScheduleEntries } from "@/src/lib/write-capabilities";
-import { minutesOfDay } from "@/src/lib/format";
-import { SyncNotice } from "@/app/_components/live-page";
+import { minutesOfDay, plural } from "@/src/lib/format";
+import { SyncNotice, syncProblem } from "@/app/_components/live-page";
+import { StoppedLinesNotice } from "@/app/_components/line-notice";
+import { useLineAvailability } from "@/app/_components/use-line-availability";
+import { stoppedLines } from "@/src/domains/line-availability";
+import type { SummaryWarning } from "./entry-timeline";
 import { liveFetch, useLivePoll } from "@/app/_components/use-live";
 import type { LiveSchedule } from "@/src/lib/live-types";
 
@@ -31,8 +35,22 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
   useLivePoll(read, !editing);
   const gate = canEditSchedule(writable, data?.writes);
   const entryGate = canEditScheduleEntries(writable, data?.writes);
-  return <><SyncNotice sync={data?.sync} error={error} />{data?.slots && data.date && data.timezone ?
-    <EntryTimeline slots={data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date}
+  /* Shared with the counts beside it: the store reads the gateway once for both. */
+  const availability = useLineAvailability();
+  const stopped = stoppedLines(availability.map, availability.summaries);
+  /** Home's warnings beyond the overlaps, most urgent first: stale data puts
+   *  every other card in doubt, and a stopped line is posting nothing now,
+   *  where an overlap is only a risk. The timeline adds the overlaps last. */
+  const warnings: SummaryWarning[] = [];
+  if (syncProblem(data?.sync, error)) warnings.push({ key: "sync", name: "The schedule may be out of date",
+    render: (pager) => <SyncNotice sync={data?.sync} error={error} pager={pager} /> });
+  // Keyed by the lines, so a line that stops while another card is in front still comes to the top.
+  if (stopped.length) warnings.push({ key: `lines:${stopped.map(({ id }) => id).join(",")}`, count: stopped.length,
+    name: `${plural(stopped.length, "line")} not posting`,
+    render: (pager) => <StoppedLinesNotice state={availability} pager={pager} /> });
+  const timeline = Boolean(data?.slots && data.date && data.timezone);
+  return <>{!timeline && <SyncNotice sync={data?.sync} error={error} />}{data?.slots && data.date && data.timezone ?
+    <EntryTimeline slots={data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings}
       saveUnavailableReason={gate.allowed ? undefined : gate.reason}
       entriesUnavailableReason={entryGate.allowed ? undefined : entryGate.reason}
       onEditingChange={setEditing}

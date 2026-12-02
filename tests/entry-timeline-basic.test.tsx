@@ -231,9 +231,28 @@ describe("a bot without entry support", () => {
     expect(view.container.querySelector("summary")).toBeNull();
   });
 
+  it("stacks the overlaps behind the page's other warnings and counts them all", () => {
+    const lines = { key: "lines:ads", name: "1 line not posting", count: 1,
+      render: () => <div className="banner banner-warning">ads is paused.</div> };
+    mount({ slots: overlappingSlots(3), warnings: [lines] });
+    const stack = screen.getByRole("group", { name: "Warnings" });
+    const [front, back] = stack.querySelectorAll<HTMLElement>(".card-stack-item");
+    expect(front.textContent).toContain("ads is paused.");
+    expect(back.textContent).toContain("Two runs on one line could overlap.");
+    expect(back.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByRole("button", { name: "Summary · 3 warnings" })).toBeDefined();
+    expect(screen.queryByText("No overlaps.")).toBeNull();
+  });
+
+  it("says there are no overlaps only when there is no warning at all", () => {
+    mount();
+    expect(screen.getByText("No overlaps.")).toBeDefined();
+    expect(screen.queryByRole("group", { name: "Warnings" })).toBeNull();
+  });
+
   it("discloses the remaining warnings and closes with Escape", () => {
     mount({ slots: overlappingSlots(9) });
-    const preview = screen.getByText("Two runs on one line could overlap.").parentElement!;
+    const preview = screen.getByText("Two runs on one line could overlap.").closest<HTMLElement>("[role=status]")!;
     const toggle = screen.getByText("Show 3 more").closest("summary")!;
     const disclosure = toggle.closest("details")!;
 
