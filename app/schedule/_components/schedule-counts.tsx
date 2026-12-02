@@ -1,30 +1,21 @@
 "use client";
-import { authFetch } from "@/src/lib/auth-browser";
-
 import { useEffect, useState } from "react";
 import { LiveError, liveFetch, useLivePoll } from "@/app/_components/use-live";
+import { useLineAvailability } from "@/app/_components/use-line-availability";
 import { plural } from "@/src/lib/format";
-import { lineRows } from "@/src/domains/line-edit";
-import type { LineSummary } from "@/src/domains/console";
-import type { AccountsPayload } from "@/src/lib/account-types";
+import { lineIds, stoppedLines } from "@/src/domains/line-availability";
 
 /** Each source answers for one card, so a failing one leaves the others standing. */
-type Counts = { groups: number; lines: number } | null;
-type Linked = { connected: number; total: number } | null;
 type ClickTotals = { totalClicks: number; todayClicks: number; todayPartial: boolean };
 const formatCount = new Intl.NumberFormat();
 
-async function read<T>(path: string, signal?: AbortSignal) {
-  const response = await authFetch(path, { cache: "no-store", signal });
-  if (!response.ok) throw new Error("Unavailable.");
-  return await response.json() as T;
-}
-
 /** The numbers beside the overlap card come from independent live sources. */
 export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
-  const [membership, setMembership] = useState<Counts>(null);
+  /* The line reads live in the shared store, so this card, the Groups table
+     and a campaign's assignments cost one gateway call between them -- and all
+     three answer the question with the same function. */
+  const availability = useLineAvailability();
   const [campaigns, setCampaigns] = useState<number | null>(null);
-  const [linked, setLinked] = useState<Linked>(null);
   const [clicks, setClicks] = useState<ClickTotals | null>(null);
   /** The status of the last failed read, 0 when it never reached the route. */
   const [clicksFailed, setClicksFailed] = useState<number | null>(null);
@@ -39,28 +30,12 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
       .catch((error: unknown) => {
         if (!signal?.aborted) setClicksFailed(error instanceof LiveError ? error.status : 0);
       });
-    const [navigation, lines, accounts] = await Promise.allSettled([
+    const [navigation] = await Promise.allSettled([
       liveFetch<{ campaignTotal: number }>("navigation", new URLSearchParams(), signal),
-      read<{ lines: LineSummary[] }>("/api/account-membership", signal),
-      read<AccountsPayload>("/api/accounts", signal),
     ]);
     if (signal?.aborted) return;
     // Known counts survive a failed read; the card shows the last good number.
     if (navigation.status === "fulfilled") setCampaigns(navigation.value.campaignTotal);
-    if (lines.status === "fulfilled") setMembership({
-      groups: lines.value.lines.reduce((total, line) => total + line.groupCount, 0),
-      lines: lines.value.lines.length,
-    });
-    if (accounts.status === "fulfilled") {
-      // Counted the same way the Lines page lists them, so the two agree: the
-      // `default` a gateway invents for a workspace that has made no lines is
-      // not a line, and counting it would report one that is not there.
-      const { ids } = lineRows(accounts.value.accounts, lines.status === "fulfilled" ? lines.value.lines : undefined);
-      setLinked({
-        connected: accounts.value.accounts.filter((account) => account.connected === true && ids.includes(account.id)).length,
-        total: ids.length,
-      });
-    }
     await readClicks;
   }
 
@@ -72,11 +47,34 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
    *  outage, and the card says so instead of reading as dead. */
   const needsBot = clicksFailed === 400 || clicksFailed === 404;
 
+  const summaries = availability.summaries;
+  const membership = summaries
+    ? { groups: summaries.reduce((total, line) => total + line.groupCount, 0), lines: summaries.length }
+    : null;
+  /* The `default` a gateway invents for a workspace that has made no lines is
+     not a line, and `lineAvailabilities` has already dropped it -- so this
+     counts exactly what the Lines page lists. */
+  const linked = availability.map.readable
+    ? {
+      connected: [...availability.map.lines.values()].filter((line) => line.standing === "posting").length,
+      total: lineIds(availability.map, summaries).length,
+    }
+    : null;
+  const stopped = stoppedLines(availability.map, summaries);
+  /** Exact: every count comes from the lines view, not from a paginated table. */
+  const stoppedGroups = stopped.reduce((total, line) => total + (line.groupCount ?? 0), 0);
+  const standings = [...new Set(stopped.map(({ line }) => line.label.replace(/…$/, "").toLowerCase()))]
+    .map((label) => `${stopped.filter(({ line }) => line.label.replace(/…$/, "").toLowerCase() === label).length} ${label}`)
+    .join(" · ");
+
   return <div className="schedule-counts" role="status">
     <div className="card card-pad schedule-count">
       <div className="stat-label">Groups</div>
       <div className="stat-value">{membership ? membership.groups : "—"}</div>
       <div className="stat-note">{membership ? `Across ${plural(membership.lines, "line")}` : "Counting…"}</div>
+      {/* The number behind "I have no way of knowing", on the screen that gets
+          opened first. Silent when nothing is stopped. */}
+      {stoppedGroups > 0 ? <div className="stat-note">{stoppedGroups} on lines that are not posting</div> : null}
     </div>
     <div className="card card-pad schedule-count">
       <div className="stat-label">Campaigns</div>
@@ -86,7 +84,9 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
     <div className="card card-pad schedule-count">
       <div className="stat-label">Lines connected</div>
       <div className="stat-value">{linked ? `${linked.connected} of ${linked.total}` : "—"}</div>
-      <div className="stat-note">{!linked ? "Status unavailable" : linked.total === 0 ? "No lines yet" : "WhatsApp linked"}</div>
+      <div className="stat-note">{!linked ? "Status unavailable"
+        : linked.total === 0 ? "No lines yet"
+        : standings || "WhatsApp linked"}</div>
     </div>
     <div className="card card-pad schedule-count">
       <div className="stat-label">Total link clicks</div>

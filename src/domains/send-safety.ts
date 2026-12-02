@@ -1,5 +1,5 @@
 import { campaignTitle, clockLabel, fastestRunSeconds, plural, worstCaseRunSeconds } from "@/src/lib/format";
-import { activeSlot, busyWindow, clashes, linesOf, sendsOn, slotKey } from "@/src/domains/schedule";
+import { posts, busyWindow, clashes, linesOf, sendsOn, slotKey } from "@/src/domains/schedule";
 import type { DaySlot } from "@/src/domains/schedule";
 
 /**
@@ -113,14 +113,14 @@ export function blockedRanges(
   others: DaySlot[],
   limits: SendSafetyLimits = SEND_SAFETY_LIMITS,
 ): BlockedRange[] {
-  if (!activeSlot(slot)) return [];
+  if (!posts(slot)) return [];
   const duration = worstCaseRunSeconds(slot.targetCount) / 60;
   const mine = linesOf(slot);
   const key = slotKey(slot);
   const ranges: BlockedRange[] = [];
 
   for (const other of others) {
-    if (slotKey(other) === key || !activeSlot(other)) continue;
+    if (slotKey(other) === key || !posts(other)) continue;
     const [start, end] = busyWindow(other);
     for (const line of linesOf(other)) {
       if (!mine.includes(line)) continue;
@@ -172,7 +172,8 @@ function onGrid(minutes: number, [from, to]: [number, number]) {
  * would read as a broken screen; the warning card says what is wrong instead.
  */
 export function nearestAllowed(raw: number, ranges: BlockedRange[], direction: 1 | -1 | 0 = 0): number {
-  const minutes = Math.min(Math.max(Math.round(raw), 0), DAY - STEP);
+  const minutes = Math.min(Math.max(Math.round(raw), 0), DAY - 1);
+  if (!blockingRange(minutes, ranges)) return minutes;
   const free = freeSpans(ranges);
   if (!free.length) return raw;
   const holding = free.find(([from, to]) => minutes >= from && minutes <= to);
@@ -280,7 +281,7 @@ const hours = (minutes: number) => {
 export function sendSafety(slots: DaySlot[], context: SafetyContext = {}): SafetyWarning[] {
   const limits = context.limits ?? SEND_SAFETY_LIMITS;
   const clock = context.clock ?? clockLabel;
-  const live = slots.filter(activeSlot);
+  const live = slots.filter(posts);
   const warnings: SafetyWarning[] = [];
 
   const lines = [...new Set(live.flatMap(linesOf))].sort();

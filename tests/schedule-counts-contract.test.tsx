@@ -2,6 +2,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ScheduleCounts } from "@/app/schedule/_components/schedule-counts";
+import { resetLineAvailability } from "@/app/_components/use-line-availability";
 
 /** Deliberately does NOT mock use-live. The sibling suite does, which is why the
  *  Home card once shipped asking the bot for a read it does not serve: the URL and
@@ -10,7 +11,7 @@ import { ScheduleCounts } from "@/app/schedule/_components/schedule-counts";
 const CLICKS = "/api/live/campaign-clicks?";
 const totals = { totalClicks: 120, todayClicks: 3, todayPartial: false };
 const lines = [{ id: "default", groupCount: 180 }];
-const accounts = [{ id: "default", connected: true }];
+const accounts = [{ id: "default", enabled: true, linked: true, running: true, connected: true }];
 
 /** Every source but the clicks read answers, so only the clicks card can move. */
 function serve(clicks: Response) {
@@ -24,7 +25,7 @@ function serve(clicks: Response) {
   return fetch;
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetLineAvailability(); });
 
 describe("the Home click totals against the live route", () => {
   it("asks for totals with no slug, and shows them", async () => {

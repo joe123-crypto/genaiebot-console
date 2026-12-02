@@ -1,4 +1,5 @@
 import { clockLabel, slotLabel, worstCaseRunSeconds } from "@/src/lib/format";
+import { groupLine, lineWithheld, type LineAvailabilityMap } from "@/src/domains/line-availability";
 import type { Overview, ScheduleRequest, ScheduleSaveResult, ScheduleEntry } from "@/src/lib/types";
 
 /**
@@ -35,7 +36,12 @@ export function daySlots(overview: Overview) {
     .sort((a, b) => a.minutes - b.minutes);
 }
 
-export type DaySlot = ReturnType<typeof daySlots>[number] & Partial<ScheduleEntry>;
+export type DaySlot = ReturnType<typeof daySlots>[number] & Partial<ScheduleEntry> & {
+  /** Set by `postingSlots` only: the groups this run will not post to because
+   *  their line is disconnected, already taken out of `targetCount` and
+   *  `accounts`. Absent when every group's line is posting or cannot be told. */
+  withheld?: { groups: number; lines: string[] };
+};
 
 export function slotKey(slot: Pick<DaySlot, "slug" | "entryId">) {
   return `${slot.slug}:${slot.entryId ?? "primary"}`;
@@ -43,6 +49,42 @@ export function slotKey(slot: Pick<DaySlot, "slug" | "entryId">) {
 
 export function activeSlot(slot: DaySlot) {
   return !slot.paused && !slot.skipped && !slot.deleted && slot.campaignEnabled !== false;
+}
+
+/**
+ * The slots as they will actually run with the lines as they are now.
+ *
+ * Just before sending, the bot takes one look at its lines and defers every
+ * group whose line is not connected, without spending a send gap on it
+ * (`promo_broadcast.py`). A disconnected line's groups therefore make a run
+ * shorter, and the bar, the end time and the overlap rule all have to say so.
+ *
+ * The same join and the same rule as the Groups page (`lineWithheld`), so the
+ * groups the console hides are exactly the ones the timeline stops counting. A
+ * pause keeps its full bar for the same reason it keeps its groups listed, and
+ * a line the console cannot read changes nothing.
+ */
+export function postingSlots(slots: DaySlot[], map: LineAvailabilityMap | null | undefined): DaySlot[] {
+  if (!map?.readable) return slots;
+  return slots.map((slot) => {
+    const lines = Object.keys(slot.accounts).filter((id) => slot.accounts[id] > 0 && lineWithheld(groupLine(map, id)));
+    if (!lines.length) return slot;
+    const groups = lines.reduce((total, id) => total + slot.accounts[id], 0);
+    const accounts = Object.fromEntries(Object.entries(slot.accounts).filter(([id]) => !lines.includes(id)));
+    return { ...slot, accounts, targetCount: Math.max(0, slot.targetCount - groups), withheld: { groups, lines } };
+  });
+}
+
+/** Every group this run had is on a disconnected line, so it posts nothing. */
+export function allWithheld(slot: DaySlot) {
+  return Boolean(slot.withheld) && slot.targetCount === 0;
+}
+
+/** Will send something: switched on for today and not wholly withheld. A run
+ *  with nothing to post neither runs, comes next, nor collides -- and must not
+ *  fall back onto the `default` line in `clashes` once its own lines are gone. */
+export function posts(slot: DaySlot) {
+  return activeSlot(slot) && !allWithheld(slot);
 }
 
 /** Unreadable acknowledgements must not clear a draft, including acknowledgements
@@ -80,12 +122,12 @@ export function runEndsAt(slot: DaySlot) {
  * the Schedule banner warns about, and hiding it here would contradict it.
  */
 export function runningNow(slots: DaySlot[], nowMinutes: number) {
-  return slots.filter((slot) => activeSlot(slot) && slot.minutes <= nowMinutes && nowMinutes < runEndsAt(slot));
+  return slots.filter((slot) => posts(slot) && slot.minutes <= nowMinutes && nowMinutes < runEndsAt(slot));
 }
 
 /** The first slot still to start, or undefined once the day's last one has. */
 export function nextUp(slots: DaySlot[], nowMinutes: number) {
-  return slots.filter(activeSlot).filter((slot) => slot.minutes > nowMinutes).sort((first, second) => first.minutes - second.minutes)[0];
+  return slots.filter(posts).filter((slot) => slot.minutes > nowMinutes).sort((first, second) => first.minutes - second.minutes)[0];
 }
 
 /**
@@ -185,7 +227,7 @@ export type Clash = {
  */
 export function clashes(slots: DaySlot[]): Clash[] {
   const perAccount = new Map<string, DaySlot[]>();
-  for (const slot of slots.filter(activeSlot).sort((a, b) => a.minutes - b.minutes)) {
+  for (const slot of slots.filter(posts).sort((a, b) => a.minutes - b.minutes)) {
     for (const account of linesOf(slot)) {
       perAccount.set(account, [...(perAccount.get(account) ?? []), slot]);
     }

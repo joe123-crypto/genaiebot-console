@@ -1,0 +1,119 @@
+"use client";
+import { useEffect, useState } from "react";
+import { authFetch } from "@/src/lib/auth-browser";
+import { LIVE_INTERVAL, useLivePoll } from "@/app/_components/use-live";
+import {
+  NO_LINE_AVAILABILITY, lineAvailabilities, type LineAvailabilityMap,
+} from "@/src/domains/line-availability";
+import type { AccountsPayload } from "@/src/lib/account-types";
+import type { LineSummary } from "@/src/domains/console";
+
+/**
+ * One reader of the gateway's account state, shared by every screen that shows
+ * groups.
+ *
+ * It is a module-level store rather than a hook's own state because the Groups
+ * table, its unassigned panel and a campaign's assignments can all be mounted
+ * at once, and the bot's console bridge takes two concurrent requests in total
+ * (`src/lib/remote-read.ts`). One read per interval serves all of them.
+ *
+ * `summaries` is the `lines` view beside it: it carries each line's exact
+ * `groupCount`, which is the only honest way to say how many groups a stopped
+ * line holds when the table itself pages as you scroll.
+ */
+export type LineAvailabilityState = {
+  map: LineAvailabilityMap;
+  summaries: { id: string; groupCount: number }[] | null;
+};
+
+const EMPTY: LineAvailabilityState = { map: NO_LINE_AVAILABILITY, summaries: null };
+
+let state: LineAvailabilityState = EMPTY;
+let readAt = 0;
+let inFlight: Promise<void> | null = null;
+let controller: AbortController | null = null;
+const listeners = new Set<() => void>();
+
+/** Tests only: the store outlives a render, so a case that wants a cold
+ *  console has to say so. */
+export function resetLineAvailability() {
+  state = EMPTY;
+  readAt = 0;
+  inFlight = null;
+  controller?.abort();
+  controller = null;
+}
+
+async function json(path: string, signal: AbortSignal) {
+  const response = await authFetch(path, { cache: "no-store", signal });
+  if (!response.ok) throw new Error("Unavailable.");
+  return await response.json() as unknown;
+}
+
+/**
+ * Checked in the browser as well as on the route, because this payload now
+ * decides whether rows disappear. Anything unrecognised reads as "could not
+ * tell", which changes no screen -- never as a line being down.
+ */
+function accountsOf(value: unknown): AccountsPayload | null {
+  const payload = value as AccountsPayload | null;
+  if (!payload || typeof payload.observedAt !== "string" || !Array.isArray(payload.accounts)) return null;
+  const sound = payload.accounts.every((account) => account && typeof account.id === "string" &&
+    typeof account.enabled === "boolean" &&
+    [null, true, false].includes(account.linked) &&
+    [null, true, false].includes(account.running) &&
+    [null, true, false].includes(account.connected));
+  return sound ? payload : null;
+}
+
+function summariesOf(value: unknown) {
+  const payload = value as { lines?: LineSummary[] } | null;
+  if (!payload || !Array.isArray(payload.lines)) return null;
+  return payload.lines
+    .filter((line) => line && typeof line.id === "string" && typeof line.groupCount === "number")
+    .map((line) => ({ id: line.id, groupCount: line.groupCount }));
+}
+
+async function read() {
+  if (inFlight) return inFlight;
+  // Half an interval, so each consumer's own 30-second poll always gets
+  // through while two consumers polling close together share one read.
+  if (Date.now() - readAt < LIVE_INTERVAL / 2) return;
+  controller = new AbortController();
+  const { signal } = controller;
+  const work = (async () => {
+    const [accounts, lines] = await Promise.allSettled([
+      json("/api/accounts", signal), json("/api/account-membership", signal),
+    ]);
+    if (signal.aborted) return;
+    readAt = Date.now();
+    const payload = accounts.status === "fulfilled" ? accountsOf(accounts.value) : null;
+    const summaries = lines.status === "fulfilled" ? summariesOf(lines.value) : null;
+    // A failed or unreadable read keeps the last good map. The gateway answers
+    // 409 while another line action runs and sleeps overnight, so a single bad
+    // answer must not make rows flicker between available and not.
+    state = {
+      map: payload ? lineAvailabilities(payload, summaries ?? undefined) : state.map,
+      summaries: summaries ?? state.summaries,
+    };
+    for (const listener of listeners) listener();
+  })().finally(() => { inFlight = null; controller = null; });
+  inFlight = work;
+  return work;
+}
+
+export function useLineAvailability(): LineAvailabilityState {
+  const [snapshot, setSnapshot] = useState(state);
+  useEffect(() => {
+    const update = () => setSnapshot(state);
+    listeners.add(update);
+    update();
+    void read();
+    return () => {
+      listeners.delete(update);
+      if (listeners.size === 0) { controller?.abort(); inFlight = null; }
+    };
+  }, []);
+  useLivePoll(read);
+  return snapshot;
+}

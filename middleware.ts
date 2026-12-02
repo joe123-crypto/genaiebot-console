@@ -8,4 +8,4 @@ export function middleware(request: NextRequest) {
   response.headers.set("Cache-Control", "private, no-store");
   return response;
 }
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.png|logo.png).*)"] };
+export const config = { matcher: ["/((?!_next/static|_next/image|__/|favicon.ico|icon.png|logo.png).*)"] };

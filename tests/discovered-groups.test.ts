@@ -65,3 +65,39 @@ describe("automatic group discovery", () => {
     expect(html).toContain("&lt;script&gt;");
   });
 });
+
+/** Two systems answer for an unassigned group: the bot says what its scanning
+ *  is doing, the gateway says whether the line posts at all. */
+describe("a line that is not posting, in the unassigned panel", () => {
+  const lines = (standing: "paused" | "offline") => ({
+    readable: true, observedAt: stamp,
+    lines: new Map([["ads", standing === "paused"
+      ? { label: "Paused", tone: "pill-warning", standing } as const
+      : { label: "Disconnected", tone: "pill-warning", standing } as const]]),
+  });
+  const markup = (props: Partial<Parameters<typeof DiscoveredGroups>[0]>) =>
+    renderToStaticMarkup(createElement(DiscoveredGroups, { groups: [group], discovery: health("ok"), ...props }));
+
+  it("adds the gateway's sentence after the bot's own", () => {
+    const html = markup({ lines: lines("offline") });
+    expect(html).toContain("Discovery up to date.");
+    expect(html).toContain("ads is disconnected, so nothing posts from it. Relink it on WhatsApp lines.");
+  });
+
+  it("marks the stopped line among a group's joined accounts", () => {
+    const html = markup({ lines: lines("paused") });
+    expect(html).toContain("ads");
+    expect(html).toContain('class="pill pill-warning line-pill">Paused<');
+    // `default` is not in the map, so nothing is claimed about it.
+    expect(html).toContain("default");
+  });
+
+  it("leaves the panel exactly as it was when the gateway has not been read", () => {
+    for (const lines of [undefined, { readable: false, observedAt: null, lines: new Map() }]) {
+      const html = markup({ lines });
+      expect(html).toContain("ads, default");
+      expect(html).not.toContain("line-pill");
+      expect(html).not.toContain("nothing posts from it");
+    }
+  });
+});

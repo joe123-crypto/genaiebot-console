@@ -32,6 +32,9 @@ import {
   type GroupView,
 } from "@/src/domains/group-filter";
 import { campaignTitle, confirmLabel, groupLabel, heldBackLabel, shortJid } from "@/src/lib/format";
+import {
+  groupLine, lineReason, lineStopped, lineWithheld, type LineAvailabilityMap,
+} from "@/src/domains/line-availability";
 import type { Group, GroupStatus } from "@/src/lib/types";
 
 /** What the row actions may do, worked out on the server from the console's
@@ -103,7 +106,14 @@ type Props = {
   /** Read from the URL on the server, and used only to seed the state below. */
   initialFilter: GroupFilter;
   remote?: { onFilter: (filter: GroupFilter) => void; total: number; lines: string[]; campaigns: GroupCampaignOption[]; tiers: string[] };
-
+  /** What the gateway says about each WhatsApp line. Absent -- or before the
+   *  first good read -- every line reads "cannot tell" and the table behaves
+   *  exactly as it did, which is the only direction this may fail in. */
+  lines?: LineAvailabilityMap | null;
+  /** Rows whose line is disconnected are held back by default. This lists them
+   *  anyway, marked. */
+  showHidden?: boolean;
+  onShowHidden?: () => void;
 };
 
 const VIEWS: GroupView[] = ["all", "needs-decision", "advertising", "no-campaign"];
@@ -113,6 +123,7 @@ export function GroupsTable({
   groups, disabledPromos, rotates = true, writesEnabled, editing = NO_EDITING, initialFilter,
   campaigns = NO_CAMPAIGNS, campaignGate = NO_CAMPAIGN_WRITES,
   removeGate = NO_CAMPAIGN_WRITES, scheduleGate = NO_CAMPAIGN_WRITES, remote, pagination, scrollRef,
+  lines, showHidden = false, onShowHidden,
 }: Props) {
   const displayZone = useDisplayTimezone();
   const id = useId();
@@ -157,7 +168,19 @@ export function GroupsTable({
   const filterChanged = remote?.onFilter;
   useEffect(() => { filterChanged?.(filter); }, [filter, filterChanged]);
   const off = new Set(disabledPromos);
-  const visible = remote ? groups : sortGroupsForTable(filterGroups(groups, filter));
+  const lineOf = (group: Group) => groupLine(lines, group.account);
+  /** A group an operator may put into a campaign. The bot refuses a non-active
+   *  one, and a disconnected line has nothing to post through. A pause is
+   *  deliberate and one click undoes it, so it does not block configuring. */
+  const assignable = (group: Group) => group.status === "active" && !lineWithheld(lineOf(group));
+  const listed = remote ? groups : sortGroupsForTable(filterGroups(groups, filter));
+  /* Held back, not dropped: the row is still a record, the banner's "Show them"
+     lists it, and one already ticked stays so a selection cannot shrink from
+     under the operator. Before the first good gateway read every line reads
+     "cannot tell", so nothing is held back and the table is as it was. */
+  const visible = showHidden ? listed
+    : listed.filter((group) => !lineWithheld(lineOf(group)) || selectedGroups.has(group.jid));
+  const heldBack = listed.length - visible.length;
   const canAssign = writesEnabled && campaignGate.allowed;
   // Removal is offered whatever the group's status: the bot refuses to add an
   // on-hold group to a campaign, but never refuses to take one out.
@@ -335,18 +358,34 @@ export function GroupsTable({
         shown={visible.length}
         total={remote?.total ?? groups.length}
         noun="group"
-        unfiltered={unfiltered && (!remote || visible.length === remote.total)}
+        /* Rows held back make "Showing all N groups" a lie, so the count has to
+           name both numbers even when no facet is set. */
+        unfiltered={unfiltered && heldBack === 0 && (!remote || visible.length === remote.total)}
       >
         <p className="card-note groups-table-key">
           Groups needing a decision are listed first. A group the bot cannot post in returns{" "}
           <code>forbidden</code> at send time; one it has left returns <code>item-not-found</code>.
-          Highlighted campaigns are the ones today&apos;s rotation gives the group&apos;s allowance
+          A cap is posts a day, from any campaign. Highlighted campaigns are the ones today&apos;s
+          rotation gives those posts
           to; one marked <span className="tag-turn" aria-hidden="true">⟳</span> is waiting its turn
           {rotates
             ? ", and its tooltip says when it next posts"
             : " — but turns are off in Settings, so it keeps waiting"}. A struck-through campaign
           is switched off or paused for the group, and waits for nothing.
         </p>
+        {heldBack > 0 ? (
+          /* Scoped to the rows loaded, and saying so. The table pages as you
+             scroll, so only the banner above -- which counts from the lines
+             view -- can give a total. */
+          <p className="card-note groups-held-note" role="status">
+            {heldBack === 1
+              ? "One group loaded is hidden: its line is not connected."
+              : `${heldBack} of the groups loaded are hidden: their line is not connected.`}{" "}
+            {onShowHidden ? (
+              <button type="button" className="link" onClick={onShowHidden}>Show them</button>
+            ) : null}
+          </p>
+        ) : null}
       </FilterSummary>
 
       {canAssign ? (
@@ -396,12 +435,15 @@ export function GroupsTable({
             </tr>
           </thead>
           <tbody>
-            {visible.map((group) => (
+            {visible.map((group) => {
+              const line = lineOf(group);
+              const stopped = lineStopped(line);
+              return (
               <Fragment key={group.jid}>
-                <tr data-live-id={group.jid}>
+                <tr data-live-id={group.jid} className={stopped ? "row-line-off" : undefined}>
                   {canAssign ? (
                     <td className="group-selection-cell">
-                      {group.status === "active" || selectedGroups.has(group.jid) ? (
+                      {assignable(group) || selectedGroups.has(group.jid) ? (
                         <input type="checkbox" aria-label={`Select ${confirmLabel(group)} (${shortJid(group.jid)})`}
                           checked={selectedGroups.has(group.jid)}
                           disabled={selectionFull && !selectedGroups.has(group.jid)}
@@ -416,7 +458,18 @@ export function GroupsTable({
                   <td>
                     <StatusPill status={group.status} />
                   </td>
-                  <td className="cell-muted">{group.account}</td>
+                  {/* The line's own pill, in the line's own tone, so this cell
+                      and the Lines page cannot disagree about it. The Status
+                      column is left alone: that is the bot's claim about the
+                      WhatsApp group, and folding the two into one pill would be
+                      a claim neither payload makes. */}
+                  <td className="cell-muted">
+                    {group.account}{stopped ? " " : null}
+                    {stopped ? (
+                      <span className={`pill ${line.tone} line-pill`}
+                        title={lineReason(group.account, line) ?? undefined}>{line.label}</span>
+                    ) : null}
+                  </td>
                   <td className="cell-muted">{group.activity}</td>
                   <td><DmcValue metrics={group.metrics} /></td>
                   <td><MemberValue metrics={group.metrics} zone={displayZone} /></td>
@@ -429,6 +482,12 @@ export function GroupsTable({
                         {group.dailyCapOverride !== null ? (
                           <span className="pill" style={{ marginLeft: 6 }}>fixed</span>
                         ) : null}
+                        {/* What the group has actually had today. Absent from a
+                            bot that predates post caps, where saying "0 used"
+                            would be a claim the payload does not make. */}
+                        {group.postsToday === undefined ? null : (
+                          <div className="cell-muted">{group.postsToday} of {group.cap} used</div>
+                        )}
                       </>
                     )}
                   </td>
@@ -462,6 +521,7 @@ export function GroupsTable({
                                       : heldBackLabel({
                                           nextDay: group.rotation?.nextDay[promo],
                                           rotates,
+                                          full: group.capRemaining === 0,
                                         })
                             }
                           >
@@ -488,8 +548,13 @@ export function GroupsTable({
                       })}
                       {writesEnabled ? remote ? <button type="button" className="row-action"
                         aria-label={`Add campaign to ${confirmLabel(group)}`} aria-haspopup="dialog"
-                        disabled={!campaignGate.allowed || group.status !== "active"} onClick={() => setCampaignGroup(group)}>+</button>
-                        : <AddGroupCampaign group={group} campaigns={campaigns} gate={campaignGate} /> : null}
+                        disabled={!campaignGate.allowed || !assignable(group)}
+                        title={lineWithheld(line) ? lineReason(group.account, line) ?? undefined : undefined}
+                        onClick={() => setCampaignGroup(group)}>+</button>
+                        : <AddGroupCampaign group={group} campaigns={campaigns}
+                          gate={lineWithheld(line)
+                            ? { allowed: false, reason: lineReason(group.account, line) ?? READ_ONLY_REASON }
+                            : campaignGate} /> : null}
                     </div>
                   </td>
                   <td>
@@ -534,14 +599,17 @@ export function GroupsTable({
                   <td colSpan={columns}><GroupDetails jid={group.jid} note={extraGroups[group.jid]?.note ?? group.note} metrics={group.metrics} zone={displayZone} /></td>
                 </tr>
               </Fragment>
-            ))}
+              );
+            })}
             {visible.length === 0 ? (
               <tr>
                 <td colSpan={columns}>
                   <div className="empty">
                     {groups.length === 0
                       ? "No groups on record."
-                      : "No group matches these filters."}
+                      : heldBack > 0
+                        ? "Every group here is on a line that is not connected."
+                        : "No group matches these filters."}
                   </div>
                 </td>
               </tr>

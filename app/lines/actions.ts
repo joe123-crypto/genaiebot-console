@@ -1,6 +1,7 @@
 "use server";
 
 import { requireOperator, auditActor } from "@/src/lib/auth";
+import { writeDenial } from "@/src/lib/workspace-guard";
 
 import { revalidatePath } from "next/cache";
 import { WRITES_ENABLED } from "@/src/config";
@@ -37,6 +38,7 @@ function failed(error: unknown): WriteOutcome {
 export async function syncLineNumberAction(id: string): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "lines"); if (denied) return denied; }
   if (typeof id !== "string" || !ACCOUNT_ID.test(id)) return { ok: false, detail: "No valid line was named." };
   try {
     const [{ accounts }, overview] = await Promise.all([getAccounts(), getConfiguration()]);
@@ -73,6 +75,7 @@ export async function syncLineNumberAction(id: string): Promise<WriteOutcome> {
 export async function createLineAction(id: string): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "lines"); if (denied) return denied; }
   if (typeof id !== "string" || !ACCOUNT_ID.test(id)) return { ok: false, detail: "No valid line was named." };
   try {
     const [{ accounts }, overview] = await Promise.all([getAccounts(), getConfiguration()]);
@@ -100,6 +103,7 @@ export async function createLineAction(id: string): Promise<WriteOutcome> {
 export async function setContactLineAction(id: string | null): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "lines"); if (denied) return denied; }
   if (id !== null && (typeof id !== "string" || !ACCOUNT_ID.test(id))) {
     return { ok: false, detail: "No valid line was named." };
   }

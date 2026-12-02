@@ -1,6 +1,7 @@
 "use server";
 
 import { requireOperator, auditActor } from "@/src/lib/auth";
+import { writeDenial } from "@/src/lib/workspace-guard";
 import { revalidatePath } from "next/cache";
 import { WRITES_ENABLED } from "@/src/config";
 import { CAMPAIGN_REQUIRES_NONE, campaignCreateError, campaignRequirements, type NewCampaign, type CreateCampaignOutcome } from "@/src/domains/campaign-create";
@@ -13,6 +14,7 @@ import { failedWrite } from "@/src/lib/write-outcome";
 export async function createCampaignAction(input: NewCampaign): Promise<CreateCampaignOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return { ok: false, detail: "The console is in read-only mode.", outcome: "not-created" };
+  { const denied = await writeDenial(operator, "campaigns"); if (denied) return { ...denied, outcome: "not-created" }; }
   // The shape first; what this bot needs a campaign to have is checked below.
   const error = campaignCreateError(input, undefined, CAMPAIGN_REQUIRES_NONE);
   if (error) return { ok: false, detail: error, outcome: "not-created" };

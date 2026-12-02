@@ -83,6 +83,11 @@ describe("jumping over a forbidden time", () => {
     expect(nearestAllowed(700, ranges, -1)).toBe(700);
   });
 
+  it.each([1436, 1437, 1438, 1439])("preserves legal typed time %i near midnight", (minutes) => {
+    expect(nearestAllowed(minutes, [])).toBe(minutes);
+    expect(nearestAllowed(minutes, ranges)).toBe(minutes);
+  });
+
   it("comes out the far side when dragged forwards", () => {
     expect(nearestAllowed(560, ranges, 1)).toBe(650);
     expect(nearestAllowed(640, ranges, 1)).toBe(650);

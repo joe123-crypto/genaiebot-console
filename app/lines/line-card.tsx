@@ -4,7 +4,8 @@ import { Link2, MessageCircle, Pause, Play, Unplug } from 'lucide-react';
 import type { WhatsAppAccount } from '@/src/lib/account-types';
 import type { LineSummary } from '@/src/domains/console';
 import type { WriteGate } from '@/src/lib/write-capabilities';
-import { campaignTitle } from '@/src/lib/format';
+import { lineStopped, type LineAvailability } from '@/src/domains/line-availability';
+import { campaignTitle, plural } from '@/src/lib/format';
 import { linkedNumberChange } from '@/src/domains/line-edit';
 
 /**
@@ -21,7 +22,7 @@ export function LineCard({
   id: string;
   account?: WhatsAppAccount;
   line?: LineSummary;
-  state: { label: string; tone: string };
+  state: LineAvailability;
   /** False while the configured counts could not be read: dashes, not zeros. */
   countsKnown: boolean;
   unavailable: boolean;
@@ -40,7 +41,7 @@ export function LineCard({
   onCreate: (number: string) => void;
   onSyncNumber: (from: string, to: string) => void;
 }) {
-  const blocked = disabled || !account;
+  const blocked = disabled || !account || Boolean(account.pairingBy);
   const number = account?.number || line?.number || null;
   const pairing = Boolean(account?.pairingSessionId);
   // A connected line with no pairing attempt has nothing to link: the control
@@ -84,6 +85,8 @@ export function LineCard({
       </div>
 
       <div className="section-body">
+        {account?.linkedBy ? <p className="card-note account-linked-by">Linked by {account.linkedBy}</p> : null}
+        {account?.pairingBy ? <p className="card-note" role="status">{account.pairingBy} is linking this line right now.</p> : null}
         <dl className="line-stats">
           <div><dt>Groups</dt><dd>{count(line?.groupCount)}</dd></div>
           <div><dt>Advertising</dt><dd>{count(line?.advertisingCount)}</dd></div>
@@ -96,6 +99,12 @@ export function LineCard({
             ))}
           </div>
         ) : null}
+
+        {lineStopped(state) && countsKnown && line?.groupCount ? <p className="card-note line-off-note">
+          Not posting: {plural(line.groupCount, 'group')} on this line {line.groupCount === 1 ? 'gets' : 'get'} nothing
+          until it is {state.standing === 'unlinked' ? 'linked' : 'started'}.
+        </p> : state.standing === 'unknown' ? <p className="card-note">Counts show configured assignments; deliveries depend on connection and account state.</p>
+          : <p className="card-note">Counts show configured assignments.</p>}
 
         <div className="setting-row">
           <div className="setting-label">

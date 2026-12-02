@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveScheduleView } from "@/app/schedule/_components/live-schedule";
+import type { SummaryWarning } from "@/app/schedule/_components/entry-timeline";
+import { NO_LINE_AVAILABILITY, lineAvailabilities } from "@/src/domains/line-availability";
 import type { WriteCapabilities } from "@/src/lib/types";
+import type { WhatsAppAccount } from "@/src/lib/account-types";
 const LIVE = { enabled: true, affectsProduction: true, fields: {}, delete: [] };
-const calls = vi.hoisted(() => ({ timeline: vi.fn() }));
+const calls = vi.hoisted(() => ({ timeline: vi.fn(), availability: vi.fn() }));
 vi.mock("@/app/schedule/_components/entry-timeline", () => ({ EntryTimeline: (props: unknown) => { calls.timeline(props); return <p>Timeline</p>; } }));
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+/* The line store reads the gateway on its own schedule, and has its own tests;
+   here it only decides which warning cards there are. */
+vi.mock("@/app/_components/use-line-availability", () => ({ useLineAvailability: calls.availability }));
+beforeEach(() => { calls.availability.mockReturnValue({ map: NO_LINE_AVAILABILITY, summaries: null }); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 const slots = [{ slug: "later", name: "Later", minutes: 900, time: "15:00", accounts: {}, targetCount: 2 },
   { slug: "earlier", name: "Earlier", minutes: 600, time: "10:00", accounts: {}, targetCount: 2 }];
 const initial = { revision: "1", date: "2026-11-10", timezone: "Africa/Harare",
@@ -109,4 +116,53 @@ it("refuses both when the console is read-only", () => {
   const props = calls.timeline.mock.lastCall?.[0];
   expect(props.saveUnavailableReason).toBe("The console is in read-only mode.");
   expect(props.entriesUnavailableReason).toBe("The console is in read-only mode.");
+});
+
+const account = (id: string, extra: Partial<WhatsAppAccount> = {}): WhatsAppAccount =>
+  ({ id, enabled: true, linked: true, running: true, connected: true, ...extra } as WhatsAppAccount);
+const summaries = [{ id: "default", groupCount: 180 }, { id: "ads", groupCount: 132 }];
+function stopLines() {
+  calls.availability.mockReturnValue({ summaries, map: lineAvailabilities({ observedAt: "now", accounts: [
+    account("default"),
+    account("ads", { enabled: false, running: false, connected: false }),
+    account("spare", { connected: false, running: false }),
+  ] }, summaries) });
+}
+const warnings = () => calls.timeline.mock.lastCall?.[0].warnings as SummaryWarning[];
+const card = (warning: SummaryWarning) => render(<>{warning.render(null)}</>);
+
+/** "I have no way of knowing that a group is available" -- said on Home as a
+ *  card in the warning stack, not as a second card beside the overlaps. */
+it("hands the stopped lines to the timeline as a warning card", () => {
+  stopLines();
+  render(<LiveScheduleView initial={initial} writable={false} />);
+  const [lines] = warnings();
+  expect(warnings()).toHaveLength(1);
+  expect(lines.name).toBe("2 lines not posting");
+  expect(lines.count).toBe(2);
+  card(lines);
+  expect(screen.getByText(/ads is paused\./)).toBeDefined();
+  expect(screen.getByText(/spare is disconnected\./)).toBeDefined();
+  // `spare` has no row in the lines view, so no count is invented for it.
+  expect(screen.getByText("Its groups are not being posted to.")).toBeDefined();
+});
+
+it("puts a stale schedule above the stopped lines, and does not repeat it over the timeline", () => {
+  stopLines();
+  render(<LiveScheduleView initial={{ ...initial, sync: { ...initial.sync, stale: true } }} writable={false} />);
+  expect(warnings().map((warning) => warning.key)).toEqual(["sync", "lines:ads,spare"]);
+  expect(screen.queryByText(/Configuration is out of date/)).toBeNull();
+  card(warnings()[0]);
+  expect(screen.getByText(/Configuration is out of date/)).toBeDefined();
+});
+
+it("passes no warnings while every line posts and the data is fresh", () => {
+  render(<LiveScheduleView initial={initial} writable={false} />);
+  expect(warnings()).toEqual([]);
+});
+
+it("keeps the sync notice on the page while there is no timeline to stack it in", () => {
+  render(<LiveScheduleView initial={null} initialError="The bot is not answering." writable={false} />);
+  expect(screen.getByText(/The bot is not answering\./)).toBeDefined();
+  expect(calls.timeline).not.toHaveBeenCalled();
 });

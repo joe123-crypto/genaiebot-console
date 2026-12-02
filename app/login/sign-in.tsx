@@ -1,15 +1,39 @@
 "use client";
 import { useEffect, useState } from "react";
 import { authMutation } from "@/src/lib/auth-browser";
+const POPUP_LOST = "The Google window closed before sign-in finished. Choose Continue with Google and pick your account in the window that opens.";
 const errors: Record<string, string> = {
   "auth/popup-blocked": "Your browser blocked the sign-in window. Allow popups for this site and try again.",
-  "auth/popup-closed-by-user": "Sign-in was cancelled. Choose Continue with Google to try again.",
-  "auth/cancelled-popup-request": "Another sign-in window is open. Finish signing in there or try again.",
+  "auth/popup-closed-by-user": POPUP_LOST,
+  "auth/cancelled-popup-request": POPUP_LOST,
   "auth/unauthorized-domain": "This domain is not authorized for Google sign-in. Contact the console administrator.",
   "auth/operation-not-allowed": "Google sign-in has not been enabled. Contact the console administrator.",
   "auth/network-request-failed": "Could not reach Google sign-in. Check your connection and try again.",
   "auth/user-disabled": "This account has been disabled. Contact the console administrator.",
 };
+/** Popup failures that a sign-in on the page itself gets round. */
+const POPUP_FAILURES = new Set(["auth/popup-blocked", "auth/popup-closed-by-user", "auth/cancelled-popup-request"]);
+/** Set just before leaving for Google, so only a page we sent away asks for a redirect result. */
+const REDIRECT_KEY = "genaie:sign-in-redirect";
+/**
+ * A sign-in on the page only comes back when Google's helper is served from this
+ * site (authDomain is this host, proxied in next.config.ts). Against
+ * <project>.firebaseapp.com, browsers that partition third-party storage drop the
+ * result, so the fallback is not offered there.
+ */
+function redirectSupported() {
+  return typeof window !== "undefined" && process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN === window.location.host;
+}
+function storage(action: (store: Storage) => string | null | void) {
+  try { return action(window.sessionStorage) ?? null; } catch { return null; }
+}
+function errorCode(error: unknown) {
+  return error && typeof error === "object" && "code" in error ? String(error.code) : "";
+}
+function message(error: unknown) {
+  const code = errorCode(error);
+  return errors[code] || (code ? "Google sign-in could not be completed. Please try again." : error instanceof Error ? error.message : "Sign-in failed. Please try again.");
+}
 async function loadGoogleSignIn() {
   const [{ firebaseBrowserAuth }, sdk] = await Promise.all([import("@/src/lib/firebase-browser"), import("firebase/auth")]);
   return { auth: await firebaseBrowserAuth(), sdk };
@@ -31,36 +55,73 @@ export function LoginForm({ returnTo, unavailable }: { returnTo: string; unavail
   const [ready, setReady] = useState(false);
   const [setupFailed, setSetupFailed] = useState(false);
   const [pending, setPending] = useState(false);
+  const [offerRedirect, setOfferRedirect] = useState(false);
   const [error, setError] = useState(unavailable ? "Sign-in is temporarily unavailable. Please try again later." : "");
   // Prepare on the login page so opening Google's popup stays close to the
   // user's click. The server-rendered button stays disabled until hydrated and
   // ready, so fast clicks after a session-expiry redirect cannot be lost.
+  // A page coming back from a sign-in on the page finishes that sign-in first.
   useEffect(() => {
     let active = true;
-    googleSignIn().then(() => { if (active) setReady(true); }).catch(error => {
-      if (active) { setSetupFailed(true); setError(error instanceof Error ? error.message : "Could not prepare sign-in. Please try again."); }
+    const returning = storage(store => { const value = store.getItem(REDIRECT_KEY); store.removeItem(REDIRECT_KEY); return value; }) !== null;
+    if (returning) setPending(true);
+    googleSignIn().then(async ({ auth, sdk }) => {
+      if (returning) {
+        const result = await sdk.getRedirectResult(auth).catch(error => { if (active) setError(message(error)); return null; });
+        if (result) { await finish(auth, sdk, result.user); return; }
+        if (active) setPending(false);
+      }
+      if (active) setReady(true);
+    }).catch(error => {
+      if (active) { setSetupFailed(true); setPending(false); setError(error instanceof Error ? error.message : "Could not prepare sign-in. Please try again."); }
     });
     return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  type Prepared = Awaited<ReturnType<typeof loadGoogleSignIn>>;
+  function provider(sdk: Prepared["sdk"]) {
+    const google = new sdk.GoogleAuthProvider();
+    google.setCustomParameters({ prompt: "select_account" });
+    return google;
+  }
+  /** Turn a Google user into a console session, then drop the browser's copy of it. */
+  async function finish(auth: Prepared["auth"], sdk: Prepared["sdk"], user: { getIdToken(): Promise<string> }) {
+    try {
+      try { await authMutation("POST", { idToken: await user.getIdToken() }); }
+      finally { await sdk.signOut(auth); }
+      window.location.replace(returnTo);
+    } catch (error) { setError(message(error)); setPending(false); setReady(true); }
+  }
   async function signIn() {
+    setPending(true); setError(""); setOfferRedirect(false);
+    let prepared: Prepared;
+    let user;
+    try {
+      prepared = await googleSignIn();
+      ({ user } = await prepared.sdk.signInWithPopup(prepared.auth, provider(prepared.sdk)));
+    } catch (error) {
+      setError(message(error));
+      setOfferRedirect(POPUP_FAILURES.has(errorCode(error)) && redirectSupported());
+      setPending(false);
+      return;
+    }
+    await finish(prepared.auth, prepared.sdk, user);
+  }
+  async function signInOnPage() {
     setPending(true); setError("");
     try {
-      const { auth, sdk: { GoogleAuthProvider, signInWithPopup, signOut } } = await googleSignIn();
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: "select_account" });
-      try {
-        const { user } = await signInWithPopup(auth, provider);
-        await authMutation("POST", { idToken: await user.getIdToken() });
-      } finally { await signOut(auth); }
-      window.location.replace(returnTo);
+      const { auth, sdk } = await googleSignIn();
+      storage(store => store.setItem(REDIRECT_KEY, "1"));
+      await sdk.signInWithRedirect(auth, provider(sdk));
     } catch (error) {
-      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-      setError(errors[code] || (code ? "Google sign-in could not be completed. Please try again." : error instanceof Error ? error.message : "Sign-in failed. Please try again."));
-      setPending(false);
+      storage(store => store.removeItem(REDIRECT_KEY));
+      setError(message(error)); setPending(false);
     }
   }
   return <><button className="btn login-google" type="button" disabled={pending || !ready} onClick={signIn}>
     {pending ? <span className="login-spinner" aria-hidden="true" /> : <GoogleMark />}
     <span>{pending ? "Signing in…" : ready ? "Continue with Google" : setupFailed ? "Sign-in unavailable" : "Preparing sign-in…"}</span></button>
+    {offerRedirect && !pending ? <button className="btn login-redirect" type="button" onClick={signInOnPage}>Sign in on this page instead</button>
+      : <p className="login-hint">A Google window will open. Pick your account there.</p>}
     <p role="alert" className="login-error">{error}</p></>;
 }

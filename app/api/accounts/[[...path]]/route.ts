@@ -1,4 +1,7 @@
 import { apiOperator } from "@/src/lib/auth";
+import { apiWriteDenial } from "@/src/lib/workspace-guard";
+import { getWorkspace, loadWorkspace } from "@/src/lib/workspace";
+import { accountsFor, maySeeSession, othersOpenSession, recordLinked, recordSession, recordUnlinked } from "@/src/lib/line-registry";
 import { AccountApiError, accountRequest, checkAccounts, checkLinkSession } from '@/src/lib/account-client';
 import { ACCOUNT_WRITES_ENABLED } from '@/src/config';
 import { ACCOUNT_ID } from '@/src/lib/account-types';
@@ -18,8 +21,20 @@ export async function GET(_request: Request, context: Context) {
     return json({ error: 'Not found.' }, 404);
   }
   try {
-    const value = await accountRequest(parts.length ? `/${parts.join('/')}` : '');
-    return json(parts.length ? checkLinkSession(value) : checkAccounts(value));
+    if (parts.length) {
+      // A QR code is for whoever started the attempt: read fresh, so it is
+      // never handed out on the strength of a stale cache.
+      const workspace = await loadWorkspace(operator, { fresh: true });
+      if (!maySeeSession(workspace, parts[1], operator.uid)) {
+        return json({ error: 'Someone else in your workspace started this pairing attempt, so only they can see its QR code.' }, 403);
+      }
+      const session = checkLinkSession(await accountRequest(`/${parts.join('/')}`));
+      await recordLinked(operator, workspace, session);
+      return json(session);
+    }
+    const [value, workspace] = await Promise.all([accountRequest(''), getWorkspace()]);
+    const accounts = checkAccounts(value);
+    return json(workspace ? accountsFor(accounts, workspace, operator.uid) : accounts);
   } catch (error) { return failure(error); }
 }
 export async function POST(request: Request, context: Context) {
@@ -34,6 +49,8 @@ export async function POST(request: Request, context: Context) {
   if (request.headers.get('origin') !== origin ||
       request.headers.get('sec-fetch-site') === 'cross-site') return json({ error: 'Same-origin requests only.' }, 403);
   if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') return json({ error: 'Expected JSON.' }, 400);
+  const denied = await apiWriteDenial(operator, 'lines');
+  if (denied) return denied;
   const parts = (await context.params).path ?? [];
   const action = parts[1];
   if (!(parts.length === 0 || parts.length === 2 && ACCOUNT_ID.test(parts[0]) && ['link', 'unlink', 'pause', 'start'].includes(action))) {
@@ -60,7 +77,21 @@ export async function POST(request: Request, context: Context) {
         (parts.length === 0 ? Object.keys(body).length !== 1 || typeof body.id !== 'string' || !ACCOUNT_ID.test(body.id) : Object.keys(body).length !== 0)) {
       return json({ error: 'Invalid account request.' }, 400);
     }
+    const accountId = parts.length === 0 ? body.id as string : parts[0];
+    const workspace = await loadWorkspace(operator, { fresh: true });
+    if (parts.length === 0 || action === 'link') {
+      // Link on a line someone else is pairing would hand back their QR code.
+      const other = othersOpenSession(workspace, accountId, operator.uid);
+      if (other) return json({ error: `${other.name || 'Someone else in your workspace'} is linking ${accountId} right now. Try again once they finish, or in a few minutes.` }, 409);
+    }
     const value = await accountRequest(parts.length ? `/${parts.join('/')}` : '', body);
-    return json(parts.length === 0 || action === 'link' ? checkLinkSession(value) : checkAccounts(value));
+    if (parts.length === 0 || action === 'link') {
+      const session = checkLinkSession(value);
+      await recordSession(operator, workspace, session);
+      return json(session);
+    }
+    const accounts = checkAccounts(value);
+    if (action === 'unlink') await recordUnlinked(operator, workspace, accountId);
+    return json(accountsFor(accounts, workspace, operator.uid));
   } catch (error) { return failure(error); }
 }

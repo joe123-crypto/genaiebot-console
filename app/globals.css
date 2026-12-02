@@ -281,14 +281,40 @@ a { color: inherit; text-decoration: none; }
   color: var(--text-inverse);
 }
 
+/* The operator chip. It is the way to /account, so the avatar and the two
+   lines of identity are one target; the live-updates line underneath is a
+   status region and stays outside the link, where a screen reader would
+   otherwise read it out as part of the link's name. */
 .console-account {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
   padding: 10px 8px 2px;
   border-top: 1px solid var(--border);
   margin-top: auto;
 }
+
+.console-account-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0 -6px;
+  padding: 6px;
+  border-radius: 10px;
+  transition: background 120ms ease, box-shadow 120ms ease;
+}
+.console-account-link:hover { background: var(--surface-muted); }
+.console-account-link:hover .console-account-meta { color: var(--text-muted); }
+.console-account-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Not the nav item's filled blue: a solid chip at the foot of the sidebar
+   would out-shout the lit section above it. A tint and a ring instead. */
+.console-account-link[aria-current="page"] {
+  background: var(--primary-soft);
+  box-shadow: inset 0 0 0 1px var(--primary-border);
+}
+.console-account-link[aria-current="page"] .console-account-name { color: var(--primary-ink); }
+.console-account-identity { display: flex; flex-direction: column; min-width: 0; }
 
 .console-avatar {
   display: grid;
@@ -304,7 +330,7 @@ a { color: inherit; text-decoration: none; }
 
 .console-account-name { font-weight: 600; font-size: 13px; }
 .console-account-meta { color: var(--text-faint); font-size: 12px; }
-.console-refresh { display: block; color: var(--text-faint); font-size: 11px; margin-top: 4px; }
+.console-refresh { display: block; color: var(--text-faint); font-size: 11px; margin: 2px 6px 4px; }
 
 .console-content {
   min-width: 0;
@@ -334,8 +360,8 @@ a { color: inherit; text-decoration: none; }
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.home-disclosure, .home-disclosure-panel { display: contents; }
-.home-disclosure > .home-disclosure-toggle { display: none; }
+.disclosure, .disclosure-panel { display: contents; }
+.disclosure > .disclosure-toggle { display: none; }
 
 /* --------------------------------------------------------- attention card -- */
 
@@ -702,6 +728,27 @@ table.data tbody tr:hover { background: var(--surface-muted); }
 
 .cell-strong { font-weight: 600; }
 .cell-muted { color: var(--text-muted); }
+
+/* ------------------------------------------- a line that is not posting ----
+
+   A row whose WhatsApp line is paused or down. Muted, with an accent on the
+   edge so the table scans without reading every pill -- but the group's own
+   name keeps its weight, because the row is still the record of a group and
+   has to stay identifiable. Nothing here is colour alone: the pill beside the
+   line's id carries the words. */
+tr.row-line-off > td { color: var(--text-muted); }
+tr.row-line-off > td:first-child { box-shadow: inset 2px 0 0 var(--warning-border); }
+tr.row-line-off .cell-strong { color: var(--text); }
+
+/* Beside a line's id, in the line's own tone, so this and the Lines page
+   cannot disagree about how serious a thing is. */
+.line-pill { margin-left: 8px; }
+
+/* The reason a line's configured counts are not being delivered, on its card. */
+.line-off-note { color: var(--warning-ink); }
+
+/* Each stopped line gets its own sentence, wrapping as a unit. */
+.line-notice-item { display: inline-block; margin-right: 8px; }
 .cell-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px;
@@ -1299,6 +1346,10 @@ table.data tbody tr:hover { background: var(--surface-muted); }
    campaign's posting days under their label. */
 .campaign-group-option + .campaign-group-option,
 .campaign-group-option-row + .campaign-group-option-row { border-top: 1px solid var(--border); }
+/* Still offered, still tickable: a paused line is a deliberate stop that one
+   click undoes, so the row is dimmed rather than struck through -- `.tag-off`
+   already means "switched off" and this is not that. */
+.picker-option-off { opacity: 0.68; }
 .campaign-group-option:hover { background: var(--surface-muted); }
 /* The posting days for one chosen campaign, indented under its own row so the
    list still reads as a list of campaigns. */
@@ -1550,9 +1601,9 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   margin-bottom: 18px;
 }
 
-/* The overlap card and the counts share a row when there is room. */
+/* The warning stack and the counts share a row when there is room. */
 .schedule-summary { container-type: inline-size; display: flex; flex-wrap: wrap; align-items: stretch; gap: 16px; margin-bottom: 18px; }
-.schedule-summary > .banner { flex: 1 1 380px; margin-bottom: 0; min-width: 0; }
+.schedule-summary > :is(.banner, .card-stack) { flex: 1 1 380px; margin-bottom: 0; min-width: 0; }
 .banner-ok { border-color: var(--success-border); background: var(--success-soft); color: var(--success-ink); }
 /* Something that stops a thing working without being an error: a campaign
    with no cron, a draft that went stale under the operator. */
@@ -1586,6 +1637,35 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   background: var(--danger-soft);
 }
 
+/* Warnings squared up like a deck: the card in front whole, the ones behind
+   showing only their bottom edges. Every card shares one grid cell, so the
+   deck is as tall as its tallest card and paging never moves the timeline. */
+.card-stack { --stack-edge: 9px; --stack-edges: 0; display: grid; min-width: 0; padding-bottom: calc(var(--stack-edge) * var(--stack-edges)); }
+.card-stack[data-edges="1"] { --stack-edges: 1; }
+.card-stack[data-edges="2"] { --stack-edges: 2; }
+.card-stack-item { grid-area: 1 / 1; display: grid; min-width: 0; z-index: 4; transform-origin: 50% 100%; transition: transform .18s ease, opacity .18s ease; }
+.card-stack-face { display: grid; min-width: 0; }
+.card-stack-face > .banner { margin: 0; min-width: 0; }
+.card-stack[data-edges] > .card-stack-item > .card-stack-face > .banner { box-shadow: 0 1px 3px rgb(0 0 0 / .1); }
+.card-stack-item[data-depth="1"] { z-index: 3; transform: translateY(var(--stack-edge)) scale(.97); filter: brightness(.97); }
+.card-stack-item[data-depth="2"] { z-index: 2; transform: translateY(calc(var(--stack-edge) * 2)) scale(.94); filter: brightness(.94); }
+.card-stack-item[data-depth="3"] { z-index: 1; transform: translateY(calc(var(--stack-edge) * 2)) scale(.94); opacity: 0; pointer-events: none; }
+/* A card behind keeps its colour and border, so its edge says what it is, but
+   none of its words: they would only show through as noise. */
+.card-stack-item:not([data-depth="0"]) { cursor: pointer; }
+.card-stack-item:not([data-depth="0"]) > .card-stack-face > * > * { visibility: hidden; }
+.card-stack-item[data-depth="1"]:hover { transform: translateY(calc(var(--stack-edge) + 3px)) scale(.97); }
+.card-stack-item[data-depth="2"]:hover { transform: translateY(calc(var(--stack-edge) * 2 + 3px)) scale(.94); }
+/* The overlap card's extra warnings drop over the timeline, whose bars sit at z-index 4. */
+.card-stack-item[data-depth="0"]:has(.schedule-overlap-disclosure[open]) { z-index: 10; }
+.card-stack-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.card-stack-pager { display: inline-flex; align-items: center; align-self: flex-start; gap: 2px; flex: 0 0 auto; margin-inline-start: auto; margin-block: -3px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card-stack-step { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.card-stack-step:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.card-stack-step:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.card-stack-count { padding-inline: 2px; }
+@media (prefers-reduced-motion: reduce) { .card-stack-item { transition: none; } }
+
 .schedule-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; flex: 1 1 440px; min-width: 0; }
 .schedule-count { min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 12px 14px; overflow-wrap: anywhere; }
 .schedule-count .stat-value { font-size: 22px; margin-top: 2px; }
@@ -1593,7 +1673,7 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 
 /* When the cards stack, keep the warning card next to the timeline. */
 @container (width < 756px) {
-  .schedule-summary > .banner { order: 1; }
+  .schedule-summary > :is(.banner, .card-stack) { order: 1; }
 }
 
 .banner pre {
@@ -1815,20 +1895,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .modal-error ul { margin: 6px 0 0; padding-left: 18px; }
 
 @media (max-width: 900px) {
-  .console-app { grid-template-columns: 1fr; }
-  .console-sidebar {
-    position: static;
-    height: auto;
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-  }
-  .console-nav { flex-direction: row; flex-wrap: wrap; }
-  .console-account { border-top: none; margin-left: auto; }
-  .attention-card { order: 99; width: 100%; }
-  .console-content { --content-pad-x: 16px; --content-pad-top: 20px; padding: 20px 16px 40px; }
   .group-details {
     position: sticky;
     left: 14px;
@@ -1837,25 +1903,32 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   }
 }
 
+/* Too narrow, or too short, for a column of navigation down the side: every
+   page puts the brand and a Menu button in a bar across the top instead, and
+   the nav, the operator and Sign out wait inside that button's panel. */
 @media (max-width: 1100px), (max-height: 740px) {
-  :is(.console-app-home, .console-app-campaigns) {
+  .console-app {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
-  :is(.console-app-home, .console-app-campaigns) > .console-sidebar {
+  .console-app > .console-sidebar {
     position: relative;
     z-index: 51;
     height: auto;
-    flex-flow: row nowrap;
+    flex-flow: row wrap;
     align-items: center;
     justify-content: space-between;
     padding: 8px 16px;
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-  :is(.console-app-home, .console-app-campaigns) .console-brand { padding: 0; }
-  :is(.console-app-home, .console-app-campaigns) .console-brand-mark { height: 30px; }
-  :is(.console-app-home, .console-app-campaigns) > .console-content { --content-pad-x: 16px; --content-pad-top: 12px; padding: 12px 16px; }
+  .console-brand { padding: 0; }
+  .console-brand-mark { height: 30px; }
+  /* The brand and the Menu button hold the two ends of the bar, so an attention
+     card takes a row of its own underneath rather than squeezing between them. */
+  .console-sidebar > .attention-card { order: 3; flex: 1 0 100%; }
+  .console-app > .console-content { --content-pad-x: 16px; --content-pad-top: 12px; padding: 12px 16px 40px; }
+  :is(.console-app-home, .console-app-campaigns) > .console-content { padding-block-end: 20px; }
   :is(.console-app-home, .console-app-campaigns) .page-head { margin-bottom: 10px; }
   .console-app-home > .console-content > .banner {
     max-block-size: min(5rem, 12dvh);
@@ -1863,14 +1936,14 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
     padding-block: 8px;
   }
 
-  .home-disclosure { display: block; position: relative; }
-  .home-disclosure > .home-disclosure-toggle { display: inline-flex; }
-  .home-disclosure-panel { display: none; }
-  .home-disclosure[data-open] > .home-disclosure-panel {
+  .disclosure { display: block; position: relative; }
+  .disclosure > .disclosure-toggle { display: inline-flex; }
+  .disclosure-panel { display: none; }
+  .disclosure[data-open] > .disclosure-panel {
     position: absolute;
     top: calc(100% + 6px);
     display: block;
-    max-block-size: min(28rem, 60dvh, var(--home-panel-space, 100dvh));
+    max-block-size: min(28rem, 60dvh, var(--disclosure-space, 100dvh));
     overflow: auto;
     overscroll-behavior: contain;
     padding: 10px;
@@ -1879,18 +1952,25 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
     background: var(--surface);
     box-shadow: var(--shadow-pop);
   }
-  .home-disclosure-panel:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
-  .home-menu > .home-disclosure-panel { inset-inline-end: 0; width: min(22rem, calc(100vw - 32px)); }
-  .home-menu .console-nav { flex-flow: column nowrap; }
-  .home-menu .console-account { margin: 10px 0 0; border-top: 1px solid var(--border); }
+  .disclosure-panel:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  .console-menu > .disclosure-panel { inset-inline-end: 0; width: min(22rem, calc(100vw - 32px)); }
+  .console-menu .console-nav { flex-flow: column nowrap; }
+  .console-menu .console-account { margin: 10px 0 0; padding: 10px 2px 2px; border-top: 1px solid var(--border); }
+  .console-menu .console-account-link { margin-inline: 0; }
 
   .home-summary { margin-bottom: 12px; }
   .home-summary[data-open] { z-index: 50; }
-  .home-summary > .home-disclosure-panel { inset-inline-start: 0; width: min(36rem, 100%); }
+  .home-summary > .disclosure-panel { inset-inline-start: 0; width: min(36rem, 100%); }
   .home-summary .schedule-summary { flex-direction: column; gap: 10px; margin: 0; }
-  .home-summary .schedule-summary > .banner { flex: none; order: 1; }
+  .home-summary .schedule-summary > :is(.banner, .card-stack) { flex: none; order: 1; }
   .home-summary .schedule-counts { flex: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .home-summary .schedule-count { padding: 8px; }
+  /* The summary is an overlay here, so nothing below moves when the deck
+     changes height: size it to the card in front, not the tallest card. */
+  .home-summary .card-stack { position: relative; }
+  .home-summary .card-stack-item:not([data-depth="0"]) { position: absolute; inset: 0 0 calc(var(--stack-edge) * var(--stack-edges)); }
+  .home-summary .card-stack-item:not([data-depth="0"]) > .card-stack-face { min-height: 0; }
+  .home-summary .card-stack-item:not([data-depth="0"]) > .card-stack-face > .banner { min-height: 0; overflow: hidden; }
   .home-summary .schedule-overlap:has(.schedule-overlap-disclosure[open]) {
     border-color: var(--danger-border);
     border-radius: var(--radius);
@@ -2101,7 +2181,7 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .campaign-unavailable .card-note { margin-top: 8px; }
 .campaign-switch { display: inline-flex; align-items: center; gap: 6px; }
 
-/* Settings: bands, each with what it is about on the left -- held in place
+/* Settings and Account: bands, each with what it is about on the left -- held in place
    while its cards scroll past -- and nothing but rows of controls on the
    right. The eye runs down the names on the left and the values on the far
    right, the way a settings screen is scanned. Below 1100px the sidebar
@@ -2443,6 +2523,102 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .line-controls > .btn { flex: 1 1 0; }
 }
 
+/* -------------------------------------------------------- account page ---- */
+
+/* One column down the middle of the window: each part names itself above its
+   own card, with no rail of explanations beside it. The .account-toolbar/
+   -button/-stats rules further up this file belong to the WhatsApp lines
+   manager and share nothing with these; everything here is prefixed
+   .account-page, .account-band, .account-hero or .account-fact. */
+.account-page { --account-col: 820px; display: flex; flex-direction: column; gap: 28px; }
+
+/* Each band centres its own column rather than the page centring one for all
+   of them, so the full-width .page-head wash above still reaches the sidebar
+   and the window edge. */
+.account-band { width: 100%; max-width: var(--account-col); margin-inline: auto; }
+.account-band-title { margin: 0 0 10px; font-size: 15px; font-weight: 650; color: var(--text); }
+
+/* The page's own title, pulled in over the same column as the cards. */
+.account-page-head .page-heading { width: 100%; max-width: 820px; margin-inline: auto; }
+
+/* Who you are and where that puts you, said once at full size above the bands
+   that then say it row by row. */
+.account-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  max-width: var(--account-col);
+  margin-inline: auto;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+/* The same monogram as the sidebar chip and the wizard's header, at the size
+   a page's own heading can carry. */
+.account-hero-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--accent-strong);
+  color: var(--text-inverse);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.account-hero-who { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.account-hero-name { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
+.account-hero-email { color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.account-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+/* The values read down the right-hand edge, the way the Settings controls do. */
+.account-fact-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 13.5px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.account-fact-value time { font-variant-numeric: tabular-nums; }
+
+/* An id or an address: the thing itself, not prose about it. Darker than
+   .cell-mono, which is deliberately faint because a table says it twice --
+   here it is the only copy there is. */
+.account-fact-ref {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.setting-hint .account-fact-ref { font-size: 11.5px; color: var(--text-muted); }
+
+.account-sign-out { flex-wrap: wrap; gap: 8px; }
+.account-sign-out p { margin: 0; color: var(--danger-ink); font-size: 12px; overflow-wrap: anywhere; }
+
+/* Stacks with .setting-row, which it sits above: a vertical hero over
+   still-two-column rows would read as two different pages. */
+@media (max-width: 640px) {
+  .account-hero { flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px; }
+  .account-fact-value { justify-content: flex-start; text-align: left; }
+}
+
 /* A campaign's click counts: the total first, the per-group breakdown on demand. */
 .campaign-clicks-status { margin: 0 0 10px; }
 .campaign-clicks-status:last-child { margin-bottom: 0; }
@@ -2706,6 +2882,8 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   animation: login-spin 700ms linear infinite;
 }
 @keyframes login-spin { to { transform: rotate(360deg); } }
+.login-card .login-hint { font-size: 13px; color: var(--text-faint); margin-top: 10px; }
+.login-redirect { display: block; width: 100%; min-height: 44px; margin-top: 10px; }
 .login-card .login-error { color: var(--danger-ink); font-size: 13px; line-height: 1.45; min-height: 18px; margin-top: 16px; }
 .login-card .login-error:not(:empty) {
   border: 1px solid var(--danger-border);
@@ -2794,4 +2972,96 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .console-sign-out { padding: 0 16px 16px; }
 .console-sign-out .btn { width: 100%; }
 .console-sign-out p { color: var(--danger-ink); font-size: 12px; overflow-wrap: anywhere; }
-.console-account-name, .console-account-meta { overflow-wrap: anywhere; }
+.console-account-name, .console-account-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- phones ----- */
+/* A phone scrolls the page, not a pane inside it. The fixed-height shells
+   above trap the timeline and the tables in small scrollers, clip banners to a
+   fraction of the viewport, and fight the browser's own collapsing chrome, so
+   here every pane grows to its content and the document carries the scroll.
+   Only sideways overflow stays with the pane: the timeline canvas and the wide
+   tables are wider than a phone and must not drag the page with them.
+   Keep this width in step with MOBILE_LAYOUT_QUERY in use-mobile-layout.tsx:
+   the live lists read it to decide what their "load more" observer watches. */
+@media (max-width: 760px) {
+  /* Plain blocks rather than a grid: a sticky grid item is clamped to its own
+     grid area, which is exactly its own height here, so the bar would never
+     actually pin. In normal flow it pins against the page, in every engine. */
+  .console-app, .console-app-home, .console-app-campaigns {
+    display: block;
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+  /* Navigation stays one tap away however far down the page you are. */
+  .console-app > .console-sidebar {
+    position: sticky;
+    top: 0;
+    height: auto;
+  }
+  :is(.console-app-home, .console-app-campaigns) > .console-content {
+    display: block;
+    padding-block-end: 40px;
+  }
+
+  /* Home: the day timeline. */
+  .day-timeline, .timeline-body, .timeline-scroll { flex: none; }
+  .timeline-scroll { overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
+  .console-app-home > .console-content > .banner, .timeline-feedback {
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  /* Campaigns: the list. */
+  .campaigns-viewport, .campaigns-viewport > .campaigns-table { flex: none; overflow: visible; }
+  .campaigns-viewport .table-wrap { flex: none; overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
+  .campaigns-notices { max-block-size: none; overflow: visible; }
+
+  /* Groups: the inventories. */
+  .console-app-groups > .console-content > .live-groups,
+  .live-groups > .groups-results { flex: none; }
+  .groups-results > .groups-table-wrap { flex: none; overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
+  .live-groups > .banner,
+  .groups-results > [role="alert"],
+  .groups-results > .groups-table-notice,
+  .groups-results .filter-summary > p:not([role]) {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* The invite landing: the sign-in card, with the invitation's terms in it. */
+.join-card { text-align: left; }
+.join-card h1, .join-card .login-brand { text-align: center; display: block; }
+.join-card p { margin-bottom: 12px; }
+.join-access { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 14px 0; font-size: 13.5px; }
+.join-access dt { color: var(--text-muted); }
+.join-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.join-actions .banner { flex-basis: 100%; margin: 4px 0 0; }
+
+/* Members: one row per person, who they are on the left, what they can change on the right. */
+.members-page { display: grid; gap: 18px; max-width: 980px; }
+.members-page > .banner { margin-bottom: 0; }
+.member-list { list-style: none; margin: 0; padding: 0; }
+.member-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr); gap: 16px; padding: 14px 0; }
+.member-row + .member-row { border-top: 1px solid var(--border); }
+.member-who { display: grid; gap: 3px; min-width: 0; }
+.member-name { font-weight: 600; font-size: 13.5px; }
+.member-email { color: var(--text-muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.member-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; margin-top: 4px; }
+.member-control { display: grid; gap: 10px; justify-items: start; }
+.member-summary { font-size: 13px; color: var(--text-muted); }
+.member-access { display: grid; gap: 10px; width: 100%; }
+.member-preset { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.member-areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 14px; border: 0; margin: 0; padding: 0; }
+.member-area { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.member-access select, .member-preset select { font: inherit; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
+.member-actions, .member-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.member-invite { display: grid; gap: 12px; padding: 8px 0 14px; }
+.member-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.member-link input { flex: 1 1 320px; font: inherit; font-size: 12.5px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-muted, var(--surface)); color: var(--text); }
+@media (max-width: 720px) { .member-row { grid-template-columns: minmax(0, 1fr); } }

@@ -12,6 +12,7 @@ import { ConfirmDialog } from '@/app/_components/confirm-dialog';
 import { usePolling } from '@/app/_components/use-polling';
 import { createLineAction, setContactLineAction, syncLineNumberAction } from '@/app/lines/actions';
 import { FIRST_LINE_ID, lineRows } from '@/src/domains/line-edit';
+import { LINE_UNKNOWN, lineAvailability } from '@/src/domains/line-availability';
 import { SettingsGroup } from '@/app/_components/settings-group';
 import { LineCard } from './line-card';
 import { ContactLineSetting } from './contact-line-setting';
@@ -47,22 +48,15 @@ function Modal({ title, children, close }: { title: string; children: ReactNode;
   );
 }
 
-function connection(account: WhatsAppAccount, unavailable: boolean) {
-  if (unavailable) return { label: 'Status unavailable', tone: '' };
-  if (account.linked === false) return { label: 'Unlinked', tone: 'pill-warning' };
-  if (!account.enabled && account.running === false) return { label: 'Paused', tone: 'pill-warning' };
-  if (!account.enabled) return { label: 'Pausing…', tone: 'pill-warning' };
-  if (account.connected === null) return { label: 'Status unavailable', tone: '' };
-  if (account.connected) return { label: 'Connected', tone: 'pill-success' };
-  return { label: account.running ? 'Connecting' : 'Disconnected', tone: 'pill-warning' };
-}
-
-export function AccountManager({ writesEnabled = false, configWrites = false }: {
+export function AccountManager({ writesEnabled = false, configWrites = false, memberReadOnly = false }: {
   /** Link, Unlink, Pause and Start: the gateway's account controls. */
   writesEnabled?: boolean;
   /** The line's configuration -- its number and the contact line -- which goes
    *  through the bot's config writer, gated separately on what it accepts. */
   configWrites?: boolean;
+  /** Off because of this person's access rather than the console's switch: the
+   *  page already says so, and the switch's banner would point at the wrong fix. */
+  memberReadOnly?: boolean;
 }) {
   const displayZone = useDisplayTimezone();
   const [data, setData] = useState<AccountsPayload | null>(null);
@@ -292,7 +286,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
           <button type="button" className="btn btn-primary" disabled={disabled} onClick={addLine}><Plus size={16} aria-hidden="true" /> Add line</button>
         </div>} />
       <div className="lines-messages">
-        {!writesEnabled ? <p className="banner banner-slim banner-warning">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</p> : null}
+        {!writesEnabled && !memberReadOnly ? <p className="banner banner-slim banner-warning">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</p> : null}
         {readError ? <p className="banner banner-slim" role="alert">{readError}</p> : null}
         {actionError ? <p className="banner banner-slim" role="alert">{actionError}</p> : null}
         {notice ? <p className="banner banner-slim banner-ok" role="status">{notice}</p> : null}
@@ -313,7 +307,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false }: 
             const account = data?.accounts.find((a) => a.id === id);
             return (
               <LineCard key={id} id={id} account={account} line={configured.get(id)}
-                state={account ? connection(account, unavailable) : { label: 'Status unavailable', tone: '' }}
+                state={account ? lineAvailability(account, unavailable) : LINE_UNKNOWN}
                 countsKnown={Boolean(membership) && !membershipError} unavailable={unavailable}
                 disabled={disabled} busy={busy === id} configWrites={configWrites}
                 createGate={createGate} numberGate={numberGate} linePending={linePending}

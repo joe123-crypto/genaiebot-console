@@ -10,7 +10,9 @@ It is **not** a reimplementation of OpenClaw's own control UI.
 ## How it reads state
 
 The console keeps no copy of bot state. Campaign group drafts are stored only
-in the browser. **Every user has their own workspace and sees only its data.**
+in the browser. **Every user has a workspace and sees only its data**: their own,
+or one they joined by invite link. Up to five people can share a workspace, with a
+read or write level per area; see [Members](docs/authentication.md#members-sharing-a-workspace).
 Each workspace has its own bot deployment. The console's one registry,
 `consoleUsers/{uid}` and `workspaces/{id}`, says which bot that is. See
 [Workspaces](docs/authentication.md#workspaces-whose-data-a-request-sees) and

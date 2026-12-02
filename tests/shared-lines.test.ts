@@ -1,0 +1,117 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { firestoreFake } from "./fixtures/firestore";
+
+/**
+ * WhatsApp lines in a shared workspace: who linked each one is shown to
+ * everyone, and a pairing attempt's QR code only to the person who started it
+ * -- scanning it links that person's phone to the bot.
+ */
+const fake = firestoreFake();
+vi.mock("@/src/lib/firebase-admin", () => ({ firestoreAdmin: () => fake.db }));
+const mockRequest = vi.hoisted(() => vi.fn());
+vi.mock("@/src/config", async (original) => ({ ...await original<typeof import("@/src/config")>(), ACCOUNT_WRITES_ENABLED: true }));
+vi.mock("@/src/lib/account-client", async (original) => ({
+  ...await original<typeof import("@/src/lib/account-client")>(), accountRequest: mockRequest,
+}));
+
+import { apiOperator } from "@/src/lib/auth";
+import { getWorkspace, loadWorkspace, parseLineRegistry, type Workspace } from "@/src/lib/workspace";
+import { PRESETS } from "@/src/domains/workspace-access";
+import { GET, POST } from "@/app/api/accounts/[[...path]]/route";
+
+const OWNER = { uid: "uid-owner", email: "o@example.com", name: "Olive" };
+const BOB = { uid: "uid-bob", email: "b@example.com", name: "Bob" };
+const SID = "11111111-2222-3333-4444-555555555555";
+const account = (fields: Record<string, unknown> = {}) => ({ id: "sales", number: null, enabled: true, linked: false, running: false,
+  connected: false, repliesEnabled: false, startBlockedReason: null, hasError: false, pairingSessionId: null, ...fields });
+const session = (state = "waiting") => ({ id: SID, accountId: "sales", state, qrDataUrl: state === "waiting" ? "data:image/png;base64,AAAA" : null,
+  expiresAt: new Date(Date.now() + 180_000).toISOString() });
+const context = (path: string[] = []) => ({ params: Promise.resolve({ path }) });
+const get = (path: string[] = []) => GET(new Request("http://localhost:3000/api/accounts"), context(path));
+const post = (path: string[], body: unknown = {}) => POST(new Request("http://localhost:3000/api/accounts", {
+  method: "POST", headers: { origin: "http://localhost:3000", host: "localhost:3000", "content-type": "application/json" }, body: JSON.stringify(body),
+}), context(path));
+
+/** The registry as the route would load it, read from the fake each time. */
+function workspace(): Workspace {
+  const data = fake.read("workspaces/w-shared01")!;
+  return { id: "w-shared01", name: "Shared", ownerUid: OWNER.uid, bot: { baseUrl: "https://bot.example" }, onboarding: "done",
+    members: [{ uid: BOB.uid, email: BOB.email, name: BOB.name, role: "member", access: PRESETS.editor.access, joinedAt: null }],
+    lines: parseLineRegistry(data.lineLinkedBy, data.linkSessions) };
+}
+const as = (who: typeof OWNER) => vi.mocked(apiOperator).mockResolvedValue(who);
+
+beforeEach(() => {
+  fake.reset();
+  fake.put("workspaces/w-shared01", { ownerUid: OWNER.uid, bot: { baseUrl: "https://bot.example" } });
+  vi.mocked(getWorkspace).mockImplementation(async () => workspace());
+  vi.mocked(loadWorkspace).mockImplementation(async () => workspace());
+});
+afterEach(() => { mockRequest.mockReset(); });
+
+describe("pairing a line in a shared workspace", () => {
+  it("keeps a member's QR code theirs: others see who is linking, not the attempt", async () => {
+    as(BOB);
+    mockRequest.mockResolvedValueOnce(session());
+    expect((await post([], { id: "sales" })).status).toBe(200);
+    expect(fake.read("workspaces/w-shared01")!.linkSessions).toMatchObject({ [SID]: { uid: BOB.uid, accountId: "sales" } });
+
+    // Bob polls his own attempt.
+    mockRequest.mockResolvedValueOnce(session());
+    expect((await get(["link-sessions", SID])).status).toBe(200);
+
+    // The owner sees the line being linked by Bob, without the session id.
+    as(OWNER);
+    mockRequest.mockResolvedValueOnce({ observedAt: new Date().toISOString(), accounts: [account({ pairingSessionId: SID })] });
+    const listed = await (await get()).json();
+    expect(listed.accounts[0]).toMatchObject({ pairingSessionId: null, pairingBy: "Bob" });
+
+    // And cannot fetch the QR, or take the attempt over with Link.
+    const peek = await get(["link-sessions", SID]);
+    expect(peek.status).toBe(403);
+    const takeover = await post(["sales", "link"]);
+    expect(takeover.status).toBe(409);
+    expect((await takeover.json()).error).toMatch(/Bob is linking sales right now/);
+    expect(mockRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it("records who linked a line once their scan connects, and forgets it on unlink", async () => {
+    as(BOB);
+    mockRequest.mockResolvedValueOnce(session());
+    await post([], { id: "sales" });
+    mockRequest.mockResolvedValueOnce(session("connected"));
+    await get(["link-sessions", SID]);
+    expect(fake.read("workspaces/w-shared01")!.lineLinkedBy).toMatchObject({ sales: { uid: BOB.uid, name: "Bob" } });
+    expect(fake.read("workspaces/w-shared01")!.linkSessions).toEqual({});
+
+    as(OWNER);
+    mockRequest.mockResolvedValueOnce({ observedAt: new Date().toISOString(), accounts: [account({ linked: true, connected: true })] });
+    expect((await (await get()).json()).accounts[0].linkedBy).toBe("Bob");
+
+    mockRequest.mockResolvedValueOnce({ observedAt: new Date().toISOString(), accounts: [account()] });
+    expect((await post(["sales", "unlink"])).status).toBe(200);
+    expect(fake.read("workspaces/w-shared01")!.lineLinkedBy).toEqual({});
+  });
+
+  it("treats an attempt nobody recorded as the owner's", async () => {
+    as(OWNER);
+    mockRequest.mockResolvedValueOnce(session());
+    expect((await get(["link-sessions", SID])).status).toBe(200);
+    as(BOB);
+    expect((await get(["link-sessions", SID])).status).toBe(403);
+  });
+
+  it("still links when the registry cannot record it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    as(OWNER);
+    fake.fail(true);
+    mockRequest.mockResolvedValueOnce(session());
+    expect((await post([], { id: "sales" })).status).toBe(200);
+    fake.fail(false);
+  });
+});
+
+it("reads an unrecorded workspace's lines as nobody's", () => {
+  expect(parseLineRegistry(undefined, undefined)).toEqual({ linkedBy: {}, sessions: {} });
+  expect(parseLineRegistry({ __proto__: { uid: "x" }, sales: { uid: 3 } }, { "not-a-uuid": { uid: "x" } })).toEqual({ linkedBy: {}, sessions: {} });
+});

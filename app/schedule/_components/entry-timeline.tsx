@@ -2,14 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { activeSlot, nextUp, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
+import { activeSlot, allWithheld, postingSlots, nextUp, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
 import { blockedRanges, freeSpans, lineLabel, nearestAllowed, sendSafety } from "@/src/domains/send-safety";
 import type { BlockedRange, SafetyContext } from "@/src/domains/send-safety";
+import { groupLine, lineNote, lineReason } from "@/src/domains/line-availability";
+import type { LineAvailabilityMap } from "@/src/domains/line-availability";
 import type { DaySlot } from "@/src/domains/schedule";
 import { campaignTitle, clockLabel, plural, worstCaseRunSeconds } from "@/src/lib/format";
 import { botMinutes, displayClock, displayTimelineClock, zoneShiftMinutes } from "@/src/lib/timezone";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
-import { HomeDisclosure } from "@/app/_components/home-disclosure";
+import { Disclosure } from "@/app/_components/disclosure";
+import { CardStack } from "@/app/_components/card-stack";
+import type { StackCard } from "@/app/_components/card-stack";
 import { CalendarCheck, CalendarOff, CheckCircle2, ClipboardPaste, Copy, Pause, Play, Trash2, X } from "lucide-react";
 import { notifyLiveChange } from "@/app/_components/use-live";
 import { saveScheduleAction, saveScheduleEntriesAction } from "@/app/schedule/actions";
@@ -24,6 +28,10 @@ const WARNING_PREVIEW_COUNT = 5;
  *  the stylesheet and the height measurement below keep one name between
  *  them. */
 
+/** A card for the summary's warning stack. `count` is how many warnings it
+ *  holds, for the compact label; one when left out. */
+export type SummaryWarning = StackCard & { count?: number };
+
 type Draft = { date: string; base: Map<string, string | null>; slots: DaySlot[] };
 const ordered = (slots: DaySlot[]) => [...slots].sort((first, second) => slotKey(first).localeCompare(slotKey(second)));
 const desired = (slot: DaySlot) => [slot.minutes, Boolean(slot.paused), Boolean(slot.skipped), Boolean(slot.deleted)];
@@ -34,6 +42,13 @@ const desired = (slot: DaySlot) => [slot.minutes, Boolean(slot.paused), Boolean(
 const baseline = (slot: DaySlot | undefined) => slot ? JSON.stringify([desired(slot), slot.scheduleEdit?.revision]) : null;
 const snap = (minutes: number) => Math.min(1435, Math.max(0, Math.round(minutes / 5) * 5));
 const label = (slot: DaySlot) => campaignTitle(slot.slug);
+
+/** Why a run that has lost every group to its lines posts nothing: "line
+ *  disconnected" for one line, the general case for several. */
+function withheldNote(slot: DaySlot, lines: LineAvailabilityMap | undefined) {
+  const ids = slot.withheld?.lines ?? [];
+  return (ids.length === 1 ? lineNote(groupLine(lines, ids[0])) : null) ?? "lines not connected";
+}
 
 /** Entry bots report the last confirmed run as `confirmed`; older ones only as
  * scheduleEdit.confirmedMinutes. Reading one and not the other hides a pending run. */
@@ -48,14 +63,17 @@ function confirmedNote(slot: DaySlot, shift: number) {
  * sending an empty expectedRevision only earns a misleading "Invalid schedule change." */
 const editable = (slot: DaySlot) => Boolean(slot.scheduleEdit) && slot.scheduleEdit!.editable !== false;
 
-/** `summary` is passed in rather than read here: the counts beside the overlap
- * card poll their own sources, and this component stays free of live fetching. */
-export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, summary, safetyContext, onEditingChange }: {
+/** `summary` and `warnings` are passed in rather than read here: the counts and
+ * the other warning cards poll their own sources, and this component stays free
+ * of live fetching. `warnings` comes most urgent first; the overlaps join last. */
+export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, summary, safetyContext, warnings = [], onEditingChange, lines }: {
   slots: DaySlot[]; nowMinutes: number; timezone: string; date: string;
-  saveUnavailableReason?: string; entriesUnavailableReason?: string; summary?: ReactNode;
-  /** Campaign facts the guardrail cannot read off a slot -- whether daily caps
-   *  are on, how many captions each campaign has. Absent until that poll lands,
-   *  which only costs the two warnings that need it. */
+  /** Each line's live state. Groups on a disconnected line are taken out of
+   *  every run's length here, at render time, rather than out of `slots`: the
+   *  draft and the post-save hold both key on the slots as the server sent
+   *  them, and a line changing state is not an edit. */
+  lines?: LineAvailabilityMap;
+  saveUnavailableReason?: string; entriesUnavailableReason?: string; summary?: ReactNode; warnings?: SummaryWarning[];
   safetyContext?: SafetyContext;
   /** Lets the page hold the live poll still while there are unsaved changes. Read through
    *  a ref, so it need not be a stable reference. */
@@ -99,15 +117,17 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   const locked = pending || uncertain !== null || Boolean(saveUnavailableReason);
   /** Bots without entry support still move times, so this gates the entry actions alone. */
   const entriesEnabled = !entriesUnavailableReason;
-  const selectedSlot = view.find((slot) => slotKey(slot) === selected);
+  /** The view as it will actually run: what is drawn, timed and checked for overlaps. */
+  const posted = postingSlots(view, lines);
+  const selectedSlot = posted.find((slot) => slotKey(slot) === selected);
   const groups = new Map<string, DaySlot[]>();
-  for (const slot of ordered(view)) groups.set(slot.slug, [...(groups.get(slot.slug) ?? []), slot]);
-  const activeView = dirty ? view : view.flatMap((slot) => {
+  for (const slot of ordered(posted)) groups.set(slot.slug, [...(groups.get(slot.slug) ?? []), slot]);
+  const activeView = postingSlots(dirty ? view : view.flatMap((slot) => {
     if (slot.scheduleEdit?.status !== "pending") return [slot];
     if (slot.confirmed) return [{ ...slot, ...slot.confirmed, time: clockLabel(slot.confirmed.minutes) }];
     const minutes = slot.scheduleEdit.confirmedMinutes;
     return typeof minutes === "number" ? [{ ...slot, minutes, time: clockLabel(minutes) }] : [];
-  });
+  }), lines);
   const running = runningNow(activeView, nowMinutes);
   /** Keyed by the minute the run was judged at, not just the slot: a pending move is judged at
    * its confirmed time while its bar is drawn at the unconfirmed one, and highlighting that bar
@@ -118,7 +138,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
    *  per render rather than memoised: a drag changes `view` every frame, so a
    *  memo keyed on it would recompute anyway, and a dozen slots across two
    *  lines is not work worth caching. */
-  const found = sendSafety(dirty ? view : activeView, { ...safetyContext, clock: (minutes) => displayTimelineClock(minutes, shift) });
+  const found = sendSafety(dirty ? posted : activeView, { ...safetyContext, clock: (minutes) => displayTimelineClock(minutes, shift) });
   const warningRows = found.map((warning) => <div key={warning.id} className={warning.severity === "danger" ? "schedule-risk" : undefined}>{warning.text}</div>);
   const moreRows = warningRows.slice(WARNING_PREVIEW_COUNT);
 
@@ -131,13 +151,13 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
    *  both starts the drag and applies a time, and `dragging` is still null in
    *  that pass -- taking the ranges from it would let the first frame of every
    *  drag through unguarded. */
-  const rangesFor = (slot: DaySlot) => blockedRanges(slot, view);
+  const rangesFor = (slot: DaySlot) => blockedRanges(posted.find((row) => slotKey(row) === slotKey(slot)) ?? slot, posted);
   /** The run the bands and the held-back line are drawn for: the one under the
    *  pointer, or the one whose options are open and whose arrow keys move it. */
-  const guarded = view.find((slot) => slotKey(slot) === (dragging ?? selected));
+  const guarded = posted.find((slot) => slotKey(slot) === (dragging ?? selected));
   const guardRanges = guarded ? rangesFor(guarded) : [];
-  const copySource = copied ? view.find((slot) => slot.slug === copied && !slot.deleted) : undefined;
-  const copyRanges = copySource ? blockedRanges(copySource, view) : [];
+  const copySource = copied ? posted.find((slot) => slot.slug === copied && !slot.deleted) : undefined;
+  const copyRanges = copySource ? blockedRanges(copySource, posted) : [];
   /** The run a dragged bar is currently butting up against -- it was let go
    *  inside that span and came out at this edge. Said under the timeline so the
    *  jump reads as a rule rather than as the screen misbehaving. */
@@ -145,6 +165,28 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     ? guardRanges.find((range) => Math.abs(guarded.minutes - range.from) < 5 || Math.abs(guarded.minutes - range.to) < 5)
     : undefined;
   const guardedNowhere = guarded !== undefined && guardRanges.length > 0 && freeSpans(guardRanges).length === 0;
+  const hasMoreWarnings = moreRows.length > 0;
+  const overlapCard = (pager: ReactNode) => <div className={`banner schedule-overlap${found.some((warning) => warning.severity === "danger") ? " banner-warning" : ""}`} ref={warningCard}>
+    <div role="status"><div className="card-stack-head"><strong>{found.some((warning) => warning.severity === "danger") ? "This schedule puts a WhatsApp line at risk." : "Worth checking before this day sends."}</strong>{pager}</div>
+      {warningRows.slice(0, WARNING_PREVIEW_COUNT)}
+    </div>
+    {hasMoreWarnings && <details className="schedule-overlap-disclosure" onKeyDown={(event) => {
+      const disclosure = event.currentTarget;
+      if (event.key !== "Escape" || !disclosure.open) return;
+      event.stopPropagation();
+      disclosure.open = false;
+      disclosure.querySelector("summary")?.focus();
+    }}>
+      <summary><span>Show {moreRows.length} more</span><span>Show fewer</span></summary>
+      <div className="schedule-overlap-extra" role="region" aria-label="Additional warnings" tabIndex={0}>
+        {moreRows}
+      </div>
+    </details>}
+  </div>;
+  const cards: SummaryWarning[] = found.length
+    ? [...warnings, { key: "overlaps", name: plural(found.length, "send-safety warning"), count: found.length, render: overlapCard }]
+    : warnings;
+  const warningCount = cards.reduce((total, card) => total + (card.count ?? 1), 0);
   const nowOffset = `${nowMinutes / 1440 * 100}%`;
 
   /** A poll that lands mid-draft replaces `serverSlots`, so the page holds it still while
@@ -164,7 +206,6 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   useEffect(() => { editingSignal.current?.(holdPoll); }, [holdPoll]);
   useEffect(() => () => editingSignal.current?.(false), []);
 
-  const hasMoreWarnings = moreRows.length > 0;
   useEffect(() => {
     const warning = warningCard.current;
     const timeline = timelineCard.current;
@@ -405,32 +446,15 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   }
 
   return <>
-    <HomeDisclosure className="home-summary" label={`Summary · ${plural(found.length, "warning")}`}>
+    <Disclosure className="home-summary" label={`Summary · ${plural(warningCount, "warning")}`}>
       <div className="schedule-summary">
-        {warningRows.length > 0
-          ? <div className={`banner schedule-overlap${found.some((warning) => warning.severity === "danger") ? " banner-warning" : ""}`} ref={warningCard}>
-              <div role="status"><strong>{found.some((warning) => warning.severity === "danger")
-                ? "This schedule puts a WhatsApp line at risk." : "Worth checking before this day sends."}</strong>
-                {warningRows.slice(0, WARNING_PREVIEW_COUNT)}
-              </div>
-              {hasMoreWarnings && <details className="schedule-overlap-disclosure" onKeyDown={(event) => {
-                const disclosure = event.currentTarget;
-                if (event.key !== "Escape" || !disclosure.open) return;
-                event.stopPropagation();
-                disclosure.open = false;
-                disclosure.querySelector("summary")?.focus();
-              }}>
-                <summary><span>Show {moreRows.length} more</span><span>Show fewer</span></summary>
-                <div className="schedule-overlap-extra" role="region" aria-label="Additional warnings" tabIndex={0}>
-                  {moreRows}
-                </div>
-              </details>}
-            </div>
+        {cards.length > 0
+          ? <CardStack label="Warnings" cards={cards} />
           : <div className="banner banner-ok" role="status"><CheckCircle2 size={17} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
               <span><strong>The lines look safe.</strong> No line is scheduled past the volume or rate this console treats as safe, and no two runs share one.</span></div>}
         {summary}
       </div>
-    </HomeDisclosure>
+    </Disclosure>
     <section className="card day-timeline" ref={timelineCard} aria-labelledby="day-timeline-title">
       <div className="card-head"><h2 className="card-title" id="day-timeline-title">Day timeline</h2>
         <div className="timeline-actions">{draft && <button type="button" className="btn" onClick={reset} disabled={locked}>Reset</button>}
@@ -464,13 +488,21 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
             <span className="timeline-now-label" style={{ left: nowOffset }}>{displayClock(nowMinutes, shift)} now</span></div></div>
           {[...groups].map(([slug, campaignSlots]) => <div className="timeline-row" key={slug} data-campaign={slug}>
             <div className="timeline-entry-cell">
-              <span className="timeline-entry-name" title={`${label(campaignSlots[0])} · ${plural(campaignSlots[0].targetCount, "group")}`}><span className="cell-strong">{label(campaignSlots[0])}</span> <span className="card-note">· {plural(campaignSlots[0].targetCount, "group")}</span></span>
+              {(() => {
+                const first = campaignSlots[0], held = first.withheld;
+                const total = plural(first.targetCount + (held?.groups ?? 0), "group");
+                const why = held?.lines.map((id) => lineReason(id, groupLine(lines, id))).filter(Boolean).join(" ");
+                return <span className="timeline-entry-name" title={`${label(first)} · ${total}${held ? ` · ${held.groups} not posting. ${why}` : ""}`}>
+                  <span className="cell-strong">{label(first)}</span> <span className="card-note">· {total}{held && !allWithheld(first) && ` · ${held.groups} not posting`}</span></span>;
+              })()}
               {campaignSlots.map((slot, index) => {
                 const base = saved.get(slotKey(slot)), moved = base && base.minutes !== slot.minutes;
                 return <div className="timeline-entry-label" key={slotKey(slot)}>
                   <button type="button" className="timeline-label-button" aria-haspopup="dialog" onClick={(event) => { suppressClick.current = false; openOptions(slot, event.currentTarget); }} aria-label={`${label(slot)} run ${index + 1} options`}>
                     {campaignSlots.length > 1 && `${index + 1}. `}{moved && <><span className="timeline-was">{shown(base)}</span> → </>}<strong>{shown(slot)}</strong></button>
-                  {" "}<span className="timeline-range">→ {displayTimelineClock(runEndsAt(slot), shift)} · {Math.round(worstCaseRunSeconds(slot.targetCount) / 60)}m</span>
+                  {" "}{allWithheld(slot)
+                    ? <span className="timeline-range" title={`Not posting: ${withheldNote(slot, lines)}`}>· {withheldNote(slot, lines)}</span>
+                    : <span className="timeline-range">→ {displayTimelineClock(runEndsAt(slot), shift)} · {Math.round(worstCaseRunSeconds(slot.targetCount) / 60)}m</span>}
                   {slot.deleted ? <span className="card-note"> · Removal {dirty ? "drafted" : "pending"}</span> : slot.paused ? <span className="card-note"> · Paused</span> : slot.skipped ? <span className="card-note"> · Skipped {date}</span> : null}
                   {slot.campaignEnabled === false && <span className="card-note"> · Campaign off</span>}
                   {slot.scheduleEdit?.status === "pending" && <div className="card-note">Scheduler pending. {confirmedNote(slot, shift)}</div>}
@@ -488,6 +520,8 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
                   title={`${label(range.because)} is on ${lineLabel(range.line)} then`}
                   style={{ left: `${range.from / 1440 * 100}%`, width: `${(range.to - range.from) / 1440 * 100}%` }} />)}
               {campaignSlots.map((slot, index) => {
+                // A run with every group on a disconnected line sends nothing, so nothing is drawn.
+                if (allWithheld(slot)) return null;
                 const key = slotKey(slot), base = saved.get(key), moved = base && base.minutes !== slot.minutes;
                 const minutes = worstCaseRunSeconds(slot.targetCount) / 60, endsAt = displayTimelineClock(runEndsAt(slot), shift);
                 return <span key={key}>

@@ -11,6 +11,7 @@ import { CampaignGroups } from "@/app/campaigns/_components/campaign-groups";
 import {
   groupDraftKey, type CampaignGroupRow, type KnownCampaignGroup,
 } from "@/src/lib/campaign-group-draft";
+import { resetLineAvailability } from "@/app/_components/use-line-availability";
 
 const live: CampaignGroupRow[] = [{
   jid: "1@g.us", name: "Market One", account: "default", contactNumber: "+263123",
@@ -54,10 +55,12 @@ function storageEvent(key: string | null, newValue: string | null, storageArea =
 function row(name: string) { return screen.getByText(name).closest("tr")!; }
 beforeEach(() => {
   localStorage.clear();
+  // The gateway read is shared between screens, so it lives in a module store.
+  resetLineAvailability();
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); apply.mockReset(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); apply.mockReset(); resetLineAvailability(); });
 
 describe("campaign group drafts", () => {
   it("loads the full directory only when Add groups is opened", async () => {
@@ -184,6 +187,15 @@ describe("campaign group drafts", () => {
     expect(screen.getByText("Market One")).toBeTruthy(); expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("tells a group that is full from one waiting its turn", () => {
+    // Two different stops: "At cap" comes back on its own when this campaign's
+    // turn comes round, "Group full" means the group has had its posts and
+    // nothing reaches it again today.
+    mount({ liveGroups: [live[0], { ...live[1], capRemaining: 0, postsToday: 3 }] });
+    const pill = within(row("Market Two")).getByText("Group full");
+    expect(pill.title).toBe("the group has had all 3 of today's posts");
+  });
+
   it("preserves live details and explains the local-only scope", () => {
     mount();
     expect(screen.getByText("BH-ONE")).toBeTruthy();
@@ -219,7 +231,9 @@ describe("campaign group drafts", () => {
     expect(within(row("New Market")).getByText("daily (draft)")).toBeTruthy();
     expect(within(row("New Market")).getAllByText("—")).toHaveLength(4);
     expect(stored().added).toEqual(["3@g.us", "4@g.us"]);
-    expect(fetch).not.toHaveBeenCalled();
+    // Nothing is fetched for the choices: this path has the directory already.
+    // The gateway's own line read is a different question and is allowed.
+    expect(fetch.mock.calls.filter(([path]) => String(path).startsWith("/api/live"))).toHaveLength(0);
     expect(within(picker()).queryAllByRole("checkbox")).toHaveLength(0);
     expect(screen.getByText("No active groups available to add.")).toBeTruthy();
   });
@@ -418,5 +432,66 @@ describe("applying a campaign's group changes", () => {
     expect(stored()).toEqual({ version: 1, added: [], removed: [], paused: [], resumed: ["2@g.us"] });
     click("Pause Market Two in this campaign");
     expect(stored()).toBeNull();
+  });
+});
+
+/**
+ * This table printed a green "Posts" beside every group the cap allowed, with
+ * no idea whether the line it posts through was up. The cap is the bot's
+ * answer; whether anything can be sent at all is the gateway's.
+ */
+describe("a campaign group whose WhatsApp line is not posting", () => {
+  const account = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, enabled: true, linked: true, running: true, connected: true, ...extra });
+
+  async function serve(ads: Record<string, unknown>) {
+    const accounts = [account("default"), account("ads", ads), account("sales")];
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => Response.json(
+      path === "/api/account-membership"
+        ? { lines: [{ id: "default", groupCount: 1 }, { id: "ads", groupCount: 4 }] }
+        : { observedAt: "now", accounts })));
+    mount();
+    await waitFor(() => expect(screen.queryByText(/is (paused|disconnected)\./)).toBeTruthy());
+  }
+
+  const paused = { enabled: false, running: false, connected: false };
+  const offline = { connected: false, running: false };
+
+  it("replaces what the cap worked out, and keeps that answer in the title", async () => {
+    // Market Two is at cap today, Market One posts. Neither is reachable once
+    // the line is down, and the row must not keep claiming otherwise.
+    await serve(offline);
+    const cell = within(row("Market Two")).getByText(/Not posting/);
+    expect(cell.textContent).toBe("Not posting · line disconnected");
+    expect(cell.getAttribute("title")).toContain("ads is disconnected, so nothing posts from it.");
+    expect(cell.getAttribute("title")).toContain("Otherwise:");
+    // Market One is on `default`, which is connected, so it is left alone.
+    expect(within(row("Market One")).getByText("Posts")).toBeDefined();
+  });
+
+  it("marks the line beside its id and counts the rows in the draft line", async () => {
+    await serve(paused);
+    expect(within(row("Market Two")).getAllByText("Paused").some(
+      (pill) => pill.className.includes("line-pill"))).toBe(true);
+    expect(screen.getByText(/1 on a line that is not posting/)).toBeDefined();
+    // Said once above the table, with the exact count from the lines view.
+    expect(screen.getByText(/4 groups on it are not being posted to\./)).toBeDefined();
+  });
+
+  it("keeps the campaign's own pause first, and adds the line underneath", async () => {
+    // A pause for this campaign is the more specific fact and the thing this
+    // screen edits, so it stays the pill.
+    await serve(paused);
+    click("Pause Market Two in this campaign");
+    const cell = within(row("Market Two")).getByText("Paused · draft").closest("td")!;
+    expect(within(cell).getByText("line paused")).toBeDefined();
+  });
+
+  it("leaves every row as it was while the gateway has not been read", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "no" }, { status: 503 })));
+    mount();
+    await waitFor(() => expect(within(row("Market One")).getByText("Posts")).toBeDefined());
+    expect(screen.queryByText(/Not posting/)).toBeNull();
+    expect(screen.queryByText(/on a line that is not posting/)).toBeNull();
   });
 });

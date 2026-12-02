@@ -30,9 +30,22 @@ export type Group = {
   pausedPromos?: string[];
   weekly: Record<string, string[]>;
   note: string | null;
+  /** Posts a day, not campaigns: cap 4 is four ads, whichever campaigns and
+   *  schedule entries they come from. */
   cap: number | null;
   replyScore: number | null;
   allowedToday: string[];
+  /** Each post today's rotation gave this group, as `campaign:entry` -- what
+   *  `allowedToday` loses by naming a campaign once however many times it
+   *  posts. Absent from a bot that predates post caps. */
+  allowedSlots?: string[];
+  /** The ads this group has actually had today, and which campaign and entry
+   *  took each one. `capRemaining` 0 means it takes no more, whatever the
+   *  rotation planned. Absent from a bot that predates post caps, where a
+   *  screen says nothing about usage rather than claiming none. */
+  postsToday?: number;
+  capRemaining?: number | null;
+  postedBy?: Record<string, number>;
   /** How the group's allowance is shared out, present only when its cap holds
    *  a campaign back. Absent from an older bot, which leaves the screen saying
    *  a campaign is held back today without saying when it returns. */
@@ -44,9 +57,14 @@ export type Group = {
 /** The rotation behind a capped group's chips: how long one full turn takes,
  *  and, for each campaign held back today, the next day it posts.
  *
+ *  `cycleDays` counts the group's scheduled POSTS, so a campaign running two
+ *  entries lengthens the cycle it shares. A campaign is named by its earliest
+ *  held post, because the chip says when that campaign posts here again, not
+ *  which of its entries does.
+ *
  *  `nextDay` is empty when the operator has switched the rotation off -- then
- *  the campaigns past the cap do not post again until it is switched back on,
- *  and there is no day to name. */
+ *  the posts past the cap do not happen until it is switched back on, and there
+ *  is no day to name. */
 export type GroupRotation = {
   cycleDays: number;
   nextDay: Record<string, string>;
@@ -305,6 +323,12 @@ export type PreviewRow = {
   paused?: boolean;
   sendsToday: boolean;
   allowedToday: string[];
+  /** The group's day, for telling "not this campaign's turn" (the rotation,
+   *  which `nextDay` dates) from "the group is full" (`capRemaining` 0, and no
+   *  campaign posts there again today). Absent from a bot that predates post
+   *  caps. */
+  postsToday?: number;
+  capRemaining?: number | null;
   /** When this campaign's turn in this group comes round again, for a row the
    *  cap holds back today. Null when there is no day to name -- it posts today,
    *  the group is not capped, or turns are off and it never returns. Absent

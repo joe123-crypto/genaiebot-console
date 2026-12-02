@@ -13,6 +13,9 @@ import {
   type CampaignGroupDraft, type CampaignGroupRow, type KnownCampaignGroup,
 } from "@/src/lib/campaign-group-draft";
 import type { WriteGate } from "@/src/lib/write-capabilities";
+import { useLineAvailability } from "@/app/_components/use-line-availability";
+import { StoppedLinesNotice } from "@/app/_components/line-notice";
+import { groupLine, lineNote, lineReason, lineStopped } from "@/src/domains/line-availability";
 
 type Props = {
   slug: string;
@@ -157,9 +160,17 @@ export const APPLY_EXPLAINER =
  *  The groups table answers "who is held back here"; this screen answers the
  *  narrower question an operator has while looking at one campaign: when does
  *  THIS one reach THAT group again. A bot without the look-ahead sends no day,
- *  and the pill falls back to naming who has the allowance instead. */
+ *  and the pill falls back to naming who has the posts instead.
+ *
+ *  A group that has had all of today's posts is a different answer: nothing
+ *  reaches it again today, so there is no turn to date. */
 function atCapTitle(live: CampaignGroupRow) {
-  const today = `today's allowance goes to ${live.allowedToday.join(", ")}`;
+  if (live.capRemaining === 0) {
+    return live.postsToday === undefined
+      ? "the group has had all of today's posts"
+      : `the group has had all ${live.postsToday} of today's posts`;
+  }
+  const today = `today's posts go to ${live.allowedToday.join(", ")}`;
   const when = live.nextDay ? botDayLabel(live.nextDay) : null;
   return when ? `${today} — this campaign posts here again on ${when}` : today;
 }
@@ -230,6 +241,10 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
   const [failure, setFailure] = useState<ApplyFailure | null>(null);
   const [choices, setChoices] = useState<KnownCampaignGroup[]>([]);
   const [choicesLoading, setChoicesLoading] = useState(false);
+  /** The gateway's view of each WhatsApp line. A group's cap and pause come
+   *  from the bot; whether its line is posting at all does not, and this table
+   *  used to print a green "Posts" without it. */
+  const availability = useLineAvailability();
   const [lookup, setLookup] = useState<{ source: KnownCampaignGroup[]; key: string; groups: KnownCampaignGroup[] } | null>(null);
   const additionsKey = draft?.added.join(",") ?? "";
   const missingAdditions = (draft?.added ?? []).filter((jid) => !initialKnownGroups.some((group) => group.jid === jid) && !choices.some((group) => group.jid === jid));
@@ -359,6 +374,8 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
   const removalRow = rows.find(({ group }) => group.jid === removeJid);
   const removalAvailable = removalRow !== undefined;
   const pausedCount = rows.filter(({ group, live }) => isPausedInDraft(current, group.jid, live)).length;
+  const lineOf = (account: string) => groupLine(availability.map, account);
+  const stoppedCount = rows.filter(({ group }) => lineStopped(lineOf(group.account))).length;
   // Nothing in the draft may move while it is being sent.
   const busy = draft === null || applying;
   const staged = draftedJids(current).length;
@@ -441,7 +458,8 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
         </div>
       </div>
       <div className="campaign-group-feedback">
-        <p className="card-note">{plural(rows.length, "group")} in draft · {rows.length - pausedCount} participating · {pausedCount} paused
+        <StoppedLinesNotice state={availability} />
+        <p className="card-note">{plural(rows.length, "group")} in draft · {rows.length - pausedCount} participating · {pausedCount} paused{stoppedCount > 0 ? ` · ${stoppedCount} on a line that is not posting` : ""}
           <span className="campaign-group-deltas">{current.added.length} added · {current.removed.length} removed</span>
         </p>
         <p className="card-note" role="status">{draft === null ? "Loading browser draft…" : storageFailed
@@ -471,6 +489,8 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
             {rows.map(({ group, live }) => {
               const pausedHere = isPausedInDraft(current, group.jid, live);
               const stagedPause = current.paused.includes(group.jid);
+              const line = lineOf(group.account);
+              const stopped = lineStopped(line);
               return (
               <tr key={group.jid}>
                 <td>
@@ -478,16 +498,35 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
                   <div className="cell-mono">{shortJid(group.jid)}</div>
                   {!live ? <span className="pill pill-info campaign-group-draft-badge">Draft addition</span> : null}
                 </td>
-                <td>{pausedHere ? <span className="pill pill-warning">{stagedPause ? "Paused · draft" : "Paused"}</span>
+                {/* The campaign's own pause stays first: it is the more specific
+                    fact and the thing this screen edits. Below it, a stopped line
+                    replaces whatever the cap worked out, carrying that answer in
+                    its title so nothing is lost. */}
+                <td>{pausedHere ? <>
+                    <span className="pill pill-warning">{stagedPause ? "Paused · draft" : "Paused"}</span>
+                    {stopped ? <div className="cell-muted">{lineNote(line)}</div> : null}
+                  </>
                   : live?.paused ? <span className="pill pill-info">Resumes · draft</span>
                   : !live ? <span className="cell-muted">—</span>
+                    : stopped ? <span className={`pill ${line.tone}`}
+                        title={[lineReason(group.account, line),
+                          `Otherwise: ${live.sendsToday ? "posts today" : live.capRemaining === 0 ? "the group is full" : atCapTitle(live)}`]
+                          .filter(Boolean).join(" ")}>
+                        Not posting · {lineNote(line)}
+                      </span>
                     : live.sendsToday ? <span className="pill pill-success">Posts</span>
                       : <span className="pill pill-warning" title={atCapTitle(live)}>
-                          At cap{live.nextDay ? ` · ${botDayLabel(live.nextDay)}` : ""}
+                          {live.capRemaining === 0
+                            ? "Group full"
+                            : `At cap${live.nextDay ? ` · ${botDayLabel(live.nextDay)}` : ""}`}
                         </span>}</td>
                 <td className="cell-mono">{live?.ref ?? "—"}</td>
                 <td className="cell-muted">{live?.variant == null ? "—" : `${live.variant + 1}/${variantCount}`}</td>
-                <td className="cell-muted">{group.account}</td>
+                <td className="cell-muted">
+                  {group.account}{stopped ? " " : null}
+                  {stopped ? <span className={`pill ${line.tone} line-pill`}
+                    title={lineReason(group.account, line) ?? undefined}>{line.label}</span> : null}
+                </td>
                 <td className="cell-mono">{live?.contactNumber ?? "—"}</td>
                 <td className="cell-muted">{!live ? "daily (draft)" : live.weekly.length > 0 ? live.weekly.join(", ") : "daily"}</td>
                 <td className="cell-actions">
@@ -510,7 +549,7 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
           </tbody>
         </table>
       </div>
-      {open && membershipLoaded ? pagedChoices ? <PaginatedPicker kind="groups" exclude={[...assigned]}
+      {open && membershipLoaded ? pagedChoices ? <PaginatedPicker kind="groups" exclude={[...assigned]} lines={availability.map}
         close={() => setOpen(false)} choose={rows => {
           setChoices(previous => [...previous, ...rows.map(row => ({ jid: row.id, name: row.name, account: row.account ?? "default", status: row.status ?? "active" }))]);
           add(rows.map(row => row.id)); setOpen(false);
