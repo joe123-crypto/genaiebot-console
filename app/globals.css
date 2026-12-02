@@ -2786,6 +2786,8 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   animation: login-spin 700ms linear infinite;
 }
 @keyframes login-spin { to { transform: rotate(360deg); } }
+.login-card .login-hint { font-size: 13px; color: var(--text-faint); margin-top: 10px; }
+.login-redirect { display: block; width: 100%; min-height: 44px; margin-top: 10px; }
 .login-card .login-error { color: var(--danger-ink); font-size: 13px; line-height: 1.45; min-height: 18px; margin-top: 16px; }
 .login-card .login-error:not(:empty) {
   border: 1px solid var(--danger-border);
