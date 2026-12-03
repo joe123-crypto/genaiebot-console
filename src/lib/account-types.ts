@@ -12,6 +12,8 @@ export type WhatsAppAccount = {
    *  Absent from an older bot, which is read as "cannot tell" -- never as
    *  "not configured", so no line disappears from a console reading one. */
   configured?: boolean;
+  /** A durable bot deletion is waiting for cleanup; only Delete may resume it. */
+  deletionPending?: boolean;
   startBlockedReason: string | null;
   hasError: boolean;
   pairingSessionId: string | null;
@@ -22,6 +24,7 @@ export type WhatsAppAccount = {
    *  line. Their session id is withheld, so their QR code cannot be fetched. */
   pairingBy?: string | null;
 };
+export type LineDeletionResult = { id: string; deleted: true; removedGroups: number; contactCleared: boolean };
 export type AccountsPayload = { observedAt: string; accounts: WhatsAppAccount[] };
 export type LinkSession = {
   id: string;

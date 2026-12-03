@@ -40,7 +40,7 @@ export async function accountRequest(route = '', body?: Record<string, unknown>,
     // and auth diagnostics are never forwarded to the browser.
     const error = value as { error?: unknown };
     const detail = typeof error?.error === 'string' ? error.error : '';
-    const message = response.status === 404 ? 'Account controls are unavailable or the pairing session expired. Update the gateway API or start Link again.' :
+    const message = response.status === 404 && route.endsWith('/delete') ? detail || 'Permanent line deletion is unavailable. Deploy the companion bot update.' : response.status === 404 ? 'Account controls are unavailable or the pairing session expired. Update the gateway API or start Link again.' :
       response.status === 401 || response.status === 403 ? "Your bot rejected the console's credentials. Check its CONSOLE_API_TOKEN matches this workspace." :
       response.status === 409 && /account operation is in progress/i.test(detail)
         ? 'Another WhatsApp line action is running on your bot, perhaps by someone else in your workspace. Refresh status and try again in a moment.'
@@ -58,11 +58,20 @@ export function checkAccounts(value: unknown): AccountsPayload {
         ![null, true, false].includes(a.linked) || ![null, true, false].includes(a.running) || ![null, true, false].includes(a.connected) ||
         !(a.number === null || typeof a.number === 'string') ||
         !(a.configured === undefined || typeof a.configured === 'boolean') ||
+        !(a.deletionPending === undefined || typeof a.deletionPending === 'boolean') ||
         !(a.startBlockedReason === null || typeof a.startBlockedReason === 'string') ||
         !(a.pairingSessionId === null || typeof a.pairingSessionId === 'string'))) {
     throw new AccountApiError(502, 'The gateway returned incomplete account status. Update the gateway API.');
   }
   return payload;
+}
+export function checkLineDeletion(value: unknown, id: string): import('./account-types').LineDeletionResult {
+  const result = value as import('./account-types').LineDeletionResult;
+  if (!result || result.id !== id || result.deleted !== true ||
+      !Number.isSafeInteger(result.removedGroups) || result.removedGroups < 0 || typeof result.contactCleared !== 'boolean') {
+    throw new AccountApiError(502, 'Deletion could not be confirmed. Refresh status before retrying Delete line.');
+  }
+  return result;
 }
 export function checkLinkSession(value: unknown): LinkSession {
   const s = value as LinkSession;

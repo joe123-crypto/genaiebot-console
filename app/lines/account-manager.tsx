@@ -4,7 +4,7 @@ import { AccountRequestError, message, request } from './account-request';
 import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
 import { MessageCircle, Plus, RefreshCw, X } from 'lucide-react';
 import { PageHead } from '@/app/_components/ui';
-import { ACCOUNT_ID, type AccountsPayload, type LinkSession, type WhatsAppAccount } from '@/src/lib/account-types';
+import { ACCOUNT_ID, type AccountsPayload, type LineDeletionResult, type LinkSession, type WhatsAppAccount } from '@/src/lib/account-types';
 import type { LineSummary } from '@/src/domains/console';
 import { displayStamp } from '@/src/lib/timezone';
 import { useDisplayTimezone } from '@/app/_components/timezone-context';
@@ -16,7 +16,8 @@ import { LINE_UNKNOWN, lineAvailability } from '@/src/domains/line-availability'
 import { SettingsGroup } from '@/app/_components/settings-group';
 import { LineCard } from './line-card';
 import { ContactLineSetting } from './contact-line-setting';
-import { canCreateLine, canWrite } from '@/src/lib/write-capabilities';
+import { notifyLiveChange } from '@/app/_components/use-live';
+import { canCreateLine, canDeleteLine, canWrite } from '@/src/lib/write-capabilities';
 import type { WriteCapabilities } from '@/src/lib/types';
 
 /** A change to the line's configuration, waiting for the operator's yes. */
@@ -64,6 +65,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [membership, setMembership] = useState<LineSummary[] | null>(null);
+  const membershipVersion = useRef(0);
   const [membershipError, setMembershipError] = useState(false);
   const [configCapabilities, setConfigCapabilities] = useState<WriteCapabilities | undefined>(undefined);
   const [lineChange, setLineChange] = useState<LineChange | null>(null);
@@ -79,6 +81,9 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
   const [available, setAvailable] = useState(true);
   const [adding, setAdding] = useState(false);
   const [newId, setNewId] = useState('');
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleteSummary, setDeleteSummary] = useState<LineSummary | undefined>(undefined);
+  const [deleteName, setDeleteName] = useState('');
   const [unlinking, setUnlinking] = useState<WhatsAppAccount | null>(null);
   const [relinking, setRelinking] = useState<string | null>(null);
   const [relinkDeferred, setRelinkDeferred] = useState(false);
@@ -97,11 +102,13 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
     return work;
   }, []);
   const refreshMembership = useCallback(async () => {
+    const version = membershipVersion.current;
     try {
       const result = await request<{ lines: LineSummary[]; writes?: WriteCapabilities }>('/api/account-membership');
+      if (version !== membershipVersion.current) return;
       setMembership(result.lines); setConfigCapabilities(result.writes); setMembershipError(false);
     }
-    catch { setMembershipError(true); }
+    catch { if (version === membershipVersion.current) setMembershipError(true); }
   }, []);
   /**
    * Give a line that has just been linked its configuration document. Done for
@@ -139,7 +146,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
     }
   }, [sessionId, refresh, ensureLineConfig]);
   usePolling(refresh, 5000, !busy);
-  usePolling(refreshMembership, 60_000);
+  usePolling(refreshMembership, 60_000, !busy);
   usePolling(pollSession, 2000, Boolean(sessionWaiting && !pairingError));
   useEffect(() => {
     function update() { setAvailable(navigator.onLine && document.visibilityState === 'visible'); }
@@ -212,6 +219,29 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
       actionRunning.current = false; setBusy(null);
     }
   }
+  async function deleteLine() {
+    if (!deleting || deleteName !== deleting || !deleteGate.allowed || disabled || actionRunning.current) return;
+    const id = deleting;
+    membershipVersion.current += 1;
+    actionRunning.current = true;
+    setBusy(id); setActionError(null); setNotice(null);
+    try {
+      await reading.current;
+      // Any automatic configuration started before the dialog must finish first.
+      if (configuring.current.has(id)) throw new Error('This line is still being configured. Try again shortly.');
+      const result = await request<LineDeletionResult>(`/api/accounts/${id}/delete`, {});
+      if (result.id !== id || result.deleted !== true) throw new Error('Deletion could not be confirmed. Refresh status before retrying Delete line.');
+      setDeleting(null); setDeleteName('');
+      setData((current) => current ? { ...current, accounts: current.accounts.filter((a) => a.id !== id) } : current);
+      setMembership((current) => current?.filter((line) => line.id !== id) ?? current);
+      notifyLiveChange();
+      setNotice(`${id}: deleted. Removed ${result.removedGroups} group configuration record(s).${result.contactCleared ? ' Adverts now use their sending line’s number.' : ''}`);
+    } catch (error) { setActionError(message(error)); }
+    finally {
+      await Promise.all([refresh(), refreshMembership()]);
+      actionRunning.current = false; setBusy(null);
+    }
+  }
   function link(account: WhatsAppAccount) {
     if (disabled || account.startBlockedReason || account.connected === true && !account.pairingSessionId) return;
     setActionError(null);
@@ -250,10 +280,11 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
   const numberGate = canWrite(configWrites, configCapabilities, 'lines', 'number');
   const contactGate = canWrite(configWrites, configCapabilities, 'settings', 'contact_account');
   const createGate = canCreateLine(configWrites, configCapabilities);
+  const deleteGate = canDeleteLine(configWrites && writesEnabled, configCapabilities);
   const lineChangeGate = lineChange?.kind === 'create' ? createGate
     : lineChange?.kind === 'number' ? numberGate : contactGate;
   const unavailable = Boolean(readError || !available);
-  const disabled = !writesEnabled || unavailable || Boolean(busy) || !data;
+  const disabled = !writesEnabled || unavailable || Boolean(busy) || linePending || !data;
   const configured = new Map(membership?.map((line) => [line.id, line]));
   // Retain configured lines when unavailable, but never imply live state. A
   // line the gateway invented for a workspace that has made none is held back:
@@ -311,6 +342,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
                 countsKnown={Boolean(membership) && !membershipError} unavailable={unavailable}
                 disabled={disabled} busy={busy === id} configWrites={configWrites}
                 createGate={createGate} numberGate={numberGate} linePending={linePending}
+                deleteGate={deleteGate} onDelete={() => { setDeleting(id); setDeleteSummary(configured.get(id)); setDeleteName(''); setActionError(null); }}
                 onLink={() => account && link(account)}
                 onPause={() => void act(id, 'pause')}
                 onStart={() => void act(id, 'start')}
@@ -387,6 +419,21 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
           <button className="btn" autoFocus disabled={Boolean(busy)} onClick={() => !actionRunning.current && setRelinking(null)}>Cancel</button>
           {relinkDeferred || readError || actionError ? <button className="btn" disabled={!available || Boolean(busy)} onClick={() => void refresh()}>Check status</button> : null}
           <button className="btn btn-primary" disabled={disabled} onClick={() => void act(relinking, 'relink')}>{busy ? 'Preparing QR code…' : relinkDeferred ? 'Continue relinking' : 'Replace login and show QR'}</button>
+        </div>
+      </Modal> : null}
+      {deleting ? <Modal title={`Delete ${deleting}?`} close={() => { if (!actionRunning.current) { setDeleting(null); setDeleteName(''); setActionError(null); } }}>
+        <p>This permanently removes the line, stops sends and replies, and clears its WhatsApp login. Connecting again requires adding a line and scanning a QR code.</p>
+        <p>{data?.accounts.find((a) => a.id === deleting)?.deletionPending ? 'Deletion has started; retrying will finish the remaining cleanup.' : membershipError || !membership || !deleteSummary ? 'The affected group count is unavailable.' : `${deleteSummary?.groupCount ?? 0} group configuration record(s) will be removed, including their campaign assignments.`} The actual WhatsApp groups, campaign definitions and historical records are kept.</p>
+        {deleteSummary?.isContact ? <p>This is the contact line. Adverts will use each sending line’s number instead.</p> : null}
+        <p className="card-note">Messages already submitted to WhatsApp may still be delivered. Changes made by others before deletion are included.</p>
+        <label htmlFor="delete-line-name">Type <strong>{deleting}</strong> to confirm</label>
+        <input id="delete-line-name" className="modal-input" autoFocus autoComplete="off" value={deleteName}
+          disabled={Boolean(busy)} onChange={(event) => setDeleteName(event.target.value)} />
+        {actionError ? <p role="alert">{actionError}</p> : null}
+        <div className="account-actions">
+          <button className="btn" disabled={Boolean(busy)} onClick={() => { setDeleting(null); setDeleteName(''); setActionError(null); }}>Cancel</button>
+          <button className="btn btn-danger" disabled={disabled || !deleteGate.allowed || deleteName !== deleting}
+            onClick={() => void deleteLine()}>{busy === deleting ? 'Deleting…' : 'Delete line'}</button>
         </div>
       </Modal> : null}
       {unlinking ? <Modal title={`Unlink ${unlinking.id}?`} close={() => !busy && setUnlinking(null)}>

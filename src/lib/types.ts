@@ -228,6 +228,7 @@ export type WriteCapabilities = {
   /** Whether the bot's writer will CREATE a `lines` document. Absent from a bot
    *  whose writer still refuses to, which is read as "cannot". */
   lineCreation?: { create: boolean; reason?: string };
+  lineDeletion?: { delete: boolean; reason?: string };
 };
 
 export type ScheduleEdit = {
