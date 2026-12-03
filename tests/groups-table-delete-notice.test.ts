@@ -53,11 +53,11 @@ afterEach(() => {
 });
 
 async function deleteMarket() {
-  fireEvent.click(screen.getByRole("button", { name: "Delete Harare Market" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reset settings for Harare Market" }));
   fireEvent.click(screen.getByRole("checkbox", { name: /Also take the bot/ }));
   fireEvent.change(screen.getByLabelText(/Type/), { target: { value: "Harare Market" } });
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Delete group" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset settings" }));
   });
 }
 
@@ -75,7 +75,7 @@ describe("a half-done delete, in the real table", () => {
     // What the revalidation does: the group is no longer on record.
     view.rerender(createElement(GroupsTable, { ...props, groups: [other] }));
 
-    expect(screen.queryByRole("button", { name: "Delete Harare Market" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset settings for Harare Market" })).toBeNull();
     expect(screen.getByText(/still in it/)).toBeTruthy();
     expect(screen.getByText(/Deleted Harare Market/)).toBeTruthy();
   });

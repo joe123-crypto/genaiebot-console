@@ -25,7 +25,7 @@ const capabilities: WriteCapabilities = {
 
 async function loadActions(writes = true) {
   vi.resetModules();
-  updateGroupBatch.mockReset().mockResolvedValue(null);
+  updateGroupBatch.mockReset().mockResolvedValue({ done: [jid], changed: 1 });
   for (const fn of [getGroups, getOverview, updateGroup, revalidate]) fn.mockReset();
   vi.doMock("@/src/config", () => ({ WRITES_ENABLED: writes }));
   vi.doMock("next/cache", () => ({ revalidatePath: revalidate }));
@@ -109,38 +109,14 @@ describe("addGroupCampaignsAction", () => {
     expect(updateGroup).not.toHaveBeenCalled();
   });
 
-  it("dry-runs the entire legacy batch before any commit and skips confirmed assignments on retry", async () => {
+  it("refuses a backend without atomic assignments instead of doing sequential writes", async () => {
     const { addGroupCampaignsAction: add } = await loadActions();
-    const { BotUnavailableError } = await import("@/src/lib/bot-client");
-    const groups = [group({ promos: [] }), group({ jid: secondJid, promos: [] })];
-    getGroups.mockResolvedValue({ groups, context });
-    updateGroup.mockResolvedValueOnce({}).mockResolvedValueOnce({}).mockResolvedValueOnce({})
-      .mockRejectedValueOnce(new BotUnavailableError("Connection lost."));
-    expect(await add([jid, secondJid], [slug])).toEqual({
-      ok: false, refreshLive: true, detail: `Confirmed assignments for 1 of 2 groups. Stopped at ${secondJid}. Connection lost.`,
-    });
-    expect(updateGroup.mock.calls.map(([id, , options]) => [id, options.dryRun ?? false])).toEqual([
-      [jid, true], [secondJid, true], [jid, false], [secondJid, false],
-    ]);
-    expect(revalidate).toHaveBeenCalledWith("/groups");
-
-    updateGroup.mockClear();
-    getGroups.mockResolvedValue({ groups: [group({ promos: [slug] }), groups[1]], context });
-    expect(await add([jid, secondJid], [slug])).toEqual({ ok: true });
-    expect(updateGroup.mock.calls.map(([id, , options]) => [id, options.dryRun ?? false])).toEqual([
-      [secondJid, true], [secondJid, false],
-    ]);
-  });
-
-  it("commits no legacy changes when the second group's dry run is refused", async () => {
-    const { addGroupCampaignsAction: add } = await loadActions();
-    const { WriteRefusedError } = await import("@/src/lib/bot-client");
     getGroups.mockResolvedValue({ groups: [group(), group({ jid: secondJid })], context });
-    updateGroup.mockResolvedValueOnce({}).mockRejectedValueOnce(new WriteRefusedError("Invalid membership.", [], 400));
-    expect(await add([jid, secondJid], [slug])).toMatchObject({ ok: false, detail: "Invalid membership." });
-    expect(updateGroup.mock.calls.map(([, , options]) => options.dryRun)).toEqual([true, true]);
-    expect(revalidate).not.toHaveBeenCalled();
+    updateGroupBatch.mockResolvedValue(null);
+    expect(await add([jid, secondJid], [slug])).toMatchObject({ ok: false, detail: expect.stringContaining("update") });
+    expect(updateGroup).not.toHaveBeenCalled();
   });
+
 });
 
 describe("addGroupCampaignAction", () => {
@@ -255,10 +231,9 @@ describe("addGroupCampaignAction", () => {
     const add = await loadAction();
     getGroups.mockResolvedValue({ groups: [group({ promos: ["borehole-drilling", "cv"] })] });
     expect(await add(jid, slug)).toEqual({ ok: true });
-    expect(updateGroup.mock.calls).toEqual([
-      [jid, { promos: ["borehole-drilling", "cv", slug] }, { by: TEST_ACTOR, dryRun: true }],
-      [jid, { promos: ["borehole-drilling", "cv", slug] }, { by: TEST_ACTOR }],
-    ]);
+    expect(updateGroupBatch).toHaveBeenCalledWith([{ id: jid, fields: { promos: ["borehole-drilling", "cv", slug] },
+      expected: { promos: ["borehole-drilling", "cv"] } }], { by: TEST_ACTOR });
+    expect(updateGroup).not.toHaveBeenCalled();
     expect(revalidate.mock.calls).toEqual([["/groups"], ["/"], [`/campaigns/${slug}`], ["/campaigns"]]);
   });
 
@@ -266,7 +241,7 @@ describe("addGroupCampaignAction", () => {
     const add = await loadAction();
     getOverview.mockResolvedValue({ writes: capabilities, campaigns: [{ slug, enabled: false }] });
     expect(await add(jid, slug)).toEqual({ ok: true });
-    expect(updateGroup).toHaveBeenLastCalledWith(jid, { promos: ["borehole-drilling", slug] }, { by: TEST_ACTOR });
+    expect(updateGroupBatch).toHaveBeenCalledWith([{ id: jid, fields: { promos: ["borehole-drilling", slug] }, expected: { promos: ["borehole-drilling"] } }], { by: TEST_ACTOR });
   });
 
   it("refreshes an existing assignment without writing or resuming it", async () => {
@@ -281,9 +256,9 @@ describe("addGroupCampaignAction", () => {
   it("does not commit when the dry run is refused, and returns the bot's explanation", async () => {
     const add = await loadAction();
     const { WriteRefusedError } = await import("@/src/lib/bot-client");
-    updateGroup.mockRejectedValue(new WriteRefusedError("The bot refused the change.", ["membership is invalid"], 400));
+    updateGroupBatch.mockRejectedValue(new WriteRefusedError("The bot refused the change.", ["membership is invalid"], 400));
     expect(await add(jid, slug)).toEqual({ ok: false, detail: "The bot refused the change.", problems: ["membership is invalid"] });
-    expect(updateGroup).toHaveBeenCalledTimes(1);
+    expect(updateGroupBatch).toHaveBeenCalledTimes(1);
     expect(revalidate).not.toHaveBeenCalled();
   });
 
@@ -293,7 +268,7 @@ describe("addGroupCampaignAction", () => {
     getGroups.mockRejectedValueOnce(new BotUnavailableError("The bot is unavailable."));
     expect(await add(jid, slug)).toEqual({ ok: false, detail: "The bot is unavailable." });
     expect(updateGroup).not.toHaveBeenCalled();
-    updateGroup.mockResolvedValueOnce({}).mockRejectedValueOnce(new BotUnavailableError("The change may still have been made."));
+    updateGroupBatch.mockRejectedValueOnce(new BotUnavailableError("The change may still have been made."));
     expect(await add(jid, slug)).toEqual({ ok: false, detail: "The change may still have been made." });
     expect(revalidate).not.toHaveBeenCalled();
   });
@@ -341,7 +316,7 @@ describe("posting days", () => {
     expect(updateGroup).not.toHaveBeenCalled();
     // The same bot still takes a plain add, which writes no days.
     expect(await add(jid, [slug])).toEqual({ ok: true });
-    expect(updateGroup).toHaveBeenCalledWith(jid, { promos: ["borehole-drilling", slug] }, { by: TEST_ACTOR });
+    expect(updateGroupBatch).toHaveBeenCalledWith([{ id: jid, fields: { promos: ["borehole-drilling", slug] }, expected: { promos: ["borehole-drilling"] } }], { by: TEST_ACTOR });
   });
 
   it("rejects malformed days before reading the bot", async () => {

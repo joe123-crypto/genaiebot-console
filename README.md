@@ -101,7 +101,7 @@ npm run build
 
 | Screen | State |
 |---|---|
-| Overview | Live. Group counts, today's planned ads, slots, per-line reach. All-time and daily link clicks require the companion bot update that reports totals; without it the card says so rather than showing a count. |
+| Overview | Live. Discovery-based group counts, today's planned ads, slots, per-line reach. All-time and daily link clicks require the companion bot update that reports totals; without it the card says so rather than showing a count. |
 | Groups | Live. One searchable, filterable table: DMC, members, caps, rotation, expandable notes. |
 | Campaigns | Live. Searchable and filterable, with New campaign creation when the companion bot support is deployed. Each row can switch its campaign off and on. |
 | Campaign preview | Live. Campaign Details shows estimated link clicks as a total and by group. Caption templates can be added, edited and deleted when writes are enabled; saved previews include per-group refs and links. Pictures are shown from the bot's asset index; adding and removing them is not wired up. |
@@ -205,6 +205,15 @@ described once under Groups and hold for Campaigns too; only the facets differ.
 
 ### Groups
 
+Discovery supplies the roster. Firestore holds optional campaign assignments and
+operator settings; a saved document never proves presence. New discoveries appear
+in the main table without registration or writes. Disconnecting or unlinking a
+line removes its memberships. Reconnection requires a new successful scan and
+restores saved settings. Paused lines keep their last confirmed groups available
+for configuration, with posting disabled. Shared groups appear once and use one
+healthy member line, preferring the saved posting line.
+
+
 Eighty-odd groups do not fit on a screen, and most of them have no name — the
 jid is the only thing that tells two rows apart. So the Groups screen is one
 table with a search box and four filters above it, rather than the three fixed
@@ -260,68 +269,14 @@ DMC window and coverage, and member observation time. It works in read-only
 mode and stays expanded across automatic refreshes. Note editing remains in
 the Edit dialog; edit and delete actions stay beside the row.
 
-### Deleting a group
+### Resetting group settings
 
-The trash button removes a group from the bot's records: it leaves every
-campaign, and the whole record goes into the bot's audit trail in the same
-write, so it can be recreated from there. Typing the group's name is the
-confirmation, because a group an operator cannot name is a row they have not
-read.
+Every discovered group is immediately listed and configurable. **Reset settings**
+clears its campaigns and custom settings, keeping an audit record. The group stays
+in the table while an eligible line discovers it. The dialog can also explicitly
+leave through the displayed member line or clear local send history. Another
+member line keeps a shared group in the roster.
 
-On its own, that does not touch WhatsApp. The bot stays in the group, so it
-comes back on the same screen under **Unassigned**. Two tick boxes in the dialog
-finish the job, both off unless ticked:
-
-- **Also take the bot's number out of the WhatsApp group.** Issued from that
-  group's line only. Getting back in needs a new invite, and if another line is
-  also a member the group stays listed. A successful leave also drops the group
-  from that line's discovery inventory — without that it would reappear under
-  Unassigned whether or not the bot had left, because the inventory is never
-  pruned on its own.
-- **Also clear what the bot has stored for this group.** Forgets which day each
-  campaign last posted there. Replies already counted are kept: they are keyed
-  by a code derived from the group's ID, they are written by another part of the
-  bot, and they are evidence somebody answered an advert.
-
-**The record goes first, then the leave.** Removing the record is the step the
-bot can still refuse; leaving is the step that cannot be undone. Doing the
-refusable one first means a failed leave costs nothing more than the group
-reappearing under Unassigned, which is what a plain delete has always done. The
-other way round would leave the bot outside a group it was still configured to
-advertise to.
-
-So a leave that does not come off is **not** a failed delete. The record is
-gone, and what did not happen is said above the table rather than inside the
-deleted row — the row disappears with the next refresh, which would take the
-warning with it. It stays there until dismissed. A leave the bot has queued but
-not confirmed is reported as unconfirmed, not as a failure, so nobody retries
-something that already happened.
-
-Both boxes need the companion bot update described in
-[integrations/README.md](integrations/README.md#leaving-a-group-and-clearing-its-records).
-Against an older bot they show disabled with the bot's own reason, and the
-delete works exactly as before.
-
-Real observations need the companion bot collector and bridge update described
-in [integrations/README.md](integrations/README.md#group-activity-and-member-counts).
-Older bots continue working with unavailable metrics.
-
-**Filtering happens in the browser**, over the payload the page already holds.
-The read bridge takes no query parameter but `date` and returns every group
-anyway, so there is nothing to gain by asking the bot to narrow them and a
-keystroke that waited on the network to answer would be worse. Automatic
-refreshes bring new rows in under whatever filter is set, and never disturb a
-half-typed search.
-
-The view lives in the URL (`?q=…&status=…&line=…&campaign=…&tier=…`), so a
-filtered table can be reloaded, bookmarked or pasted to someone else, and it is
-already filtered on the first paint rather than flashing the full list. The URL
-is written a quarter-second after you stop typing and replaces its history
-entry rather than stacking one per keystroke, so **Back** leaves the page
-instead of walking backwards through a search. A hand-edited or truncated one
-falls back to showing everything rather than an empty table, and a line or
-campaign whose groups have since gone stays in its menu, marked, instead of the
-control silently switching to a different filter.
 
 ### Campaigns
 

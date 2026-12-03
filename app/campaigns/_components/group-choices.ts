@@ -17,6 +17,6 @@ export async function loadCampaignGroupChoices(jids?: string[]): Promise<KnownCa
     const page = await liveFetch<LivePage<Group>>("groups", new URLSearchParams({ status: "active" }));
     groups.push(...page.rows ?? []);
   }
-  return groups.map(({ jid, name, account, status }) => ({ jid, name, account, status }));
+  return groups.map(({ jid, name, account, status, memberAccounts }) => ({ jid, name, account, status, memberAccounts }));
 }
 

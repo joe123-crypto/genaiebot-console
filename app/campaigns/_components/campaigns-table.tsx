@@ -31,6 +31,7 @@ import type { Campaign } from "@/src/lib/types";
 type TableCampaign = Omit<CampaignRow, "captionCount"> &
   Partial<Pick<Campaign, "captions" | "images" | "assets" | "script">> & { captionCount?: number };
 type Props = {
+  rosterAvailable?: boolean;
   scrollRef?: RefObject<HTMLDivElement | null>;
   endRef?: RefObject<HTMLDivElement | null>;
   /** Every campaign, in the order the bridge sends them — which is the order
@@ -54,7 +55,7 @@ const STATUSES: CampaignStatusChoice[] = ["all", "running", "off", "failing", "n
 const NO_WRITES: WriteGate = { allowed: false, reason: READ_ONLY_REASON };
 
 export function CampaignsTable({
-  campaigns, initialFilter, writesEnabled = false,
+  campaigns, initialFilter, writesEnabled = false, rosterAvailable = true,
   switchGate = NO_WRITES, deleteGate = NO_WRITES, remote, scrollRef, endRef,
 }: Props) {
   const id = useId();
@@ -200,9 +201,9 @@ export function CampaignsTable({
                   ) : null}
                 </td>
                 <td>
-                  <span className="cell-strong">{campaign.targetCount}</span>{" "}
+                  <span className="cell-strong">{rosterAvailable ? campaign.targetCount : "—"}</span>{" "}
                   <span className="cell-muted">groups</span>
-                  {campaign.weeklyCount > 0 ? (
+                  {rosterAvailable && campaign.weeklyCount > 0 ? (
                     <div className="pill" style={{ marginTop: 4 }}>
                       {campaign.weeklyCount} weekly only
                     </div>
@@ -210,7 +211,7 @@ export function CampaignsTable({
                 </td>
                 <td>
                   <div className="tag-row">
-                    {Object.entries(campaign.accounts).map(([account, count]) => (
+                    {Object.entries(rosterAvailable ? campaign.accounts : {}).map(([account, count]) => (
                       <span key={account} className="tag">
                         {account} · {count}
                       </span>

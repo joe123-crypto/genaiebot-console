@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageHead, Section } from "@/app/_components/ui";
-import { SyncNotice, useLivePage } from "@/app/_components/live-page";
+import { SyncNotice, useLivePage, useRosterFreshness } from "@/app/_components/live-page";
 import { liveFetch, LoadMore, useLivePoll } from "@/app/_components/use-live";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import { CampaignClicks } from "./campaign-clicks";
@@ -16,7 +16,7 @@ import { canWrite } from "@/src/lib/write-capabilities";
 import type { Campaign, AdAssets, PreviewRow } from "@/src/lib/types";
 import type { CampaignRow, SyncStatus, LiveContext } from "@/src/lib/live-types";
 
-type Summary = { revision?: string; unchanged?: boolean; campaign: CampaignRow | null; context?: LiveContext; sync: SyncStatus };
+type Summary = { roster?: import("@/src/lib/types").RosterStatus; revision?: string; unchanged?: boolean; campaign: CampaignRow | null; context?: LiveContext; sync: SyncStatus };
 type Details = { campaign: Campaign; adAssets?: AdAssets };
 type DetailResult = { data: Details } | { error: string };
 
@@ -24,16 +24,17 @@ type DetailResult = { data: Details } | { error: string };
  *  there is. Whether it is posting at all is the pill beside the name, so
  *  this line only has to stay honest about it ("would run"), not repeat it.
  *  Everything here is already loaded, so it costs no extra read. */
-function campaignSummary(campaign: CampaignRow | null | undefined, zone: string) {
+function campaignSummary(campaign: CampaignRow | null | undefined, zone: string, rosterAvailable = true) {
   if (!campaign) return undefined;
   const slot = displaySlotLabel(campaign, zone);
   const when = slot === "--:--" ? "No run time set"
     : `${campaignOffLabel(campaign) ? "Would run" : "Runs"} at ${slot} ${zone}`;
-  return [when, plural(campaign.targetCount, "group"), plural(campaign.captionCount, "caption variant")].join(" · ");
+  return [when, (rosterAvailable ? plural(campaign.targetCount, "group") : "Group count unavailable"), plural(campaign.captionCount, "caption variant")].join(" · ");
 }
 
 export function IndexedCampaignView({ slug, initial, initialError, writable }: { slug: string; initial: Summary | null; initialError?: string; writable: boolean }) {
   const [summary, setSummary] = useState(initial);
+  const rosterExpired = useRosterFreshness(summary?.roster);
   const [error, setError] = useState<string | null>(initialError ?? null);
   const latest = useRef(summary); latest.current = summary;
   const [detailResult, setDetailResult] = useState<DetailResult | null>(null);
@@ -45,7 +46,7 @@ export function IndexedCampaignView({ slug, initial, initialError, writable }: {
     const query = new URLSearchParams({ slug });
     if (latest.current?.revision) query.set("since", latest.current.revision);
     try { const next = await liveFetch<Summary>("campaign", query, signal);
-      if (!signal?.aborted) { setSummary(previous => next.unchanged && previous ? { ...previous, sync: next.sync } : next); setError(null); } }
+      if (!signal?.aborted) { setSummary(previous => next.unchanged && previous ? { ...previous, sync: next.sync, roster: next.roster } : next); setError(null); } }
     catch (reason) { if (!signal?.aborted) setError(reason instanceof Error ? reason.message : "Updates unavailable."); }
   }
   useEffect(() => { if (initial) return; const controller = new AbortController(); void read(controller.signal); return () => controller.abort(); }, [initial]);
@@ -81,12 +82,12 @@ export function IndexedCampaignView({ slug, initial, initialError, writable }: {
   // only looked at -- the counts, the pictures -- takes the rail beside it.
   return <div ref={root} className="campaign-detail page-stack">
     <PageHead back={{ href: "/campaigns", label: "All campaigns" }}
-      title={campaign?.name || slug} subtitle={campaignSummary(campaign, zone)}
+      title={campaign?.name || slug} subtitle={campaignSummary(campaign, zone, !rosterExpired)}
       status={campaign ? <CampaignStatus storeEnabled={campaign.storeEnabled ?? campaign.enabled}
         cronEnabled={campaign.cronEnabled} offLabel={campaignOffLabel(campaign)} /> : null}
       actions={campaign ? <CampaignSwitch slug={slug} title={campaign.name} storeEnabled={campaign.storeEnabled ?? campaign.enabled}
         cronEnabled={campaign.cronEnabled} gate={canWrite(writable, writes, "campaigns", "enabled")} /> : null} />
-    <SyncNotice sync={summary?.sync} error={error} />
+    <SyncNotice sync={summary?.sync} error={rosterExpired ? "Group discovery could not be verified. Target counts are unavailable; your draft is kept." : error} />
     {campaign === null ? <p role="status">This campaign no longer exists. Any open draft is retained.</p> : null}
     {campaign?.cronEnabled === false ? <NoCronNotice /> : null}
 
@@ -106,7 +107,7 @@ export function IndexedCampaignView({ slug, initial, initialError, writable }: {
         {assignmentsOpen
           ? <IndexedAssignments slug={slug} writable={writable} context={summary?.context} variantCount={campaign?.captionCount ?? 0} />
           : <Section id="campaign-assignments" title="Where it goes"
-              description={campaign
+              description={rosterExpired ? "Group discovery is unavailable. Your assignment draft is kept." : campaign
                 ? `Posts to ${plural(campaign.targetCount, "group")}. Open the list to see or change which variant each is sent.`
                 : "The groups this campaign posts to, and the caption variant each one is sent."}
               actions={<button type="button" className="btn" onClick={() => setAssignmentsOpen(true)}>Show groups</button>} />}
@@ -129,7 +130,7 @@ function IndexedAssignments({ slug, writable, context, variantCount }: { slug: s
   return <div ref={root} className="page-stack"><SyncNotice sync={data.page?.sync} error={data.error} />
     <CampaignGroups slug={slug} liveGroups={liveGroups} knownGroups={knownGroups}
       loadChoices={loadCampaignGroupChoices} pagedChoices partialMembership variantCount={variantCount}
-      membershipAvailable={Boolean(data.page?.rows)} membershipLoaded={Boolean(data.page?.rows)} previewAvailable={Boolean(data.page?.rows)}
+      membershipAvailable={!data.rosterExpired && Boolean(data.page?.rows)} membershipLoaded={Boolean(data.page?.rows)} previewAvailable={!data.rosterExpired && Boolean(data.page?.rows)}
       gate={canWrite(writable, context?.writes, "groups", "promos", "paused_promos", "weekly")} />
     <LoadMore next={data.page?.nextCursor} loading={data.loading} load={data.loadMore} /></div>;
 }

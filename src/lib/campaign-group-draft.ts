@@ -1,6 +1,6 @@
 import type { Group, PreviewRow } from "@/src/lib/types";
 
-export type KnownCampaignGroup = Pick<Group, "jid" | "name" | "account" | "status">;
+export type KnownCampaignGroup = Pick<Group, "jid" | "name" | "account" | "status" | "memberAccounts">;
 export type CampaignGroupRow = Omit<PreviewRow, "caption" | "cap">;
 
 /**

@@ -28,7 +28,7 @@ function mount(props: Partial<Parameters<typeof DeleteGroup>[0]> = {}) {
 }
 
 function open() {
-  fireEvent.click(screen.getByRole("button", { name: "Delete Harare Market" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reset settings for Harare Market" }));
 }
 
 function confirm() {
@@ -58,7 +58,7 @@ describe("the delete dialog's optional halves", () => {
     open();
     confirm();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete group" }));
+      fireEvent.click(screen.getByRole("button", { name: "Reset settings" }));
     });
     expect(remove).toHaveBeenCalledWith("120363111@g.us", {
       reason: "", leave: false, clearRecords: false, account: "ads",
@@ -72,7 +72,7 @@ describe("the delete dialog's optional halves", () => {
     fireEvent.click(box(CLEAR_LABEL));
     confirm();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete group" }));
+      fireEvent.click(screen.getByRole("button", { name: "Reset settings" }));
     });
     expect(remove).toHaveBeenCalledWith("120363111@g.us", {
       reason: "", leave: true, clearRecords: true, account: "ads",
@@ -101,7 +101,7 @@ describe("the delete dialog's optional halves", () => {
     }));
     confirm();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete group" }));
+      fireEvent.click(screen.getByRole("button", { name: "Reset settings" }));
     });
     expect(remove).toHaveBeenCalledWith("120363111@g.us",
       expect.objectContaining({ leave: false }));
@@ -115,7 +115,7 @@ describe("the delete dialog's optional halves", () => {
     fireEvent.click(box(LEAVE_LABEL));
     confirm();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete group" }));
+      fireEvent.click(screen.getByRole("button", { name: "Reset settings" }));
     });
 
     // Reported to the owner of the table, which outlives this row, and the
@@ -130,7 +130,7 @@ describe("the delete dialog's optional halves", () => {
     fireEvent.click(box(CLEAR_LABEL));
     confirm();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete group" }));
+      fireEvent.click(screen.getByRole("button", { name: "Reset settings" }));
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onIncomplete).not.toHaveBeenCalled();
@@ -151,7 +151,7 @@ describe("the delete dialog's optional halves", () => {
     open();
     confirm();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete group" }));
+      fireEvent.click(screen.getByRole("button", { name: "Reset settings" }));
     });
     expect(screen.getByText("no such group")).toBeTruthy();
     expect(screen.getByText("gone")).toBeTruthy();

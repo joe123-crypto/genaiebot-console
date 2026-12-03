@@ -55,30 +55,14 @@ it("requires the operator to reopen the dialog after a newer observation", () =>
   expect(remove).not.toHaveBeenCalled();
 });
 
-it("refreshes Unassigned with the server total and reflects removal on a fresh visit", async () => {
-  const sync = { state: "live" as const, revision: "1", syncedAt: stamp, stale: false };
-  const initial: LivePage<Group> = { sync, revision: "1", rows: [], total: 0, context: {
-    accounts: [], actions: { leaveGroup: true, clearRecords: true, removeDiscovery: true },
-  } };
-  const group = { jid: props.jid, name: props.label, firstSeenAt: stamp, lastSeenAt: stamp, accounts: [] };
-  let removed = false;
-  remove.mockImplementation(async () => { removed = true; return { ok: true }; });
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-    if (url.startsWith("/api/live/discoveries?")) {
-      return Response.json({ sync, revision: removed ? "2" : "1", rows: removed ? [] : [group], total: removed ? 11 : 12 });
-    }
-    return Response.json(initial);
-  }));
-  const page = <LiveGroups initial={initial} filter={DEFAULT_GROUP_FILTER} writable />;
-  const view = render(page);
-  await screen.findByRole("heading", { name: "Unassigned 12" });
-  fireEvent.click(screen.getByRole("button", { name: "Unassigned 12" }));
-  const dialog = openRemoval();
-  await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Remove from Unassigned" })));
-  await screen.findByRole("heading", { name: "Unassigned 11" });
-  expect(screen.queryByText(props.label)).toBeNull();
-  view.unmount();
-  render(page);
-  await screen.findByRole("heading", { name: "Unassigned 11" });
-  expect(screen.queryByText(props.label)).toBeNull();
+it("uses only the main discovery roster and never offers registration or dismissal", () => {
+  const initial: LivePage<Group> = { revision: "1", rows: [], total: 0,
+    sync: { state: "live", revision: "1", syncedAt: stamp, stale: false },
+    context: { accounts: [], actions: { leaveGroup: true, clearRecords: true, removeDiscovery: false } } };
+  const fetch = vi.fn().mockResolvedValue(Response.json(initial));
+  vi.stubGlobal("fetch", fetch);
+  render(<LiveGroups initial={initial} filter={DEFAULT_GROUP_FILTER} writable />);
+  expect(screen.queryByText(/Unassigned/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /Add .* to bot/ })).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("/discoveries"))).toBe(false);
 });

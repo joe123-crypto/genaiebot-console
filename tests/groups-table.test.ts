@@ -85,12 +85,12 @@ describe("rendering", () => {
 
   it("adds the actions column only when writes are on", () => {
     mount();
-    expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Reset settings for/ })).toBeNull();
     cleanup();
     mount({ writesEnabled: true });
-    expect(screen.getAllByRole("button", { name: /^Delete/ })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^Reset settings for/ })).toHaveLength(3);
     // A nameless row confirms by jid, which is the only thing unique to it.
-    expect(screen.getByRole("button", { name: "Delete 120363222" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reset settings for 120363222" })).toBeTruthy();
   });
 
   it("renders already filtered when the server parsed a filter from the URL", () => {
@@ -206,7 +206,7 @@ describe("group observations and More", () => {
   it("spans empty results across the correct columns with and without actions", () => {
     for (const writesEnabled of [false, true]) {
       mount({ groups: [], writesEnabled });
-      expect(screen.getByText("No groups on record.").closest("td")?.colSpan).toBe(writesEnabled ? 10 : 9);
+      expect(screen.getByText("No groups discovered on your eligible WhatsApp lines.").closest("td")?.colSpan).toBe(writesEnabled ? 10 : 9);
       cleanup();
     }
   });
@@ -235,7 +235,7 @@ describe("searching", () => {
 
   it("distinguishes an empty record from an empty result", () => {
     mount({ groups: [] });
-    expect(screen.getByText("No groups on record.")).toBeTruthy();
+    expect(screen.getByText("No groups discovered on your eligible WhatsApp lines.")).toBeTruthy();
   });
 });
 
@@ -562,41 +562,12 @@ describe("a group whose WhatsApp line is not posting", () => {
   const addButton = (label: string) =>
     screen.getByRole("button", { name: `Add campaign to ${label}` }) as HTMLButtonElement;
 
-  it("holds a disconnected line's groups back, and says how many without claiming a total", () => {
-    mount({ lines: map("offline") });
-    // Both ads rows are gone; the default line's row is untouched.
-    expect(names()).toEqual(["Harare Market"]);
-    expect(screen.getByText("2 of the groups loaded are hidden: their line is not connected.")).toBeDefined();
-    // The server's own count is never recomputed from what is on screen.
-    expect(screen.getByText("Showing 1 of 3 groups")).toBeDefined();
-  });
-
-  it("offers to list them", () => {
-    const shown = vi.fn();
-    mount({ lines: map("offline"), onShowHidden: shown });
-    fireEvent.click(screen.getByRole("button", { name: "Show them" }));
-    expect(shown).toHaveBeenCalled();
-  });
-
-  it("lists them on request, marked with the line's own pill", () => {
-    mount({ lines: map("offline"), showHidden: true });
-    expect(names()).toEqual(["Held Back", "Harare Market", "Unnamed group"]);
-    const marked = rows().filter((row) => row.className.includes("row-line-off"));
-    expect(marked).toHaveLength(2);
-    expect(within(marked[0]).getByText("Disconnected").className).toContain("line-pill");
-    // The bot's own claim about the group is left exactly as it was.
-    expect(within(marked[0]).getByText("On hold")).toBeDefined();
-  });
-
-  it("will not let a disconnected line's group be put into a campaign", () => {
-    mount({ ...assignable, lines: map("offline"), showHidden: true });
-    expect(addButton("Harare Market").disabled).toBe(false);
-    const dead = addButton("120363222");
-    expect(dead.disabled).toBe(true);
-    expect(dead.title).toBe("ads is disconnected, so nothing posts from it. Relink it on WhatsApp lines.");
-    // Nothing to tick either: a selection could only build toward a dead line.
-    expect(screen.queryByRole("checkbox", { name: /Select 120363222/ })).toBeNull();
-    expect(screen.getByRole("checkbox", { name: /Select Harare Market/ })).toBeDefined();
+  it("trusts the bot roster instead of hiding rows with a separate line poll", () => {
+    mount({ ...assignable, lines: map("offline") });
+    expect(names()).toEqual(["Harare Market", "Unnamed group", "Held Back"]);
+    expect(screen.queryByRole("button", { name: "Show them" })).toBeNull();
+    expect(addButton("120363222").disabled).toBe(false);
+    expect(screen.getByRole("checkbox", { name: /Select 120363222/ })).toBeDefined();
   });
 
   it("keeps a paused line's groups listed, marked, and still assignable", () => {
@@ -620,8 +591,8 @@ describe("a group whose WhatsApp line is not posting", () => {
     }
   });
 
-  it("says why the table is empty when a fault emptied it", () => {
-    mount({ groups: [nameless], lines: map("offline") });
-    expect(screen.getByText("Every group here is on a line that is not connected.")).toBeDefined();
+  it("shows the discovery empty state when the bot supplies no members", () => {
+    mount({ groups: [], lines: map("offline") });
+    expect(screen.getByText("No groups discovered on your eligible WhatsApp lines.")).toBeDefined();
   });
 });

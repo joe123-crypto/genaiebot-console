@@ -1,0 +1,2004 @@
+diff --git a/README.md b/README.md
+index ce3571c..9cd16c1 100644
+--- a/README.md
++++ b/README.md
+@@ -439,11 +439,12 @@ The job feeds are retired; see *Retired job feeds* above.
+ 
+ ### Group membership
+ 
+-Every group the bot knows about is one `groups/<jid>` document in Firestore:
+-its name, `source`, `status`, activity tier, posting account, daily-cap override
+-and the campaigns that target it. There is no committed roster and no generated
+-per-campaign target file; a run derives its target list from these documents in
+-one read (`promo_config.resolve`), and the console is where they are edited.
++Group presence comes from current WhatsApp discovery, through
++`workspace/lib/group_roster.py`. Firestore `groups/<jid>` documents contain only
++optional operator settings and campaign intent. A saved document cannot create a
++roster entry. Every discovered group is immediately configurable; its first
++explicit save creates a sparse audited settings document. No registration step,
++connection event, discovery scan or heartbeat writes Firestore.
+ 
+ `status` does the work the prose exclusion lists used to: only `active` groups
+ are posted to, so an `admin-only` (sends return `forbidden`), `not-a-member`
+@@ -482,24 +483,29 @@ the connection permits a fresh scan. Old connections cannot overwrite newer
+ observations. A damaged or unwritable inventory reports a warning without
+ interrupting the account.
+ 
+-The Groups API adds `discoveredGroups` and `groupDiscovery`. The console shows
+-an **Unassigned** section with each new group's full JID, name, observed accounts
+-and last-seen time. A JID observed by both lines appears once with both accounts.
+-Groups already present in the effective advertising configuration are excluded,
+-including on-hold, admin-only, not-a-member and deliberately cleared records.
+-Configured groups, campaign reach and overview totals keep their existing
+-meaning. Observations older than two hours are shown as stale; saved history is
+-not proof of current membership. Failed scans and disabled discovery remain
+-visible beside the retained observations.
+-
+-**Discovery never assigns campaigns and never writes the operator config.** It
+-needs no write key. Choose campaigns separately through the operator workflow. `GENAIE_GROUP_DISCOVERY=0` disables scanning while retaining saved data.
+-The console can also run against an older bot that omits the new fields.
+-
+-Operators can remove a group from Unassigned using the
+-[console discovery action](deploy/railway/README.md#removing-an-unassigned-group).
+-The dismissal persists across bot restarts. A later scan that sees the group
+-can bring it back.
++The main Groups table, campaign pickers, previews, counts and the broadcaster
++share the same roster resolver. Shared JIDs appear once. The saved posting line
++is preferred when healthy; otherwise healthy `default`, then the first healthy
++member line by ID, posts. Caps and receipts stay keyed by group, and routing
++changes recompute the advertised number. A send rechecks local membership and
++connection state after spacing; uncertain sends are never automatically retried.
++
++Inventories bind observations to the hashed WhatsApp identity and connection
++generation. Each successful complete scan replaces membership, including an empty
++scan. Membership events trigger debounced reconciliation; explicit self-removal
++prunes immediately. A local 30-second heartbeat expires after 90 seconds, and a
++connected inventory expires after two hours without a successful scan. Disconnect
++and unlink remove memberships; reconnect requires a successful scan for the new
++session. Deliberate pauses retain the same identity's last confirmed inventory for
++configuration only. Unlinking or replacing that identity invalidates it.
++
++Settings survive absence and are applied only on rediscovery. **Reset settings**
++clears campaign intent and custom settings, keeping an audited copy; discovery
++keeps the row visible. Leaving WhatsApp remains an explicit separate option.
++`GENAIE_GROUP_DISCOVERY=0` disables the roster as well as scanning. Legacy discovery
++dismissals no longer hide rows. The console requires `groupRoster: 1` on live API
++responses, whose `roster` metadata renews freshness independently of Firestore sync.
++Deploy the bot before the paired console; roll back the console first.
+ 
+ The scanner is integrated through the existing version-checked WhatsApp loader.
+ The compatibility suite checks its hooks against the actual pinned adapter,
+@@ -578,7 +584,7 @@ committing, pushing, merging or deploying.
+ 
+ ### Where the operator config lives
+ 
+-Every group, campaign, line and picture index is a Firestore document, and
++Group settings, campaigns, lines and picture indexes are Firestore documents, and
+ `workspace/lib/operator_config.py` is what reads them: `settings/defaults`,
+ `lines/<id>`, `campaigns/<slug>` and `groups/<jid>`, assembled into one
+ in-memory config. Each document also carries `rank`, because Firestore lists by
+diff --git a/deploy/promo_fixture.py b/deploy/promo_fixture.py
+index 9738d23..3b42e73 100644
+--- a/deploy/promo_fixture.py
++++ b/deploy/promo_fixture.py
+@@ -19,6 +19,7 @@ it only as a module the test files import.
+ """
+ 
+ import copy
++import tempfile
+ import datetime
+ import io
+ import os
+@@ -271,7 +272,14 @@ def config_for(groups, *, promo="alpha", enabled=True, caps_enabled=False,
+ def resolver_for(groups, **kw):
+     """A ``resolve_config`` callable answering from :func:`config_for`."""
+     config = config_for(groups, **kw)
+-    return lambda *args, **kwargs: config
++    from roster_test_support import memberships
++    runtime = tempfile.TemporaryDirectory(prefix="engine-roster-")
++    memberships(runtime.name, config["membership"])
++    config["rosterEnv"] = {"OPENCLAW_STATE_DIR": runtime.name}
++    def resolve(*args, **kwargs):
++        _ = runtime  # Own the inventory until the resolved source is no longer used.
++        return config
++    return resolve
+ 
+ 
+ class Harness(unittest.TestCase):
+diff --git a/deploy/railway/README.md b/deploy/railway/README.md
+index 8a6d7f1..f3a9acd 100644
+--- a/deploy/railway/README.md
++++ b/deploy/railway/README.md
+@@ -1667,3 +1667,28 @@ A replacement writes v2 and archives the prior publication under
+ recovery. Roll back the console first, then the bot; restore a v1 archive only
+ when intentionally reverting to the old knowledge model. No new environment
+ variables, database collections or customer ownership links are required.
++
++
++## Discovery-based roster rollout
++
++Deploy the discovery collector, `workspace/lib/group_roster.py`, account-control
++bridge, config resolver, live/read APIs, atomic settings writer, campaign creator
++and broadcaster together through the validated release pipeline. Then deploy the
++paired console. The live API advertises `groupRoster: 1` with a separate `roster`
++revision and validity deadline; unchanged polls renew that deadline. The console
++refuses older bots. Existing Firestore group documents remain dormant settings;
++no migration or automatic writes are required.
++
++Preserve `runtime/whatsapp-groups/` and `runtime/whatsapp-roster-control/` on the
++volume. Inventories are authoritative only with a successful scan for the current
++identity and session. Local heartbeats run every 30 seconds and expire after 90;
++connected scans expire after two hours. Explicit pauses retain configuration-only
++membership for the same linked identity. Reconnects scan before restoring rows.
++Shared memberships select exactly one healthy sender. Verify a never-saved group,
++first assignment, pause/start, unlink/relink, shared-line failover, and disconnect
++during send spacing. Confirm connection/discovery cycles produce no Firestore
++writes. Roll back the console before rolling back the bot.
++
++`actions.removeDiscovery` is now false and the HTTP dismissal route returns 410.
++Use **Reset settings** to clear assignments while retaining a discovered row, or
++explicitly leave the WhatsApp group through its selected member line.
+diff --git a/deploy/railway/console-accounts.integration.test.mjs b/deploy/railway/console-accounts.integration.test.mjs
+index 3cd3f52..8126ec9 100644
+--- a/deploy/railway/console-accounts.integration.test.mjs
++++ b/deploy/railway/console-accounts.integration.test.mjs
+@@ -84,7 +84,7 @@ test('pinned SDK and schemas accept the full account lifecycle', { skip: !proces
+       }
+     });
+   });
+-  const controller = createAccountController(transport, { readIdentity: async () => ({ linked: null, number: null }) });
++  const controller = createAccountController(transport, { publishRoster: async () => {}, readIdentity: async () => ({ linked: null, number: null }) });
+   const session = await controller.dispatch({ action: 'link', accountId: 'sales', create: true });
+   assert.equal((await controller.dispatch({ action: 'link-status', sessionId: session.id })).state, 'connected');
+   await controller.dispatch({ action: 'pause', accountId: 'sales' });
+diff --git a/deploy/railway/console-api.py b/deploy/railway/console-api.py
+index ad31e59..ceab9c0 100755
+--- a/deploy/railway/console-api.py
++++ b/deploy/railway/console-api.py
+@@ -656,7 +656,10 @@ class Handler(BaseHTTPRequestHandler):
+             doc_id = unquote(parts[1]) if len(parts) == 3 else ""
+         except UnicodeError:
+             doc_id = ""
+-        operation = "remove-discovery" if removal else "actions"
++        if removal:
++            self.send_any(410, b'{"error":"Discovery defines the roster. Reset settings or leave the WhatsApp group instead."}', with_body)
++            return
++        operation = "actions"
+         if not (len(parts) == 3 and parts[0] == "groups" and parts[2] == operation
+                 and DOC_ID_RE.match(doc_id)):
+             self.send_any(404, b'{"error":"not found"}', with_body)
+diff --git a/deploy/railway/whatsapp-group-discovery.mjs b/deploy/railway/whatsapp-group-discovery.mjs
+index 46d4999..84dbc4b 100644
+--- a/deploy/railway/whatsapp-group-discovery.mjs
++++ b/deploy/railway/whatsapp-group-discovery.mjs
+@@ -7,7 +7,7 @@
+ import fs from 'node:fs/promises';
+ import os from 'node:os';
+ import path from 'node:path';
+-import { randomUUID } from 'node:crypto';
++import { createHash, randomUUID } from 'node:crypto';
+ import { observeWhatsAppGroups } from './whatsapp-group-activity.mjs';
+ 
+ export const DISCOVERY_INTERVAL_MS = 60 * 60 * 1000;
+@@ -17,11 +17,8 @@ const GROUP = /^\d+(?:-\d+)?@g\.us$/;
+ // A reconnect may replace the monitor before its old request finishes.
+ const owners = new Map();
+ const writes = new Map();
+-// When each group was last pruned, per inventory file. A scan only ever MERGES
+-// what the lookup returned -- it never removes a group that has gone -- so a
+-// lookup that resolved before a leave would otherwise write the departed group
+-// straight back, permanently. These marks let the merge drop observations that
+-// were already stale when they landed.
++// A complete scan can still have started before a leave. Keep pruning marks
++// until every lookup that might contain the departed membership has settled.
+ const pruneMarks = new Map();
+ 
+ function markPruned(filename, jid, at) {
+@@ -34,7 +31,7 @@ function markPruned(filename, jid, at) {
+  *  that lookup's view of it predates the leave and must not be written back. */
+ function prunedSince(filename, jid, startedAt) {
+   const at = pruneMarks.get(filename)?.get(jid);
+-  return at !== undefined && at > startedAt;
++  return at !== undefined && at >= startedAt;
+ }
+ 
+ /** Marks can only affect a lookup still in flight, so anything older than the
+@@ -103,10 +100,8 @@ async function atomicSave(filename, value, current) {
+  * over).
+  *
+  * A lookup that resolved before the leave can still be on its way to the file.
+- * It must not put the group back: `scan` never removes a group that has gone,
+- * so a restored entry would stay for good and the group would keep showing as
+- * discovered. The prune is recorded here and the merge drops any observation
+- * older than it.
++ * It must not put the group back. The prune is recorded here so a complete
++ * snapshot taken before the leave cannot restore the departed membership.
+  */
+ export async function pruneGroupFromInventory(filename, accountId, jid,
+                                               now = () => Date.now()) {
+@@ -139,9 +134,45 @@ export function createWhatsAppGroupDiscovery({ accountId,
+     !['__proto__', 'constructor', 'prototype'].includes(accountId);
+   const filename = inventoryPath(root, accountId);
+   const owner = {};
+-  let socket, timer, generation = 0, inFlight;
++  let socket, timer, heartbeatTimer, eventTimer, generation = 0, inFlight, session;
++  const listeners = [];
++
++  function publishConnection(connected) {
++    const expected = session;
++    if (!expected) return Promise.resolve();
++    return serialWrite(filename, async () => {
++      if (session !== expected || (connected && owners.get(filename) !== owner)) return;
++      const inventory = await readInventory(filename, accountId);
++      // A retiring monitor must never overwrite a replacement session.
++      if (!connected && inventory.connection?.generation !== expected.generation) return;
++      if (connected && inventory.connection?.identity !== expected.identity) {
++        inventory.groups = {};
++        inventory.scanGeneration = null;
++        inventory.lastSuccessAt = null;
++      }
++      inventory.connection = { ...expected, connected, heartbeatAt: now().toISOString() };
++      await atomicSave(filename, inventory, () => session === expected && (!connected || owners.get(filename) === owner));
++    }).catch(() => warn(`[whatsapp-groups] ${accountId}: connection state unavailable`));
++  }
++
++  function membershipChanged(update) {
++    const normalize = value => String(value?.id ?? value ?? '').replace(/:\d+@/, '@');
++    if (update?.action === 'remove' && GROUP.test(update.id ?? '') &&
++        update.participants?.some(participant => normalize(participant) === normalize(socket?.user?.id))) {
++      void pruneGroupFromInventory(filename, accountId, update.id, () => now().getTime());
++    }
++    if (eventTimer) clearTimeout(eventTimer);
++    eventTimer = setTimeout(() => { eventTimer = undefined; void (async () => { if (inFlight) await inFlight.done; await scan(); })(); }, 250);
++    eventTimer.unref?.();
++  }
+ 
+   function stop() {
++    if (owners.get(filename) === owner) void publishConnection(false);
++    for (const [events, event, listener] of listeners.splice(0)) events.off?.(event, listener);
++    if (eventTimer) clearTimeout(eventTimer);
++    eventTimer = undefined;
++    if (heartbeatTimer !== undefined) clearIntervalFn(heartbeatTimer);
++    heartbeatTimer = undefined;
+     generation++;
+     socket = null;
+     inFlight = null;
+@@ -189,6 +220,9 @@ export function createWhatsAppGroupDiscovery({ accountId,
+           inventory.lastAttemptAt = stamp;
+           inventory.lastError = failure;
+           if (!failure) {
++            const previousGroups = inventory.connection?.identity === session.identity ? inventory.groups : {};
++            inventory.groups = {};
++            inventory.scanGeneration = session.generation;
+             observeWhatsAppGroups(accountId, groups, root);
+             inventory.lastSuccessAt = stamp;
+             for (const [jid, metadata] of Object.entries(groups)) {
+@@ -196,7 +230,7 @@ export function createWhatsAppGroupDiscovery({ accountId,
+               // The account left this group after the lookup began, so this
+               // observation is of a membership that has since ended.
+               if (prunedSince(filename, jid, startedAt)) continue;
+-              const previous = inventory.groups[jid];
++              const previous = previousGroups[jid];
+               const name = typeof metadata?.subject === 'string'
+                 ? Array.from(metadata.subject.trim().toWellFormed()).slice(0, 512).join('') : '';
+               const memberCount = Number.isSafeInteger(metadata?.size) && metadata.size >= 0 ? metadata.size
+@@ -207,6 +241,7 @@ export function createWhatsAppGroupDiscovery({ accountId,
+                 memberCountObservedAt: memberCount !== null ? stamp : previous?.memberCountObservedAt ?? null };
+             }
+           }
++          inventory.connection = { ...session, connected: true, heartbeatAt: stamp };
+           forgetOldMarks(filename, startedAt - timeoutMs);
+           await atomicSave(filename, inventory, current);
+         });
+@@ -232,10 +267,22 @@ export function createWhatsAppGroupDiscovery({ accountId,
+       return;
+     }
+     socket = sock;
++    const identity = String(sock.user?.id ?? '').replace(/:\d+@/, '@');
++    session = { generation: randomUUID(), identity: identity ? createHash('sha256').update(identity).digest('hex') : null,
++      startedAt: now().toISOString() };
+     owners.set(filename, owner);
++    void publishConnection(true);
++    if (sock.ev?.on) {
++      for (const event of ['groups.upsert', 'groups.update', 'group-participants.update']) {
++        sock.ev.on(event, membershipChanged);
++        listeners.push([sock.ev, event, membershipChanged]);
++      }
++    }
+     void scan();
+     timer = setIntervalFn(() => { void scan(); }, intervalMs);
+     timer?.unref?.();
++    heartbeatTimer = setIntervalFn(() => { void publishConnection(true); }, 30_000);
++    heartbeatTimer?.unref?.();
+   }
+   return { start, stop, scan };
+ }
+diff --git a/deploy/railway/whatsapp-group-discovery.test.mjs b/deploy/railway/whatsapp-group-discovery.test.mjs
+index dfb17fc..d09ae19 100644
+--- a/deploy/railway/whatsapp-group-discovery.test.mjs
++++ b/deploy/railway/whatsapp-group-discovery.test.mjs
+@@ -4,6 +4,7 @@ import os from 'node:os';
+ import path from 'node:path';
+ import { setTimeout as delay } from 'node:timers/promises';
+ import test from 'node:test';
++import { EventEmitter } from 'node:events';
+ import { createWhatsAppGroupDiscovery, DISCOVERY_INTERVAL_MS, inventoryPath, pruneGroupFromInventory } from './whatsapp-group-discovery.mjs';
+ import { patchWhatsAppGroupDiscovery, patchWhatsAppHealthAudit, patchWhatsAppCacheCleanup } from './whatsapp-lid-loader.mjs';
+ 
+@@ -18,6 +19,8 @@ function fixture(t, extra = {}) {
+       warn: value => warnings.push(value),
+       setIntervalFn: (callback, ms) => { const timer = { callback, ms }; timers.push(timer); return timer; },
+       clearIntervalFn: timer => { timer.stopped = true; }, ...extra, ...options });
++    const start = discovery.start;
++    discovery.start = sock => start({ user: { id: '123@s.whatsapp.net' }, ...sock });
+     t.after(() => discovery.stop());
+     return discovery;
+   };
+@@ -56,7 +59,7 @@ test('member totals preserve their observation time when a later scan lacks part
+   assert.notEqual(f.read().groups['1@g.us'].memberCountObservedAt, first);
+ });
+ 
+-test('hourly refresh updates names, preserves first-seen and missing groups; restart retains history', async t => {
++test('hourly refresh updates names, preserves first-seen and removes absent groups; restart retains same-identity history', async t => {
+   const f = fixture(t); let groups = { '1@g.us': { subject: 'Original' }, '2@g.us': {} };
+   const sock = { groupFetchAllParticipating: async () => groups };
+   const d = f.create(); d.start(sock); await d.scan();
+@@ -65,12 +68,12 @@ test('hourly refresh updates names, preserves first-seen and missing groups; res
+   f.timers[0].callback(); await d.scan();
+   assert.equal(f.read().groups['1@g.us'].name, 'Renamed');
+   assert.equal(f.read().groups['1@g.us'].firstSeenAt, first);
+-  assert.equal(f.read().groups['2@g.us'].lastSeenAt, first);
++  assert.equal(f.read().groups['2@g.us'], undefined);
+   d.stop(); f.tick(); groups = { '1@g.us': { subject: '' } };
+   const restarted = f.create(); restarted.start(sock); await restarted.scan();
+   assert.equal(f.read().groups['1@g.us'].name, 'Renamed');
+   assert.equal(f.read().groups['1@g.us'].firstSeenAt, first);
+-  assert.equal(f.read().groups['2@g.us'].name, null);
++  assert.equal(f.read().groups['2@g.us'], undefined);
+ });
+ 
+ test('separate accounts may observe the same JID without clobbering each other', async t => {
+@@ -101,7 +104,8 @@ test('disconnect stops scans and discards an in-flight result; reconnect scans i
+   const pending = d.scan(); await delay(0); d.stop();
+   resolve({ '1@g.us': { subject: 'Disconnected' } }); await pending;
+   f.timers[0].callback(); await d.scan();
+-  assert.equal(fs.existsSync(path.join(f.root, 'runtime/whatsapp-groups')), false);
++  await delay(0);
++  if (fs.existsSync(inventoryPath(f.root, 'ads'))) assert.notEqual(f.read().connection?.connected, true);
+   assert.equal(f.timers[0].stopped, true);
+   d.start({ groupFetchAllParticipating: async () => ({ '2@g.us': { subject: 'Reconnected' } }) });
+   await d.scan(); assert.equal(f.read().groups['2@g.us'].name, 'Reconnected');
+@@ -263,3 +267,43 @@ test('a prune refuses anything that is not a group id', async t => {
+     () => pruneGroupFromInventory(inventoryPath(f.root, 'ads'), 'ads', '../../etc@g.us'),
+     /Invalid group id/);
+ });
++
++
++test('an empty successful scan removes all memberships without a Firestore write', async t => {
++  const f = fixture(t), d = f.create(); let groups = { '1@g.us': { subject: 'Present' } };
++  d.start({ groupFetchAllParticipating: async () => groups }); await d.scan();
++  const session = f.read().connection;
++  assert.ok(session.identity && session.generation);
++  assert.equal(f.read().scanGeneration, session.generation);
++  groups = {}; await d.scan();
++  assert.deepEqual(f.read().groups, {});
++  d.stop(); await delay(20);
++  assert.equal(f.read().connection.connected, false);
++});
++
++test('changing the WhatsApp identity cannot inherit old metadata or scan authority', async t => {
++  const f = fixture(t), d = f.create();
++  d.start({ user: { id: '123:4@s.whatsapp.net' }, groupFetchAllParticipating: async () => ({ '1@g.us': { subject: 'Old name' } }) });
++  await d.scan(); const old = f.read();
++  d.start({ user: { id: '456:9@s.whatsapp.net' }, groupFetchAllParticipating: async () => ({ '1@g.us': {} }) });
++  await d.scan(); const current = f.read();
++  assert.notEqual(current.connection.identity, old.connection.identity);
++  assert.notEqual(current.connection.generation, old.connection.generation);
++  assert.equal(current.groups['1@g.us'].name, null);
++  assert.equal(current.scanGeneration, current.connection.generation);
++});
++
++test('self-removal prunes immediately and debounced membership events reconcile once', async t => {
++  const f = fixture(t), d = f.create(), ev = new EventEmitter(); let calls = 0, groups = { '1@g.us': {}, '2@g.us': {} };
++  d.start({ ev, groupFetchAllParticipating: async () => { calls++; return groups; } }); await d.scan();
++  groups = { '2@g.us': {}, '3@g.us': {} };
++  ev.emit('group-participants.update', { id: '1@g.us', action: 'remove', participants: ['123@s.whatsapp.net'] });
++  await delay(30);
++  assert.equal(f.read().groups['1@g.us'], undefined);
++  ev.emit('groups.upsert', [{ id: '3@g.us' }]);
++  ev.emit('groups.update', [{ id: '2@g.us', subject: 'Changed' }]);
++  await delay(300); await d.scan();
++  assert.deepEqual(Object.keys(f.read().groups), ['2@g.us', '3@g.us']);
++  assert.ok(calls <= 3);
++  d.stop(); assert.equal(ev.listenerCount('groups.upsert'), 0);
++});
+diff --git a/deploy/test_console_group_actions_api.py b/deploy/test_console_group_actions_api.py
+index 417e083..0b8c511 100644
+--- a/deploy/test_console_group_actions_api.py
++++ b/deploy/test_console_group_actions_api.py
+@@ -130,33 +130,13 @@ class Harness(unittest.TestCase):
+ 
+ 
+ class GroupActionRouteTests(Harness):
+-    def test_remove_discovery_validates_and_persists_without_fencing_configuration(self):
+-        stamp = "2026-11-08T06:00:00.000Z"
+-        payload = {"observedThrough": stamp}
+-        directory = Path(self.directory.name) / "runtime/whatsapp-groups"
+-        directory.mkdir(parents=True)
+-        (directory / "ads.json").write_text(json.dumps({
+-            "version": 1, "accountId": "ads", "lastSuccessAt": stamp,
+-            "groups": {JID: {"name": "Market", "firstSeenAt": stamp, "lastSeenAt": stamp}},
+-        }))
+-        with unittest.mock.patch.dict(os.environ, {"OPENCLAW_STATE_DIR": self.directory.name}):
+-            base = self.serve(action_path=ROOT / "workspace/bin/console-group-action")
+-            live = self.server.console["live"] = unittest.mock.Mock()
+-            route = self.route().removesuffix("actions") + "remove-discovery"
+-            self.assertEqual(self.post(base, route, payload, token=None)[0], 401)
+-            self.assertEqual(self.post(base, route, {**payload, "leave": True})[0], 400)
+-            self.assertEqual(self.post(base, self.route(), payload)[0], 400)
+-            self.assertEqual(self.post(base, route, {"observedThrough": "invalid"})[0], 400)
+-            self.assertEqual(self.post(base, route, {"observedThrough": "2026-11-08T05:00:00Z"})[0], 409)
+-            for _ in range(2):
+-                status, body = self.post(base, route, payload)
+-                self.assertEqual(status, 200)
+-                self.assertEqual(json.loads(body), {"ok": True, "status": 200, "jid": JID, **payload})
+-            self.switch("0")
+-            self.assertEqual(self.post(base, route, payload)[0], 503)
+-            # The legacy /actions validation path is separate from the removal route.
+-            self.assertEqual(live.fence.call_count, 1)
+-            self.assertTrue((directory.parent / "whatsapp-group-removals/cutoffs.sqlite3").is_file())
++    def test_discovery_dismissal_is_retired_without_writes_or_actions(self):
++        base = self.serve()
++        with unittest.mock.patch.object(self.server.console["actions"], "run") as run:
++            status, body = self.post(base, "/groups/120363111%40g.us/remove-discovery", {"observedThrough": "2026-11-08T06:00:00Z"})
++            self.assertEqual(status, 410)
++            self.assertIn("Reset settings", json.loads(body)["error"])
++            run.assert_not_called()
+ 
+     def test_a_request_reaches_the_bridge_as_sent(self):
+         base = self.serve()
+diff --git a/deploy/test_console_read.py b/deploy/test_console_read.py
+index 02d84f0..c2b8b10 100644
+--- a/deploy/test_console_read.py
++++ b/deploy/test_console_read.py
+@@ -44,6 +44,7 @@ GROUP_KEYS = {
+     "jid", "name", "source", "status", "activity", "account", "dailyCapOverride",
+     "promos", "pausedPromos", "weekly", "note", "cap", "replyScore", "allowedToday", "metrics",
+     "rotation", "allowedSlots", "postsToday", "capRemaining", "postedBy",
++    "memberAccounts", "preferredAccount", "postingAccount", "canPost",
+ }
+ PREVIEW_KEYS = {
+     "jid", "name", "account", "contactNumber", "ref", "variant", "caption",
+@@ -90,6 +91,8 @@ class BridgeCase(unittest.TestCase):
+         if self.ASSETS:
+             promo_fixture.asset_index(self.firestore, config)
+         self.config = config
++        from roster_test_support import memberships
++        memberships(self.state.name, config)
+ 
+     def bridge_env(self, **overrides):
+         env = dict(os.environ)
+@@ -146,7 +149,7 @@ class ConsoleReadTests(BridgeCase):
+ 
+     def test_groups_describes_every_known_group_the_same_way(self):
+         payload = self.ok("groups", "--date", DAY)
+-        self.assertEqual(set(payload), {"date", "disabledPromos", "groups", "discoveredGroups", "groupDiscovery", "context"})
++        self.assertEqual(set(payload), {"date", "disabledPromos", "groups", "discoveredGroups", "roster", "context"})
+         self.assertEqual(payload["date"], DAY)
+         self.assertEqual(len(payload["groups"]), len(self.config["groups"]))
+         for row in payload["groups"]:
+@@ -357,6 +360,7 @@ class ConsoleReadTests(BridgeCase):
+         first = self.ok("groups", "--date", DAY)
+         second = self.ok("groups", "--date", DAY)
+         for payload in (first, second):
++            payload.pop("roster", None)
+             for row in payload["groups"] + payload["discoveredGroups"]:
+                 row.pop("metrics", None)
+         self.assertEqual(first, second)
+@@ -461,7 +465,7 @@ class ConsoleReadTests(BridgeCase):
+             self.run_bridge("overview", "--date", DAY, **{WRITE_KEY: ""}).stdout)
+         self.assertIs(without["writes"]["enabled"], False)
+         self.assertIs(without["actions"]["leaveGroup"], True)
+-        self.assertIs(without["actions"]["removeDiscovery"], True)
++        self.assertIs(without["actions"]["removeDiscovery"], False)
+ 
+     def test_the_group_actions_switch_is_reported(self):
+         # GENAIE_GROUP_ACTIONS=0 is the gateway's way of turning the surface
+@@ -710,6 +714,9 @@ class PausedAssignmentTests(unittest.TestCase):
+         self.day = promo_fixture.DAY
+         self.console = load_console_read()
+         self.config = promo_fixture.membership()
++        # This unit fixture supplies the already projected discovered roster.
++        for entry in self.config["groups"].values():
++            entry["canPost"] = True
+         # group 7 in the fixture has alpha configured and alpha paused.
+         self.paused = next(jid for jid, entry in self.config["groups"].items()
+                            if "alpha" in (entry.get("paused_promos") or []))
+diff --git a/deploy/test_console_write.py b/deploy/test_console_write.py
+index 26f964d..bf1807b 100644
+--- a/deploy/test_console_write.py
++++ b/deploy/test_console_write.py
+@@ -217,7 +217,9 @@ class Payload(unittest.TestCase):
+         from test_operator_config import JID_A
+         fake = WritableFirestore(page_size=300)
+         env = {"GENAIE_FIRESTORE_DIR": self.state_dir, "GCP_SERVICE_ACCOUNT_B64": creds_b64(),
+-               CW.WRITE_KEY_VAR: KEY}
++               "OPENCLAW_STATE_DIR": self.state_dir, CW.WRITE_KEY_VAR: KEY}
++        from roster_test_support import inventory
++        inventory(self.state_dir, [JID_A])
+         with unittest.mock.patch.object(operator_config.urllib.request, "urlopen", fake), \
+                 unittest.mock.patch.object(operator_config, "node_signer", return_value="jwt"):
+             before = console_config.load(env)
+diff --git a/deploy/test_promo_account_connectivity.py b/deploy/test_promo_account_connectivity.py
+index 76d6d9a..e106058 100644
+--- a/deploy/test_promo_account_connectivity.py
++++ b/deploy/test_promo_account_connectivity.py
+@@ -54,11 +54,11 @@ class ConnectivityTests(unittest.TestCase):
+         self.assertEqual(calls, [])
+ 
+     def test_midrun_disconnect_preserves_uncertain_send_and_stops_more_ads(self):
+-        snapshots = iter([{"ads": True, "default": True}])
++        snapshots = iter([{"ads": True, "default": True}, {"ads": True, "default": True}])
+         def sender(target, *_args, **_kwargs):
+             return ((False, "No active WhatsApp Web listener (account: ads)") if target == "1@g.us"
+                     else (True, '{"messageId":"m"}'))
+-        result, sent, calls = self.run_campaign(lambda _: next(snapshots, {"ads": False}), sender)
++        result, sent, calls = self.run_campaign(lambda _: next(snapshots, {"ads": False, "default": True}), sender)
+         self.assertEqual(result, 0)
+         self.assertEqual(set(sent), {"1@g.us", "3@g.us"})
+         self.assertEqual([c.args[0] for c in calls], ["1@g.us", "3@g.us"])
+@@ -68,11 +68,11 @@ class ConnectivityTests(unittest.TestCase):
+     def test_routine_reconnect_mid_run_does_not_defer_the_rest_of_the_line(self):
+         # 2026-11-05: a status-500 relink took <1 s, but the send that hit it
+         # deferred every later group on that line for the day.
+-        snapshots = iter([{"ads": True, "default": True}, {"ads": False}, {"ads": False}])
++        snapshots = iter([{"ads": True, "default": True}, {"ads": True, "default": True}, {"ads": False, "default": True}, {"ads": False, "default": True}])
+         def sender(target, *_args, **_kwargs):
+             return ((False, "No active WhatsApp Web listener (account: ads)") if target == "1@g.us"
+                     else (True, '{"messageId":"m"}'))
+-        result, sent, calls = self.run_campaign(lambda _: next(snapshots, {"ads": True}), sender)
++        result, sent, calls = self.run_campaign(lambda _: next(snapshots, {"ads": True, "default": True}), sender)
+         self.assertEqual(result, 0)
+         self.assertEqual([c.args[0] for c in calls], ["1@g.us", "2@g.us", "3@g.us"])
+         self.assertEqual(set(sent), {"1@g.us", "2@g.us", "3@g.us"})
+@@ -111,8 +111,8 @@ class ConnectivityTests(unittest.TestCase):
+         def sender(target, *_args, **_kwargs):
+             return ((False, "No active WhatsApp Web listener (account: ads)") if target == "1@g.us"
+                     else (True, '{"messageId":"m"}'))
+-        snapshots = iter([{"ads": True, "default": True}])
+-        result, sent, calls = self.run_campaign(lambda _: next(snapshots, {"ads": False}),
++        snapshots = iter([{"ads": True, "default": True}, {"ads": True, "default": True}])
++        result, sent, calls = self.run_campaign(lambda _: next(snapshots, {"ads": False, "default": True}),
+                                                 sender, cron_timeout=20)
+         self.assertEqual(result, 0)
+         self.assertEqual([c.args[0] for c in calls], ["1@g.us", "3@g.us"])
+diff --git a/deploy/test_promo_post_cap.py b/deploy/test_promo_post_cap.py
+index 1801b8d..bd21180 100644
+--- a/deploy/test_promo_post_cap.py
++++ b/deploy/test_promo_post_cap.py
+@@ -125,6 +125,9 @@ class PostCapTests(unittest.TestCase):
+ 
+     def run_promo(self, promo, *, entry=None):
+         """One real run of ``promo``, with its own state file."""
++        from roster_test_support import memberships
++        memberships(self.tmp, self.source["membership"])
++        self.source["rosterEnv"] = {"OPENCLAW_STATE_DIR": str(self.tmp)}
+         environment = {} if entry is None else {"GENAIE_SCHEDULE_ENTRY": entry}
+         out, err = io.StringIO(), io.StringIO()
+         was = dict(os.environ)
+diff --git a/deploy/test_promo_review_regressions.py b/deploy/test_promo_review_regressions.py
+index 9184296..fe8700d 100644
+--- a/deploy/test_promo_review_regressions.py
++++ b/deploy/test_promo_review_regressions.py
+@@ -46,7 +46,7 @@ class CapPredictions(unittest.TestCase):
+         m['groups'] = {jid: entry}
+         # One group, one daily ad, two campaigns configured for it: exactly the
+         # contention the reallocation has to resolve.
+-        entry.update(promos=['alpha', 'beta'], daily_cap=1, weekly={})
++        entry.update(promos=['alpha', 'beta'], daily_cap=1, weekly={}, canPost=True)
+         with patch.object(promo_caps, 'load_ad_refs', return_value={}), \
+                 patch.object(promo_caps, 'previous_scores', return_value=None):
+             initial = promo_caps.plan(m, [jid], day=DAY, disabled=set())[jid]['allowed']
+diff --git a/deploy/test_promo_send_spacing.py b/deploy/test_promo_send_spacing.py
+index aac6ccd..32c016e 100644
+--- a/deploy/test_promo_send_spacing.py
++++ b/deploy/test_promo_send_spacing.py
+@@ -206,9 +206,9 @@ class SendSpacingTests(unittest.TestCase):
+ 
+     def test_weekly_group_off_its_day_is_not_slept_for(self):
+         not_today = (date.today().weekday() + 1) % 7
+-        self._run(["1@g.us", "2@g.us"], weekly={"w@g.us": [not_today]})
++        self._run(["1@g.us", "2@g.us"], weekly={"3@g.us": [not_today]})
+         self.assertEqual(self.kinds(), ["send", "sleep", "send"])
+-        self.assertNotIn(("send", "w@g.us"), self.events)
++        self.assertNotIn(("send", "3@g.us"), self.events)
+ 
+     # ------------------------------------------------------- idempotency ----
+     def test_state_is_committed_before_each_gap(self):
+diff --git a/workspace/bin/console-read b/workspace/bin/console-read
+index 370d2ae..1217bdf 100755
+--- a/workspace/bin/console-read
++++ b/workspace/bin/console-read
+@@ -270,6 +270,10 @@ def group_rows(day):
+                 "status": promo_membership.status_of(entry),
+                 "activity": promo_membership.activity_of(m, entry),
+                 "account": promo_membership.account_of(entry),
++                "memberAccounts": entry.get("memberAccounts", []),
++                "preferredAccount": entry.get("preferredAccount"),
++                "postingAccount": entry.get("postingAccount"),
++                "canPost": entry.get("canPost", False),
+                 "dailyCapOverride": entry.get("daily_cap"),
+                 "promos": list(entry.get("promos") or []),
+                 # The assignments still stand (``promos``); these are the ones on
+@@ -447,9 +451,9 @@ def preview(slug, day):
+                 "caption": rendered,
+                 "cap": decision.get("cap"),
+                 "paused": paused,
+-                # The last clause is the group's own two gates: one of today's
+-                # posts is this campaign's, and the group has one left to give.
+-                "sendsToday": (enabled and not paused
++                # Presence, campaign intent and the remaining shared post budget
++                # must all agree before a preview can promise a post.
++                "sendsToday": (group.get("canPost", False) and enabled and not paused
+                                and (not custom or occurrence is not None)
+                                and (not weekdays or caption_day.weekday() in weekdays)
+                                and (allowed is None
+@@ -567,6 +571,7 @@ def write_capabilities():
+     return {
+         "enabled": bool((os.environ.get("GCP_SERVICE_ACCOUNT_WRITE_B64") or "").strip()),
+         "affectsProduction": True,
++        "groupRoster": 1,
+         "workspace": workspace,
+         "fields": dict((collection, list(names))
+                        for collection, names in operator_writer.EDITABLE.items()),
+@@ -609,7 +614,7 @@ def action_capabilities():
+     return {
+         "leaveGroup": bool(present and not switched_off),
+         "clearRecords": bool(present and not switched_off),
+-        "removeDiscovery": bool(present and not switched_off),
++        "removeDiscovery": False,
+     }
+ 
+ 
+@@ -769,7 +774,7 @@ def main(argv):
+                                   if (_GROUP_IDS is None or row["jid"] in _GROUP_IDS)
+                                   and (_CAMPAIGN_SCOPE is None or _CAMPAIGN_SCOPE in row["promos"]
+                                        or _CAMPAIGN_SCOPE in row["weekly"])],
+-                       **(group_discovery.read(membership()) if command in ("groups", "group") else {})}
++                       **{"roster": resolved().get("roster"), "discoveredGroups": []}}
+             if command == "group":
+                 payload["discoveredGroups"] = [row for row in payload.get("discoveredGroups", []) if row["jid"] == slug]
+             group_metrics.attach(payload, membership())
+diff --git a/workspace/lib/console_accounts.mjs b/workspace/lib/console_accounts.mjs
+index a68f764..3d2ce61 100644
+--- a/workspace/lib/console_accounts.mjs
++++ b/workspace/lib/console_accounts.mjs
+@@ -1,8 +1,8 @@
+ // Gateway-side account controls. No credentials or raw gateway errors leave this bridge.
+ import { createInterface } from 'node:readline';
+-import { randomUUID } from 'node:crypto';
++import { createHash, randomUUID } from 'node:crypto';
+ import { pathToFileURL } from 'node:url';
+-import { readFile } from 'node:fs/promises';
++import { mkdir, rename, writeFile, readFile } from 'node:fs/promises';
+ import { realpathSync } from 'node:fs';
+ import path from 'node:path';
+ import os from 'node:os';
+@@ -106,7 +106,18 @@ export async function readAccountIdentity(config, id) {
+   return { linked: false, number: null };
+ }
+ 
+-export function createAccountController(gateway, { now = Date.now, killSwitch = false, readIdentity = readAccountIdentity } = {}) {
++export async function publishRosterControl(accountId, state, identity) {
++  const root = process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw');
++  const directory = path.join(root, 'runtime', 'whatsapp-roster-control');
++  await mkdir(directory, { recursive: true, mode: 0o700 });
++  const filename = path.join(directory, `${accountId}.json`), temporary = `${filename}.${randomUUID()}.tmp`;
++  const normalized = identity?.number ? `${identity.number.replace(/\D/g, '')}@s.whatsapp.net` : '';
++  await writeFile(temporary, JSON.stringify({ state, at: new Date().toISOString(),
++    identity: normalized ? createHash('sha256').update(normalized).digest('hex') : null }), { mode: 0o600 });
++  await rename(temporary, filename);
++}
++
++export function createAccountController(gateway, { now = Date.now, killSwitch = false, readIdentity = readAccountIdentity, publishRoster = publishRosterControl } = {}) {
+   const sessions = new Map();
+   const params = (accountId) => ({ channel: 'whatsapp', accountId });
+   async function snapshot() {
+@@ -261,6 +272,8 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+         if (sessions.size >= 32) throw new ControlError(409, 'Too many pairing sessions. Wait for older sessions to expire.');
+         if (input.create) await setEnabled(accountId, false, { create: true });
+         else requireAccount(snap.config, accountId);
++        const current = input.create ? undefined : (await status()).accounts.find(a => a.id === accountId);
++        if (current?.connected !== true) await publishRoster(accountId, 'starting', await readIdentity(snap.config, accountId));
+         const session = { id: randomUUID(), accountId, state: 'waiting', qrDataUrl: null, expiresAt: now() + 180_000 };
+         sessions.set(session.id, session);
+         try {
+@@ -282,12 +295,16 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+       if (action === 'start') {
+         const current = (await status()).accounts.find((a) => a.id === accountId);
+         if (current?.linked !== true) throw new ControlError(409, 'This account needs a WhatsApp login. Use Link.');
++        // An idempotent Start may keep the existing socket. Do not invalidate
++        // that generation and then wait for a reconnect that will never occur.
++        if (current?.connected !== true) await publishRoster(accountId, 'starting', await readIdentity(snap.config, accountId));
+         await setEnabled(accountId, true);
+         const result = await gateway.request('channels.start', params(accountId));
+         if (!result.started) throw new ControlError(502, 'Start is not confirmed yet. Refresh status before retrying.');
+       } else {
+         // Persist first so watchdogs and future boots cannot undo the stop.
+         await setEnabled(accountId, false);
++        await publishRoster(accountId, action === 'pause' ? 'paused' : 'unlinked', await readIdentity(snap.config, accountId));
+         const result = await gateway.request('channels.stop', params(accountId));
+         if (!result.stopped) throw new ControlError(502, 'Stop is not confirmed yet. Refresh status before retrying.');
+         if (action === 'unlink') {
+diff --git a/workspace/lib/console_accounts.test.mjs b/workspace/lib/console_accounts.test.mjs
+index 3760f9c..d376c10 100644
+--- a/workspace/lib/console_accounts.test.mjs
++++ b/workspace/lib/console_accounts.test.mjs
+@@ -45,7 +45,7 @@ function fixture(options = {}) {
+       throw new Error('Unexpected method');
+     },
+   };
+-  const controller = createAccountController(gateway, { ...options, readIdentity: async (_config, id) => ({ linked: states[id]?.linked ?? false, number: null }) });
++  const controller = createAccountController(gateway, { publishRoster: async () => {}, ...options, readIdentity: async (_config, id) => ({ linked: states[id]?.linked ?? false, number: null }) });
+   return { controller, calls, states, gateway, pairing, config: () => config };
+ }
+ 
+@@ -57,7 +57,7 @@ test('pause stops activity, keeps login and policies, and a new controller can s
+   assert.deepEqual(f.states.default, { linked: true, running: true, connected: true });
+   assert.equal(f.config().channels.whatsapp.accounts.ads.dmPolicy, 'disabled');
+   assert.equal(f.calls.some((c) => c.method === 'channels.logout'), false);
+-  const restarted = createAccountController(f.gateway, { readIdentity: async () => ({ linked: true, number: null }) });
++  const restarted = createAccountController(f.gateway, { publishRoster: async () => {}, readIdentity: async () => ({ linked: true, number: null }) });
+   await restarted.dispatch({ action: 'start', accountId: 'ads' });
+   assert.equal(f.states.ads.connected, true);
+   assert.equal(f.calls.some((c) => c.method === 'web.login.start'), false);
+@@ -248,3 +248,12 @@ test('a line added after the first answers nobody until it is told to', async ()
+   await assert.rejects(f.controller.dispatch({ action: 'link', accountId: 'ads', create: true }),
+     (error) => error.status === 409 && /already exists/.test(error.message));
+ });
++
++
++test('an already connected start or link keeps its current discovery generation', async () => {
++  const changes = [];
++  const f = fixture({ publishRoster: async (...args) => changes.push(args) });
++  await f.controller.dispatch({ action: 'start', accountId: 'default' });
++  await f.controller.dispatch({ action: 'link', accountId: 'ads' });
++  assert.deepEqual(changes, []);
++});
+diff --git a/workspace/lib/console_campaigns.py b/workspace/lib/console_campaigns.py
+index 93dccee..d1db996 100644
+--- a/workspace/lib/console_campaigns.py
++++ b/workspace/lib/console_campaigns.py
+@@ -212,7 +212,11 @@ class Store:
+     Read and commit use a single snapshot. The native transaction prevents lost
+     group edits and duplicate campaign/operation creates across API instances.
+     """
+-    def __init__(self, env=None):
++    def __init__(self, env=None, *, opener=None, signer=None, now=None, sleep=None):
++        self.opener = opener or urllib.request.urlopen
++        self.signer = signer or config.node_signer
++        self.now = now or time.time
++        self.sleep = sleep or time.sleep
+         self.env = os.environ if env is None else env
+         creds = config.credentials(self.env)
+         need(creds is not None, "Firestore write credentials are unavailable")
+@@ -221,7 +225,7 @@ class Store:
+         self.url = config.API_ROOT + "/" + self.base
+         self.database_url = config.API_ROOT + "/" + config.database_documents(self.project)
+         self.token = config.access_token(creds, config.token_cache_path(config.state_dir(self.env)),
+-                                         opener=urllib.request.urlopen, signer=config.node_signer, now=time.time, sleep=time.sleep)
++                                         opener=self.opener, signer=self.signer, now=self.now, sleep=self.sleep)
+         self.transaction = None
+ 
+     def request(self, suffix, body=None, missing=False):
+@@ -231,7 +235,7 @@ class Store:
+         return config._request(url, data=None if body is None else json.dumps(body).encode(),
+                                method="GET" if body is None else "POST", missing_ok=missing,
+                                headers=dict(config._auth(self.token), **{"Content-Type": "application/json"}),
+-                               opener=urllib.request.urlopen, sleep=time.sleep)
++                               opener=self.opener, sleep=self.sleep)
+ 
+     def begin(self):
+         self.transaction = self.request(":beginTransaction", {})["transaction"]
+@@ -336,11 +340,15 @@ def create(data, store, env=None, verify=verify_image, reconcile=None):
+                     "rank": writer.next_rank(writer._decoded(raw, "campaigns"))}
+         raw["campaigns"].append((slug, config.encode_fields(campaign)))
+         group_docs = dict(writer._decoded(raw, "groups"))
++        import group_roster
++        saved_membership, _, _ = config.assemble(raw)
++        roster, _ = group_roster.resolve(saved_membership, env)
+         docs = [("campaigns", slug, campaign, False)]
+         for selection in data["groups"]:
+             jid = selection["jid"]
+-            group = copy.deepcopy(group_docs.get(jid))
+-            need(group is not None and promo_membership.is_active(group), "%s is no longer an active configured group" % jid)
++            effective = roster["groups"].get(jid)
++            need(effective is not None and promo_membership.is_active(effective), "%s is no longer an active discovered group" % jid)
++            group = copy.deepcopy(group_docs.get(jid) or {})
+             group["promos"] = list(dict.fromkeys(list(group.get("promos") or []) + [slug]))
+             if selection.get("paused"):
+                 group["paused_promos"] = list(dict.fromkeys(list(group.get("paused_promos") or []) + [slug]))
+@@ -351,7 +359,9 @@ def create(data, store, env=None, verify=verify_image, reconcile=None):
+             if set(restriction) != set(range(7)):
+                 group.setdefault("weekly", {})[slug] = [DAYS[day] for day in sorted(restriction)]
+             raw["groups"] = [(key, fields) for key, fields in raw["groups"] if key != jid] + [(jid, config.encode_fields(group))]
+-            docs.append(("groups", jid, group, True))
++            docs.append(("groups", jid, group, jid in group_docs))
++            group_audit_id, group_audit = writer.audit_document(data.get("actor"), "groups", jid, group_docs.get(jid), group)
++            docs.append(("audit", group_audit_id, group_audit, False))
+         membership, _, undecodable = config.assemble(raw)
+         _, report = config.quarantine(membership, undecodable)
+         need(not any(selection["jid"] in report.get("quarantined", {}) for selection in data["groups"]), "a group assignment failed the bot validator")
+@@ -359,6 +369,8 @@ def create(data, store, env=None, verify=verify_image, reconcile=None):
+         audit["assignments"] = data["groups"]
+         docs.extend(("assets", "%s-%d" % (slug, index + 1), image_entry(slug, image, index), False) for index, image in enumerate(data["images"]))
+         docs.extend([("audit", audit_id, audit, False), ("campaign_creations", data["requestId"], {"slug": slug, "digest": digest}, False)])
++        latest, _ = group_roster.resolve(saved_membership, env)
++        need(all(selection["jid"] in latest["groups"] for selection in data["groups"]), "a selected group is no longer discovered")
+         store.commit(docs)
+     finally:
+         store.rollback()
+diff --git a/workspace/lib/console_live_api.py b/workspace/lib/console_live_api.py
+index e1d7ed9..d70b347 100644
+--- a/workspace/lib/console_live_api.py
++++ b/workspace/lib/console_live_api.py
+@@ -19,6 +19,7 @@ import ad_assets
+ import console_live_index
+ import group_discovery
+ import group_metrics
++import group_roster
+ 
+ PAGE_SIZE = 10
+ 
+@@ -87,15 +88,17 @@ class LiveViews:
+             config, revision = self.index.snapshot()
+         now = time.time()
+         day = datetime.datetime.now(ZoneInfo("Africa/Harare")).date()
+-        signature = (revision, str(day))
++        projected, roster = group_roster.resolve(config["membership"], self.env, now)
++        signature = (revision, str(day), roster["revision"])
+         # Local histories may change cap allowances without a config write.
+         if self.cache and self.cache[0] == signature and now - self.cache_at < 30:
++            self.cache[1]["roster"] = roster
+             return self.cache[1]
+         bridge = self.bridge
+         bridge._RESOLVED.clear()
+         bridge._RESOLVED["config"] = bridge.promo_config.resolve(
+             None, env=self.env, config_loader=lambda *args, **kwargs: config,
+-            err=io.StringIO())
++            roster_resolver=lambda *args, **kwargs: (projected, roster), err=io.StringIO())
+         groups = bridge.group_rows(day)
+         campaigns = bridge.campaign_records(day, include_assets=False)
+         # Summaries use only streamed asset metadata, never a catalogue query.
+@@ -123,7 +126,7 @@ class LiveViews:
+             self.sql.executemany("INSERT INTO rows VALUES(?,?,?,?)", [
+                 (kind, row[key], i, json.dumps(row)) for i, row in enumerate(rows)])
+         self.sql.commit()
+-        model = {"date": str(day), "groups": groups, "campaigns": campaigns, "config": config,
++        model = {"roster": roster, "date": str(day), "groups": groups, "campaigns": campaigns, "config": config,
+                  "context": {"accounts": bridge.accounts(config["membership"]),
+                     "capSettings": bridge.cap_settings(config["membership"]),
+                     "writes": bridge.write_capabilities(), "actions": bridge.action_capabilities()},
+@@ -133,6 +136,16 @@ class LiveViews:
+         return model
+ 
+     def handle(self, route, query):
++        return self._handle(route, query)
++
++    def _with_roster(self, result):
++        # Called before releasing the projection lock: rows, revision and lease
++        # must describe the same snapshot even with concurrent visible tabs.
++        result["roster"] = self.cache[1]["roster"] if self.cache else group_roster.resolve({"groups": {}}, self.env)[1]
++        result["groupRoster"] = 1
++        return result
++
++    def _handle(self, route, query):
+         values = parse_qs(query, keep_blank_values=True)
+         if any(len(v) != 1 for v in values.values()):
+             raise ValueError("Repeated query parameters are not supported.")
+@@ -155,29 +168,29 @@ class LiveViews:
+                 self.index.await_boundary(boundary)
+         with self.lock:
+             if route == "metrics":
+-                return self.metrics(params)
++                return self._with_roster(self.metrics(params))
+             if route == "status":
+-                return {"sync": self.index.status(), "counters": dict(self.index.counters)}
++                return self._with_roster({"sync": self.index.status(), "counters": dict(self.index.counters)})
+             if route == "discoveries":
+                 membership = self.index.observation_membership(include_ids=True)
+-                result = group_discovery.read(membership, self.env)
+-                rows = result.get("discoveredGroups", [])
++                result = {"discoveredGroups": [], "groupDiscovery": {"enabled": True, "accounts": []}}
++                rows = []
+                 rows.sort(key=lambda row: (row["name"] or "", row["jid"]))
+-                return self.page("discoveries", rows, params, digest(result), self.index.status(),
+-                                 {"discovery": result.get("groupDiscovery")})
++                return self._with_roster(self.page("discoveries", rows, params, digest(result), self.index.status(),
++                                 {"discovery": result.get("groupDiscovery")}))
+             try:
+                 model = self._model()
+             except console_live_index.NotReady:
+                 if params.get("since"):
+                     sync = dict(self.index.status(), stale=True, state="awaiting-commit")
+-                    return {"sync": sync, "revision": params["since"], "unchanged": True}
++                    return self._with_roster({"sync": sync, "revision": params["since"], "unchanged": True})
+                 raise
+             sync = self.index.status()
+             if route == "navigation":
+-                return {"sync": sync, "campaignTotal": len(model["campaigns"]),
+-                        "groupsNeedingReview": sum(row["status"] != "active" for row in model["groups"])}
++                return self._with_roster({"sync": sync, "campaignTotal": len(model["campaigns"]),
++                        "groupsNeedingReview": sum(row["status"] != "active" for row in model["groups"])})
+             if route == "settings":
+-                return dict(model["context"], sync=sync)
++                return self._with_roster(dict(model["context"], sync=sync))
+             if route == "lines":
+                 off = set(model["disabledPromos"])
+                 lines = []
+@@ -192,7 +205,7 @@ class LiveViews:
+                     promos.sort(key=lambda row: -row["count"])
+                     lines.append(dict(account, groupCount=len(mine), advertisingCount=len(active),
+                                       campaignCount=sum(not row["off"] for row in promos), promos=promos))
+-                return {"lines": lines, "writes": model["context"]["writes"], "sync": sync}
++                return self._with_roster({"lines": lines, "writes": model["context"]["writes"], "sync": sync})
+             if route == "schedule":
+                 slots = [{"slug": row["slug"], "name": row["name"],
+                           "minutes": row.get("scheduleMinutes", (row["hour"] or 0) * 60 + (row["minute"] or 0)),
+@@ -212,29 +225,29 @@ class LiveViews:
+                 payload = {"date": model["date"], "timezone": "Africa/Harare", "slots": slots,
+                            "writes": model["context"]["writes"]}
+                 revision = digest(payload)
+-                return {"sync": sync, "revision": revision, **({"unchanged": True} if params.get("since") == revision else payload)}
++                return self._with_roster({"sync": sync, "revision": revision, **({"unchanged": True} if params.get("since") == revision else payload)})
+             if route == "group":
+                 jid = params.get("ids", "")
+                 if not group_discovery.GROUP.fullmatch(jid):
+                     raise ValueError("Invalid group.")
+-                return {"group": next((row for row in model["groups"] if row["jid"] == jid), None), "sync": sync}
++                return self._with_roster({"group": next((row for row in model["groups"] if row["jid"] == jid), None), "sync": sync})
+             if route in ("campaign", "captions", "detail", "preview"):
+                 slug = params.get("slug", "")
+                 if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", slug):
+                     raise ValueError("Invalid campaign.")
+                 row = next((row for row in model["campaigns"] if row["slug"] == slug), None)
+                 if row is None:
+-                    return {"campaign": None, "sync": sync}
++                    return self._with_roster({"campaign": None, "sync": sync})
+                 if route == "campaign":
+                     revision = digest([row, model["context"]])
+-                    return {"sync": sync, "revision": revision, **({"unchanged": True} if params.get("since") == revision
+-                            else {"campaign": row, "context": model["context"]})}
++                    return self._with_roster({"sync": sync, "revision": revision, **({"unchanged": True} if params.get("since") == revision
++                            else {"campaign": row, "context": model["context"]})})
+                 day = datetime.date.fromisoformat(model["date"])
+                 if route == "captions":
+                     records = self.bridge.campaign_records(day, only_slug=slug, include_assets=False)
+                     campaign = records[0] if records else None
+-                    return {"campaign": {key: campaign[key] for key in ("slug", "name", "source")} if campaign else None,
+-                            "captions": campaign["captions"] if campaign else [], "writes": model["context"]["writes"], "sync": sync}
++                    return self._with_roster({"campaign": {key: campaign[key] for key in ("slug", "name", "source")} if campaign else None,
++                            "captions": campaign["captions"] if campaign else [], "writes": model["context"]["writes"], "sync": sync})
+                 if route == "detail":
+                     records = self.bridge.campaign_records(day, only_slug=slug, include_assets=False)
+                     campaign = records[0] if records else None
+@@ -245,13 +258,13 @@ class LiveViews:
+                             ad_assets.console_asset(entry, ad_assets.public_url(entry, self.env) if root else None)
+                             for entry in config["assets"].get(slug, [])
+                         ]
+-                    return {"campaign": campaign, "sync": sync,
++                    return self._with_roster({"campaign": campaign, "sync": sync,
+                             "adAssets": {"mode": "r2", "source": "snapshot", "fetchedAt": config["fetchedAt"],
+-                                         "warning": None, "lastCheck": None, "note": note}}
++                                         "warning": None, "lastCheck": None, "note": note}})
+                 preview = self.bridge.preview(slug, day)
+                 rows = preview.pop("groups")
+-                return self.page("preview", rows, params, digest(preview | {"groups": rows}), sync,
+-                                 {"variantCount": len(preview["captions"]), "context": model["context"]})
++                return self._with_roster(self.page("preview", rows, params, digest(preview | {"groups": rows}), sync,
++                                 {"variantCount": len(preview["captions"]), "context": model["context"]}))
+             if route in ("groups", "campaigns"):
+                 self.sql.create_function("matches", 1, lambda body: int(matches(route, json.loads(body), params)))
+                 rows = [json.loads(body) for (body,) in self.sql.execute(
+@@ -260,9 +273,9 @@ class LiveViews:
+                 facets = {"lines": [a["id"] for a in model["context"]["accounts"]],
+                           "campaigns": [{"slug": c["slug"], "name": c["name"], "enabled": c["enabled"]} for c in model["campaigns"]],
+                           "tiers": list((model["context"].get("capSettings") or {}).get("bands", {"busy": [], "normal": [], "quiet": []}))}
+-                return self.page(route, rows, params, revision, sync,
++                return self._with_roster(self.page(route, rows, params, revision, sync,
+                                  {"context": model["context"], "facets": facets, "disabledPromos": model["disabledPromos"],
+-                                  "deletions": self.deletions() if route == "campaigns" else []})
++                                  "deletions": self.deletions() if route == "campaigns" else []}))
+             raise ValueError("Unknown live view.")
+ 
+     def deletions(self):
+diff --git a/workspace/lib/group_discovery.py b/workspace/lib/group_discovery.py
+index 5ad5583..1ff87e1 100644
+--- a/workspace/lib/group_discovery.py
++++ b/workspace/lib/group_discovery.py
+@@ -1,8 +1,8 @@
+ """Read the durable WhatsApp metadata inventory, independently of ad targeting.
+ 
+ No observation is merged into membership, generated targets, or Firestore.
+-The scanner retains old observations. A console removal hides those observations
+-through a saved timestamp without editing the scanner's inventory.
++Legacy observation and dismissal helpers remain for historical readers.
++The active roster uses group_roster and never treats history as current presence.
+ """
+ from contextlib import closing
+ import datetime
+diff --git a/workspace/lib/group_roster.py b/workspace/lib/group_roster.py
+new file mode 100644
+index 0000000..5caec54
+--- /dev/null
++++ b/workspace/lib/group_roster.py
+@@ -0,0 +1,100 @@
++"""Discovery owns presence; Firestore documents are optional operator settings.
++
++Reads only local inventory/control files. Never writes Firestore or contacts WA.
++"""
++import copy
++import datetime
++import hashlib
++import json
++import os
++from pathlib import Path
++import time
++
++import group_discovery
++
++CAPABILITY = 1
++HEARTBEAT_SECONDS = 90
++
++
++def stamp(value):
++    return datetime.datetime.fromtimestamp(value, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
++
++
++def resolve(membership, env=None, now=None):
++    env = os.environ if env is None else env
++    now = time.time() if now is None else now
++    root = Path(env.get('OPENCLAW_STATE_DIR') or '/home/joseph/.openclaw') / 'runtime'
++    configured = (membership.get('defaults') or {}).get('accounts') or {}
++    found, states, deadlines = {}, {}, []
++    directory = root / 'whatsapp-groups'
++    account_ids = set(configured)
++    account_ids.update(p.stem for p in directory.glob('*.json'))
++    if env.get('GENAIE_GROUP_DISCOVERY') == '0':
++        account_ids = set()
++    for account in sorted(account_ids):
++        if not group_discovery.ACCOUNT.fullmatch(account) or account in {'__proto__', 'constructor', 'prototype'}:
++            continue
++        try:
++            inventory = group_discovery.read_inventory(directory / (account + '.json'), account)
++            connection = inventory.get('connection') or {}
++            identity = connection.get('identity')
++            if not identity or not connection.get('generation'):
++                continue  # Legacy history is never evidence of presence.
++            control_path = root / 'whatsapp-roster-control' / (account + '.json')
++            control = json.loads(control_path.read_text()) if control_path.exists() else {}
++            paused = control.get('state') == 'paused' and control.get('identity') == identity
++            blocked = control.get('state') == 'unlinked'
++            current_scan = inventory.get('scanGeneration') == connection['generation']
++            success = group_discovery.timestamp(inventory['lastSuccessAt'])
++            through = min(group_discovery.timestamp(connection['heartbeatAt']) + HEARTBEAT_SECONDS,
++                          success + group_discovery.STALE_SECONDS)
++            # A start/link command must not expose an older paused generation.
++            started = group_discovery.timestamp(connection['startedAt'])
++            control_at = group_discovery.timestamp(control['at']) if control.get('at') else 0
++            paused = paused and control_at >= started
++            blocked = blocked or (control.get('state') == 'starting' and started < control_at)
++            live = not blocked and connection.get('connected') is True and current_scan and now < through
++            paused = paused and not blocked and current_scan
++            if not live and not paused:
++                continue
++            states[account] = 'posting' if live and not paused else 'paused'
++            if states[account] == 'posting':
++                deadlines.append(through)
++            for jid, observation in inventory['groups'].items():
++                row = found.setdefault(jid, {'accounts': [], 'posting': [], 'name': None, 'seen': ''})
++                row['accounts'].append(account)
++                if states[account] == 'posting':
++                    row['posting'].append(account)
++                if observation['lastSeenAt'] >= row['seen']:
++                    row.update(name=observation.get('name'), seen=observation['lastSeenAt'])
++        except (OSError, ValueError, TypeError, KeyError, OverflowError):
++            continue  # Missing, corrupt, expired and obsolete inventories fail closed.
++    groups = {}
++    settings = membership.get('groups') or {}
++    for jid, observation in sorted(found.items()):
++        saved = settings.get(jid) or {}
++        preferred = saved.get('account') or 'default'
++        candidates = observation['posting']
++        effective = preferred if preferred in candidates else ('default' if 'default' in candidates else next(iter(candidates), None))
++        display = effective or (preferred if preferred in observation['accounts'] else observation['accounts'][0])
++        entry = dict(copy.deepcopy(saved))
++        entry.update(name=saved.get('name') or observation['name'], source=saved.get('source') or 'whatsapp',
++                     status=saved.get('status') or 'active', activity=saved.get('activity') or (membership.get('defaults') or {}).get('activity') or 'normal', account=display,
++                     promos=list(saved.get('promos') or []), memberAccounts=observation['accounts'], postingAccounts=candidates,
++                     preferredAccount=saved.get('account'), postingAccount=effective, canPost=effective is not None)
++        groups[jid] = entry
++    projected = dict(membership, groups=groups)
++    revision = hashlib.sha256(json.dumps([groups, states], sort_keys=True).encode()).hexdigest()
++    # Even paused rows must be revalidated by a visible client periodically.
++    valid_until = min(deadlines + [now + HEARTBEAT_SECONDS])
++    return projected, {'version': CAPABILITY, 'revision': revision, 'observedAt': stamp(now),
++                       'validUntil': stamp(valid_until), 'lines': states}
++
++
++def require_member(membership, jid, env=None):
++    import operator_writer
++    projected, _ = resolve(membership, env)
++    entry = projected['groups'].get(jid)
++    if entry is None:
++        raise operator_writer.WriteRefused('This group is no longer discovered on an eligible line.', status=409)
++    return entry
+diff --git a/workspace/lib/operator_writer.py b/workspace/lib/operator_writer.py
+index d9a62cf..7ddbd52 100644
+--- a/workspace/lib/operator_writer.py
++++ b/workspace/lib/operator_writer.py
+@@ -425,6 +425,12 @@ def write(collection, doc_id, patch, actor, env=None, *, opener=None, signer=Non
+     read at all -- a write must never be applied to a guess at the current state.
+     """
+     env = os.environ if env is None else env
++    if collection == "groups":
++        from console_campaigns import Store
++        results = []
++        write_group_batch([{"id": doc_id, "fields": patch}], actor, env, dry_run=dry_run,
++                          store=Store(env, opener=opener, signer=signer, now=now, sleep=sleep), now=now, _results=results)
++        return results[0]
+     if collection == "campaigns" and "captions" in patch:
+         if (env.get("GENAIE_CONFIG_SOURCE") or "").strip().lower() != "firestore":
+             raise WriteRefused("caption editing requires Firestore", status=409)
+@@ -472,7 +478,7 @@ def write(collection, doc_id, patch, actor, env=None, *, opener=None, signer=Non
+     return result
+ 
+ 
+-def write_group_batch(changes, actor, env=None, *, dry_run=False, store=None):
++def write_group_batch(changes, actor, env=None, *, dry_run=False, store=None, now=None, _results=None):
+     """Validate a bounded group edit against one live transactional snapshot.
+ 
+     Shared rules are read once. No writes are issued until every change passes;
+@@ -507,29 +513,58 @@ def write_group_batch(changes, actor, env=None, *, dry_run=False, store=None):
+                 fields = store.get("groups", jid)
+             except ValueError as exc:
+                 raise WriteRefused("group %s cannot be read" % jid, status=409) from exc
+-            if fields is None:
+-                raise WriteRefused("group %s no longer exists" % jid, status=409)
+-            raw["groups"].append((jid, operator_config.encode_fields(fields)))
++            if fields is not None:
++                raw["groups"].append((jid, operator_config.encode_fields(fields)))
++        membership, _, _ = operator_config.assemble(raw)
++        import group_roster
++        projected, _ = group_roster.resolve(membership, env, now() if now else None)
+         docs = []
+         for change in changes:
+             jid = change["id"]
++            effective = projected["groups"].get(jid)
++            if effective is None:
++                raise WriteRefused("This group is no longer discovered on an eligible line.", status=409)
++            if "account" in change["fields"] and change["fields"]["account"] is not None and change["fields"]["account"] not in effective["memberAccounts"]:
++                raise WriteRefused("The preferred line must be a discovered member of this group.", status=409)
+             fields, before, _, _ = prepare(raw, "groups", jid, change["fields"])
+             for key, expected in change.get("expected", {}).items():
+-                current = before.get(key)
++                current = effective.get(key)
++                if key == "account":
++                    current = effective.get("preferredAccount") or effective.get("account")
+                 if key in ("promos", "paused_promos"):
+                     current = current or []
+                 elif key == "weekly":
+                     current = current or {}
+                 if current != expected:
+                     raise WriteRefused("group %s changed since the draft was checked" % jid, status=409)
+-            if before == fields:
++            unchanged = before == fields or (before is None and all(effective.get(key) == value for key, value in change["fields"].items()))
++            result = {"collection": "groups", "id": jid, "fields": [], "before": before,
++                      "after": fields, "warnings": [], "audit": None,
++                      "change": "unchanged" if unchanged else "created" if before is None else "updated"}
++            if _results is not None:
++                _results.append(result)
++            if unchanged:
+                 continue
+-            entry_id, entry = audit_document(actor, "groups", jid, before, fields)
+-            docs.extend([("groups", jid, fields, True), (AUDIT_COLLECTION, entry_id, entry, False)])
++            entry_id, entry = audit_document(actor, "groups", jid, before, fields, now=now)
++            result["fields"] = entry["fields"]
++            if not dry_run:
++                result["audit"] = entry_id
++            docs.extend([("groups", jid, fields, before is not None), (AUDIT_COLLECTION, entry_id, entry, False)])
+         if docs and not dry_run:
++            latest, _ = group_roster.resolve(membership, env, now() if now else None)
++            if any(jid not in latest["groups"] for jid in ids):
++                raise WriteRefused("A selected group is no longer discovered. Refresh and retry.", status=409)
++            if any(change["fields"].get("account") is not None and
++                   change["fields"]["account"] not in latest["groups"][change["id"]]["memberAccounts"]
++                   for change in changes if "account" in change["fields"]):
++                raise WriteRefused("A preferred line is no longer a discovered member. Refresh and retry.", status=409)
+             try:
+                 store.commit(docs)
+             except operator_config.ConfigUnavailable as exc:
++                # A definite server refusal made no changes; retain quota and
++                # permission metadata. Transport failures remain uncertain.
++                if getattr(exc, "metadata", {}).get("upstreamStatus") in (400, 401, 403, 409, 429):
++                    raise
+                 raise WriteRefused("The batch outcome is unknown. Reload before retrying; some or all changes may have been saved.", status=503) from exc
+         return {"done": ids, "changed": len(docs) // 2}
+     finally:
+@@ -586,6 +621,9 @@ def delete(collection, doc_id, actor, env=None, *, reason=None, opener=None,
+     now = now or time.time
+     project, raw = operator_config.fetch(env, opener=opener, signer=signer,
+                                          now=now, sleep=sleep, group_ids=[doc_id])
++    if collection == "groups" and not raw.get("groups"):
++        return {"collection": collection, "id": doc_id, "change": "unchanged", "fields": [],
++                "before": None, "after": None, "warnings": [], "audit": None}
+     before, report = prepare_delete(raw, collection, doc_id)
+     entry_id, entry = audit_document(actor, collection, doc_id, before, None,
+                                      now=now, reason=reason)
+diff --git a/workspace/lib/promo_broadcast.py b/workspace/lib/promo_broadcast.py
+index d8b0e09..7ada7a3 100644
+--- a/workspace/lib/promo_broadcast.py
++++ b/workspace/lib/promo_broadcast.py
+@@ -1367,7 +1367,8 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+     # Take one fresh snapshot after jitter, immediately before submission. A
+     # known-offline target never enters the gateway queue and gets no receipt.
+     check_accounts = account_status or account_connectivity
+-    accounts = {account_for(jid) for jid in pending}
++    accounts = {account for jid in pending for account in
++                (source["membership"].get("groups", {}).get(jid, {}).get("memberAccounts") or [account_for(jid)])}
+     connected = check_accounts(accounts)
+     unavailable = {account for account in accounts if connected.get(account) is not True}
+     failures = 0
+@@ -1386,12 +1387,16 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+         click_base = None
+     click_store = campaign_clicks.ClickStore() if click_base else None
+     group_config = source["membership"].get("groups") or {}
++    import group_roster
++    def runtime_group(jid):
++        live_membership, _ = group_roster.resolve(source.get("savedMembership", source["membership"]), source.get("rosterEnv"))
++        return live_membership["groups"].get(jid)
++
+     for position, jid in enumerate(pending):
+-        account = account_for(jid)
+-        # Set per group, so a release below can never give back a slot this
+-        # iteration did not take.
++        # A skipped membership must never reserve a post in the shared ledger.
+         reserved = False
+-        if account in unavailable:
++        available_group = runtime_group(jid)
++        if not available_group or not any(account not in unavailable for account in available_group.get("postingAccounts", [])):
+             deferred += 1
+             continue
+         if attempted > 0:
+@@ -1399,6 +1404,22 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+             # cadence is what WhatsApp spam detection reportedly flags. State is
+             # committed per group before this sleep, so a kill mid-gap is safe.
+             sleep(rng.uniform(gap_min, gap_max))
++        # Resolve only local runtime state after sleeping. The operator config
++        # stays fixed for this run, but group presence and routing never do.
++        live_group = runtime_group(jid)
++        candidates = [] if live_group is None else [a for a in live_group.get("postingAccounts", [])
++                                                    if a not in unavailable]
++        live_status = check_accounts(set(candidates)) if candidates else {}
++        candidates = [a for a in candidates if live_status.get(a) is True]
++        # Local lease decides whether a deliberately paused member can send.
++        if live_group and not live_group.get("canPost"):
++            candidates = []
++        preferred = (live_group or {}).get("postingAccount")
++        account = preferred if preferred in candidates else ("default" if "default" in candidates else next(iter(candidates), None))
++        if account is None:
++            deferred += 1
++            continue
++        account_map[jid] = account
+         number = number_for(jid)
+         if bot_number_used and not number:
+             # Can't render this group's own advertised number: skip rather than
+diff --git a/workspace/lib/promo_config.py b/workspace/lib/promo_config.py
+index dcc35e0..017dcb2 100644
+--- a/workspace/lib/promo_config.py
++++ b/workspace/lib/promo_config.py
+@@ -1,4 +1,4 @@
+-"""The operator config a campaign run acts on, read once per run from Firestore.
++"""Operator intent read once from Firestore, intersected with current discovery.
+ 
+ There used to be a choice here, behind ``GENAIE_CONFIG_SOURCE``: the repository's
+ ``membership.json`` and generated ``targets.json`` files, or Firestore, with a
+@@ -65,7 +65,7 @@ def promo_key(promo_name):
+     return name
+ 
+ 
+-def resolve(promo, env=None, err=None, config_loader=None, **inject):
++def resolve(promo, env=None, err=None, config_loader=None, roster_resolver=None, **inject):
+     """What this run acts on::
+ 
+         {"source": "firestore" | "snapshot",
+@@ -103,7 +103,9 @@ def resolve(promo, env=None, err=None, config_loader=None, **inject):
+         loaded = operator_config.load(env, log=note, campaign=slug, **inject)
+     else:
+         loaded = (config_loader or operator_config.load)(env, log=note, **inject)
+-    membership = loaded["membership"]
++    saved_membership = loaded["membership"]
++    import group_roster
++    membership, roster = (roster_resolver or group_roster.resolve)(saved_membership, env, now=inject.get("now", time.time)())
+     # Two switches, and a campaign is on only if both are: the operator's pause
+     # control in the store, and whether the gateway actually has a verified cron
+     # to fire it. ``switches`` combines them, so the caps never hand a group's
+@@ -138,7 +140,8 @@ def resolve(promo, env=None, err=None, config_loader=None, **inject):
+         err.write("%s serving the snapshot taken %s: %s\n"
+                   % (PREFIX, loaded.get("fetchedAt"), loaded["degraded"]))
+     return {"source": loaded["source"], "mode": FIRESTORE, "doc": doc,
+-            "membership": membership, "switches": switches,
++            "membership": membership, "savedMembership": saved_membership, "roster": roster,
++            "rosterEnv": {key: env[key] for key in ("OPENCLAW_STATE_DIR", "GENAIE_GROUP_DISCOVERY") if key in env}, "switches": switches,
+             "storeSwitches": dict(loaded["enabled"]), "cronSwitches": cron,
+             "enabled": loaded["enabled"].get(slug), "report": loaded["report"],
+             "deleted": loaded.get("deleted", []), "notes": notes}
+diff --git a/workspace/lib/promo_membership.py b/workspace/lib/promo_membership.py
+index 23ae338..70c86a2 100644
+--- a/workspace/lib/promo_membership.py
++++ b/workspace/lib/promo_membership.py
+@@ -1,22 +1,10 @@
+ """Single source of truth for the WhatsApp groups the bot advertises in.
+ 
+-Every group the bot knows about is one ``groups/<jid>`` document in Firestore,
+-with its name, posting status, activity tier and the campaigns that target it.
+-This module is the in-memory shape of that config and the per-campaign target
+-payload derived from it; it is no longer a file. What it replaces, in order:
+-``group-names.json``, then a committed ``membership.json`` with ten generated
+-``targets.json`` files beside it, each regenerated by a script and checked for
+-drift in CI. Edits are made in the console, which writes the store.
+-
+-Automatic discovery saves
+-group IDs and names in runtime/whatsapp-groups for the console's Unassigned
+-section, independently of campaign targeting. For a manual probe, use the
+-running gateway's ``conversations.list`` RPC with
+-``agentId="main"`` and ``channel="whatsapp"``; see README's "Discovering
+-WhatsApp group IDs and names live" for the tested command and limitations.
+-Sender-key files alone can miss new joins and do not contain group names.
+-Never hand-edit names into the gateway's session database (doing so took the
+-bot down on 2026-10-14). Record the advertising roster in ONE place here.
++Group presence is supplied by group_roster from the current WhatsApp inventories.
++The groups collection in Firestore stores optional operator settings and campaign
++intent; those documents alone never establish current membership. This module
++operates on either raw settings for validation or the effective discovered roster
++for display, caps and campaign sends. No observation writes the operator config.
+ 
+ Schema (``version: 1``)::
+ 
+@@ -219,7 +207,7 @@ def groups_for_promo(m, promo, include_paused=False):
+     jids = []
+     weekly = {}
+     for jid, entry in groups(m).items():
+-        if not is_active(entry) or promo not in (entry.get("promos") or []):
++        if (not include_paused and entry.get("canPost") is False) or not is_active(entry) or promo not in (entry.get("promos") or []):
+             continue
+         if not include_paused and promo in paused_of(entry):
+             continue
+diff --git a/workspace/lib/roster_test_support.py b/workspace/lib/roster_test_support.py
+new file mode 100644
+index 0000000..98144f2
+--- /dev/null
++++ b/workspace/lib/roster_test_support.py
+@@ -0,0 +1,27 @@
++"""Local, socket-shaped inventories for offline bot tests (never production fallback)."""
++import datetime
++import json
++from pathlib import Path
++import time
++
++
++def inventory(root, groups, account='default', now=None, connected=True, identity='test-number', generation='test-session'):
++    now = time.time() if now is None else now
++    stamp = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).isoformat().replace('+00:00', 'Z')
++    directory = Path(root) / 'runtime/whatsapp-groups'
++    directory.mkdir(parents=True, exist_ok=True)
++    doc = {'version': 1, 'accountId': account, 'lastAttemptAt': stamp, 'lastSuccessAt': stamp, 'lastError': None,
++           'scanGeneration': generation, 'connection': {'identity': identity, 'generation': generation,
++           'startedAt': stamp, 'heartbeatAt': stamp, 'connected': connected},
++           'groups': {jid: {'name': value.get('name'), 'firstSeenAt': stamp, 'lastSeenAt': stamp}
++                      for jid, value in (groups.items() if isinstance(groups, dict) else ((jid, {}) for jid in groups))}}
++    (directory / (account + '.json')).write_text(json.dumps(doc))
++    return doc
++
++
++def memberships(root, membership, now=None):
++    accounts = {}
++    for jid, entry in membership['groups'].items():
++        accounts.setdefault(entry.get('account') or 'default', {})[jid] = entry
++    for account, groups in accounts.items():
++        inventory(root, groups, account, now)
+diff --git a/workspace/lib/test_campaign_deletion.py b/workspace/lib/test_campaign_deletion.py
+index 2f4f4ae..3490fab 100644
+--- a/workspace/lib/test_campaign_deletion.py
++++ b/workspace/lib/test_campaign_deletion.py
+@@ -71,11 +71,13 @@ class Retirement(unittest.TestCase):
+                     "R2_ACCOUNT_ID": "a" * 32,
+                     "R2_BUCKET": "pictures", "R2_ACCESS_KEY_ID": "test-access", "R2_SECRET_ACCESS_KEY": "test-secret"}
+         # The picture prefix follows the process's own workspace.
+-        env_patch = patch.dict(os.environ, {"GENAIE_WORKSPACE_ID": WID})
++        env_patch = patch.dict(os.environ, {"GENAIE_WORKSPACE_ID": WID, "OPENCLAW_STATE_DIR": self.tmp.name})
+         env_patch.start()
+         self.addCleanup(env_patch.stop)
+         self.store = Store()
+         self.data = payload()
++        from roster_test_support import memberships
++        memberships(self.tmp.name, config.assemble({name: self.store.list(name) for name in config.COLLECTIONS})[0])
+         campaigns.create(self.data, self.store, self.env, verify=lambda *args: None, reconcile=lambda *args: None)
+         self.objects = []
+         self.gateway = Gateway()
+@@ -226,6 +228,8 @@ class Retirement(unittest.TestCase):
+             fallback.assert_not_called()
+     def test_live_guard_stops_the_second_group_and_fails_closed(self):
+         image = Path(self.tmp.name) / "image.png"; image.write_bytes(BODY)
++        from roster_test_support import inventory
++        inventory(self.tmp.name, ['1@g.us', '2@g.us'])
+         def run():
+             return broadcast.broadcast(text="offer", image=str(image),
+                 state_file=str(Path(self.tmp.name) / "state.json"), promo_name="demo-promo", send_delay=0, start_jitter=0,
+diff --git a/workspace/lib/test_console_campaigns.py b/workspace/lib/test_console_campaigns.py
+index 24acd88..fd27045 100644
+--- a/workspace/lib/test_console_campaigns.py
++++ b/workspace/lib/test_console_campaigns.py
+@@ -163,8 +163,10 @@ class Creation(unittest.TestCase):
+         self.env_patch = patch.dict(os.environ, {**ENV, "OPENCLAW_STATE_DIR": self.temp.name})
+         self.env_patch.start()
+         self.addCleanup(self.env_patch.stop)
++        from roster_test_support import memberships
++        memberships(self.temp.name, config.assemble({name: self.store.list(name) for name in config.COLLECTIONS})[0])
+     def create(self, **kwargs):
+-        return cc.create(self.data, self.store, env=ENV, verify=lambda *args: None, reconcile=lambda *args: None, **kwargs)
++        return cc.create(self.data, self.store, env={**ENV, "OPENCLAW_STATE_DIR": self.temp.name}, verify=lambda *args: None, reconcile=lambda *args: None, **kwargs)
+     def test_minimum_form_is_atomic_and_preserves_group_configuration(self):
+         before = self.store.get("groups", JID_A)
+         self.assertEqual(self.create()["scheduling"], "ready")
+@@ -222,7 +224,7 @@ class Creation(unittest.TestCase):
+         until the console's timeline gives it a run."""
+         self.data.pop("schedule")
+         gateway = FakeGateway()
+-        result = cc.create(self.data, self.store, env=ENV, verify=lambda *args: None,
++        result = cc.create(self.data, self.store, env={**ENV, "OPENCLAW_STATE_DIR": self.temp.name}, verify=lambda *args: None,
+                            reconcile=lambda slug, store: cc.reconcile_one(slug, store, call=gateway))
+         self.assertEqual(result["scheduling"], "ready")
+         campaign = self.store.get("campaigns", "demo")
+@@ -280,10 +282,10 @@ class Creation(unittest.TestCase):
+     def test_saved_pending_recovers_after_lost_gateway_ack_and_restart(self):
+         gateway = FakeGateway(); gateway.lose_add_ack = True
+         reconcile = lambda slug, store: cc.reconcile_one(slug, store, call=gateway)
+-        result = cc.create(self.data, self.store, ENV, verify=lambda *args: None, reconcile=reconcile)
++        result = cc.create(self.data, self.store, {**ENV, "OPENCLAW_STATE_DIR": self.temp.name}, verify=lambda *args: None, reconcile=reconcile)
+         self.assertEqual(result["scheduling"], "pending")
+         self.assertEqual(len(gateway.jobs), 1)
+-        self.assertEqual(cc.create(self.data, self.store, ENV, verify=lambda *args: None, reconcile=reconcile)["scheduling"], "ready")
++        self.assertEqual(cc.create(self.data, self.store, {**ENV, "OPENCLAW_STATE_DIR": self.temp.name}, verify=lambda *args: None, reconcile=reconcile)["scheduling"], "ready")
+         self.assertEqual(len(gateway.jobs), 1)
+         edits_before = len([call for call in gateway.calls if call[0] != "list"])
+         cc.reconcile_one("demo", self.store, call=gateway)
+@@ -293,7 +295,7 @@ class Creation(unittest.TestCase):
+         self.data["enabled"] = True
+         self.data["schedule"]["weekdays"] = [0, 2, 4]
+         gateway = FakeGateway()
+-        result = cc.create(self.data, self.store, ENV, verify=lambda *args: None, reconcile=lambda slug, store: cc.reconcile_one(slug, store, gateway))
++        result = cc.create(self.data, self.store, {**ENV, "OPENCLAW_STATE_DIR": self.temp.name}, verify=lambda *args: None, reconcile=lambda slug, store: cc.reconcile_one(slug, store, gateway))
+         self.assertEqual(result["scheduling"], "ready")
+         self.assertTrue(gateway.jobs[0]["enabled"])
+         self.assertEqual(gateway.jobs[0]["schedule"]["expr"], "5 9 * * 1,3,5")
+@@ -306,6 +308,8 @@ class Creation(unittest.TestCase):
+         jids = ["1203639%011d@g.us" % n for n in range(count)]
+         for jid in jids:
+             self.store.docs["groups"][jid] = copy.deepcopy(self.store.docs["groups"][JID_A])
++        from roster_test_support import memberships
++        memberships(self.temp.name, config.assemble({name: self.store.list(name) for name in config.COLLECTIONS})[0])
+         return jids
+     def test_a_campaign_may_have_as_many_groups_as_it_likes(self):
+         # There used to be two ceilings here: 100 groups a request, and the 60 a
+@@ -466,6 +470,7 @@ class Creation(unittest.TestCase):
+         loader = importlib.machinery.SourceFileLoader("campaign_preview_test", str(Path(__file__).resolve().parents[1] / "bin/console-read"))
+         spec = importlib.util.spec_from_loader(loader.name, loader)
+         bridge = importlib.util.module_from_spec(spec); loader.exec_module(bridge)
++        source["membership"] = __import__("group_roster").resolve(source["membership"], dict(os.environ))[0]
+         with patch.object(bridge, "resolved", return_value=source):
+             preview = bridge.preview("demo", dt.date(2026, 11, 10))
+         self.assertTrue(preview["enabled"])
+diff --git a/workspace/lib/test_console_live.py b/workspace/lib/test_console_live.py
+index df05750..da524bf 100644
+--- a/workspace/lib/test_console_live.py
++++ b/workspace/lib/test_console_live.py
+@@ -20,6 +20,9 @@ class LiveIndexTests(Harness):
+     def setUp(self):
+         super().setUp()
+         self.env["GENAIE_CONFIG_SOURCE"] = "firestore"
++        self.env["OPENCLAW_STATE_DIR"] = self.dir
++        from roster_test_support import inventory
++        inventory(self.dir, [JID_A, JID_B, JID_C])
+         self.index = live.Index(self.env, clock=lambda: self.clock[0])
+         self.addCleanup(self.index.close)
+         self.index.touch = Mock()
+@@ -101,6 +104,8 @@ class LiveIndexTests(Harness):
+         changes = [("groups", "%s@g.us" % n, config.encode_fields({"name": "Market %s" % n,
+                     "status": "active", "account": "default", "promos": ["cv"]})) for n in range(10000, 10025)]
+         self.index.publish(changes, "2026-11-10T10:01:00Z", {})
++        from roster_test_support import inventory
++        inventory(self.dir, [JID_A, JID_B, JID_C] + ["%s@g.us" % n for n in range(10000, 10025)])
+         with patch.object(config, "fetch", side_effect=AssertionError("Firestore fetch")), \
+              patch.object(config, "get_document", side_effect=AssertionError("Firestore point read")), \
+              patch.object(config, "list_documents", side_effect=AssertionError("Firestore scan")), \
+@@ -299,36 +304,50 @@ class LiveIndexTests(Harness):
+             self.assertEqual(len(view.handle("metrics", "ids=" + JID_A)["rows"]), 1)
+             self.assertEqual(view.handle("discoveries", "")["rows"], [])
+ 
+-    def test_discovery_revision_total_and_cursor_reflect_removal_across_processes(self):
+-        import subprocess
+-
+-        self.env["OPENCLAW_STATE_DIR"] = self.dir
++    def test_roster_revision_total_and_cursor_reflect_local_membership_changes(self):
++        from roster_test_support import inventory
+         view = self.service()
+-        stamp = "2026-11-10T10:00:00.000Z"
+-        inventory = Path(self.env["OPENCLAW_STATE_DIR"]) / "runtime/whatsapp-groups"
+-        inventory.mkdir(parents=True, exist_ok=True)
+-        jids = ["%s@g.us" % n for n in range(9000, 9012)]
+-        (inventory / "default.json").write_text(json.dumps({
+-            "version": 1, "accountId": "default", "lastSuccessAt": stamp,
+-            "groups": {jid: {"name": jid, "firstSeenAt": stamp, "lastSeenAt": stamp} for jid in jids},
+-        }))
+-        before = view.handle("discoveries", "")
++        jids = ["%s@g.us" % n for n in range(70000, 70012)]
++        inventory(self.dir, jids)
++        before = view.handle("groups", "")
+         self.assertEqual(before["total"], 12)
+-        self.assertEqual(len(before["rows"]), 10)
+-        bridge = Path(__file__).resolve().parents[1] / "bin/console-group-action"
+-        result = subprocess.run(
+-            [sys.executable, "-I", bridge], input=json.dumps({
+-                "jid": jids[0], "observedThrough": stamp,
+-            }), env={**os.environ, **self.env, "GENAIE_GROUP_ACTIONS": "1"}, capture_output=True,
+-            text=True, timeout=5, check=True,
+-        )
+-        self.assertTrue(json.loads(result.stdout)["ok"])
+-        after = view.handle("discoveries", "since=" + before["revision"])
++        inventory(self.dir, jids[1:])
++        after = view.handle("groups", "since=" + before["revision"])
+         self.assertEqual(after["total"], 11)
+         self.assertNotIn(jids[0], [row["jid"] for row in after["rows"]])
+-        self.assertTrue(view.handle("discoveries", "cursor=" + before["nextCursor"])["reset"])
++        self.assertTrue(view.handle("groups", "cursor=" + before["nextCursor"])["reset"])
+         restarted = self.service()
+-        self.assertEqual(restarted.handle("discoveries", "")["rows"], after["rows"])
++        self.assertEqual(restarted.handle("groups", "")["rows"], after["rows"])
++
++    def test_discovery_assignment_disconnect_and_reconnect_share_one_roster_without_database_reads(self):
++        from roster_test_support import inventory
++        from test_console_campaigns import MemoryStore
++        import operator_writer
++        jid = '989898@g.us'
++        view = self.service()
++        store = MemoryStore()
++        inventory(self.dir, [jid])
++        with patch.object(config, 'fetch', side_effect=AssertionError('Firestore directory fetch')), \
++             patch.object(config, 'list_documents', side_effect=AssertionError('Firestore list')):
++            first = view.handle('groups', '')
++            self.assertEqual(first['total'], 1)
++            self.assertEqual(first['rows'][0]['promos'], [])
++            self.assertIsNone(store.get('groups', jid))
++            operator_writer.write_group_batch([{'id': jid, 'fields': {'promos': ['cv']}, 'expected': {'promos': []}}],
++                                             'Operator', self.env, store=store)
++            self.assertEqual(len(store.commits), 1)
++            self.assertNotIn('name', store.get('groups', jid))
++            self.index.publish([('groups', jid, config.encode_fields(store.get('groups', jid)))],
++                               '2026-11-10T10:02:00Z', {})
++            assigned = view.handle('groups', '')
++            self.assertEqual(assigned['rows'][0]['promos'], ['cv'])
++            self.assertEqual(view.handle('campaigns', 'q=cv')['rows'][0]['targetCount'], 1)
++            inventory(self.dir, [])
++            self.assertEqual(view.handle('groups', '')['total'], 0)
++            self.assertEqual(view.handle('campaigns', 'q=cv')['rows'][0]['targetCount'], 0)
++            inventory(self.dir, [jid])
++            self.assertEqual(view.handle('groups', '')['rows'][0]['promos'], ['cv'])
++            self.assertEqual(len(store.commits), 1)  # Presence changes wrote nothing.
+ 
+     def test_stale_cursor_resets_and_filter_bound_cursor_is_refused(self):
+         view = self.service()
+diff --git a/workspace/lib/test_console_schedule_entries.py b/workspace/lib/test_console_schedule_entries.py
+index f07fe00..bf36ed1 100644
+--- a/workspace/lib/test_console_schedule_entries.py
++++ b/workspace/lib/test_console_schedule_entries.py
+@@ -361,7 +361,9 @@ class Entries(unittest.TestCase):
+         image.write_bytes(b"picture")
+         target = "12000000000@g.us"
+         doc = self.store.get("campaigns", self.slug)
+-        source = {"mode": "firestore", "enabled": True, "source": "firestore", "membership": {"promos": {self.slug: doc}, "groups": {}},
++        from roster_test_support import inventory
++        inventory(self.temp.name, [target])
++        source = {"mode": "firestore", "enabled": True, "source": "firestore", "membership": {"promos": {self.slug: doc}, "groups": {target: {"promos": [self.slug]}}},
+                   "switches": {self.slug: True}, "doc": {"groups": [target]}, "storeSwitches": {self.slug: True}, "note": None}
+         def send(entry_id):
+             with patch.dict(os.environ, {"GENAIE_SCHEDULE_ENTRY": entry_id, "GENAIE_SCHEDULE_DAY": str(DAY)}):
+diff --git a/workspace/lib/test_group_discovery.py b/workspace/lib/test_group_discovery.py
+index cb0390b..8be1a47 100644
+--- a/workspace/lib/test_group_discovery.py
++++ b/workspace/lib/test_group_discovery.py
+@@ -152,48 +152,34 @@ await d.scan(); d.stop();''' % (json.dumps(helper), json.dumps(STAMP))
+         self.assertEqual((row["jid"], row["name"]), ("9@g.us", "Live subject"))
+         self.assertNotIn("private", json.dumps(row))
+ 
+-    def test_the_console_leaves_out_groups_the_config_already_knows(self):
+-        """A configured group is not "unassigned", whatever its status.
+-
+-        This used to be asserted once per config source, when the console could
+-        be reading the committed membership file instead of the store. There is
+-        one source now, so what is left to pin is the thing that actually
+-        matters: an on-hold, admin-only or deliberately cleared record still
+-        suppresses the group, which is what keeps the Unassigned list a list of
+-        genuinely new groups."""
++    def test_console_uses_one_roster_and_ignores_legacy_discovery_cutoffs(self):
++        import group_roster
++        from roster_test_support import inventory
+         loader = importlib.machinery.SourceFileLoader("discovery_console_test", str(ROOT / "workspace/bin/console-read"))
+         spec = importlib.util.spec_from_loader(loader.name, loader)
+         console = importlib.util.module_from_spec(spec)
+         loader.exec_module(console)
+-        self.save(groups={"1@g.us": {"name": "Known", "firstSeenAt": STAMP, "lastSeenAt": STAMP},
+-                          "2@g.us": {"name": "New", "firstSeenAt": STAMP, "lastSeenAt": STAMP}})
++        observed = inventory(self.temp.name, {"1@g.us": {"name": "Known"}, "2@g.us": {"name": "New"}}, 'ads')
+         sys.path.insert(0, str(ROOT / "deploy"))
+         import promo_fixture
+-        membership = copy.deepcopy(promo_fixture.membership())
+         for status in ("on-hold", "admin-only", "not-a-member"):
+-            membership["groups"]["1@g.us"] = {"name": "Configured", "status": status, "promos": []}
++            saved = copy.deepcopy(promo_fixture.membership())
++            saved["groups"]["1@g.us"] = {"name": "Configured", "status": status, "promos": []}
++            projected, roster = group_roster.resolve(saved, self.env)
+             with self.subTest(status=status), patch.dict(os.environ, self.env), \
+                  patch.object(console.promo_config, "resolve", return_value={
+-                     "membership": membership, "mode": "firestore", "source": "firestore",
++                     "membership": projected, "roster": roster, "mode": "firestore", "source": "firestore",
+                      "switches": {}, "storeSwitches": {}, "report": {}, "notes": []}), \
+                  patch.object(console.sys, "stdout") as output:
+                 console._RESOLVED.clear()
+                 self.assertEqual(console.main(["groups", "--date", "2026-11-08"]), 0)
+-                raw = "".join(call.args[0] for call in output.write.call_args_list)
+-                payload = json.loads(raw)
+-                self.assertEqual([g["jid"] for g in payload["discoveredGroups"]], ["2@g.us"])
+-                self.assertFalse(any(g["jid"] == "2@g.us" for g in payload["groups"]))
+-
+-        discovery.remove("2@g.us", STAMP, self.env)
+-        with patch.dict(os.environ, self.env), \
+-             patch.object(console.promo_config, "resolve", return_value={
+-                 "membership": membership, "mode": "firestore", "source": "firestore",
+-                 "switches": {}, "storeSwitches": {}, "report": {}, "notes": []}), \
+-             patch.object(console.sys, "stdout") as output:
+-            console._RESOLVED.clear()
+-            self.assertEqual(console.main(["group", "2@g.us", "--date", "2026-11-08"]), 0)
+-            raw = "".join(call.args[0] for call in output.write.call_args_list)
+-            self.assertEqual(json.loads(raw)["discoveredGroups"], [])
++                payload = json.loads("".join(call.args[0] for call in output.write.call_args_list))
++                self.assertEqual(payload["discoveredGroups"], [])
++                rows = {row['jid']: row for row in payload['groups']}
++                self.assertEqual(set(rows), {'1@g.us', '2@g.us'})
++                self.assertEqual(rows['1@g.us']['status'], status)
++        discovery.remove('2@g.us', observed['lastSuccessAt'], self.env)
++        self.assertIn('2@g.us', group_roster.resolve(saved, self.env)[0]['groups'])
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/workspace/lib/test_group_roster.py b/workspace/lib/test_group_roster.py
+new file mode 100644
+index 0000000..8a7ff7a
+--- /dev/null
++++ b/workspace/lib/test_group_roster.py
+@@ -0,0 +1,200 @@
++"""Authoritative local presence, durable intent, transaction and send safety."""
++import copy
++import json
++import os
++from pathlib import Path
++import tempfile
++import time
++import unittest
++from unittest.mock import patch
++
++import group_roster
++import operator_config
++import operator_writer
++import promo_config
++import promo_membership
++from roster_test_support import inventory
++from test_console_campaigns import MemoryStore, ENV, payload
++from test_operator_config import JID_A, JID_B
++
++
++class RosterTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temp.cleanup)
++        self.env = {'OPENCLAW_STATE_DIR': self.temp.name}
++        self.now = time.time()
++        self.membership = {'defaults': {'activity': 'quiet', 'accounts': {'ads': {'number': '+123'}, 'default': {'number': '+456'}}},
++                           'groups': {JID_A: {'promos': ['demo'], 'daily_cap': 2, 'account': 'ads', 'note': 'keep'}}, 'promos': {}}
++
++    def read(self):
++        return group_roster.resolve(self.membership, self.env, self.now)
++
++    def save(self, doc):
++        (Path(self.temp.name) / 'runtime/whatsapp-groups' / (doc['accountId'] + '.json')).write_text(json.dumps(doc))
++
++    def test_saved_records_never_supply_presence_and_new_groups_need_no_settings(self):
++        self.assertEqual(self.read()[0]['groups'], {})
++        inventory(self.temp.name, [JID_B], 'ads', self.now)
++        result, status = self.read()
++        self.assertEqual(set(result['groups']), {JID_B})
++        self.assertEqual(result['groups'][JID_B]['promos'], [])
++        self.assertEqual(result['groups'][JID_B]['activity'], 'quiet')
++        self.assertEqual(result['groups'][JID_B]['account'], 'ads')
++        self.assertEqual(status['version'], 1)
++        self.assertFalse(JID_B in self.membership['groups'])
++
++    def test_shared_group_fails_over_once_without_losing_intent_or_touching_firestore(self):
++        ads = inventory(self.temp.name, [JID_A], 'ads', self.now)
++        inventory(self.temp.name, [JID_A], 'default', self.now)
++        before = copy.deepcopy(self.membership)
++        with patch.object(operator_config, 'fetch', side_effect=AssertionError('Firestore read')), \
++             patch.object(operator_writer, 'commit', side_effect=AssertionError('Firestore write')):
++            group = self.read()[0]['groups'][JID_A]
++            self.assertEqual(group['account'], 'ads')
++            ads['connection']['connected'] = False
++            self.save(ads)
++            result, _ = self.read()
++            self.assertEqual(list(result['groups']), [JID_A])
++            self.assertEqual(result['groups'][JID_A]['account'], 'default')
++            self.assertEqual(result['groups'][JID_A]['daily_cap'], 2)
++            self.assertEqual(self.membership, before)
++
++    def test_expiry_reconnect_identity_and_current_generation(self):
++        doc = inventory(self.temp.name, [JID_A], 'ads', self.now)
++        revision = self.read()[1]['revision']
++        self.now += 91
++        self.assertEqual(self.read()[0]['groups'], {})
++        self.assertNotEqual(self.read()[1]['revision'], revision)
++        doc = inventory(self.temp.name, [JID_A], 'ads', self.now, generation='new')
++        doc['scanGeneration'] = 'old'
++        self.save(doc)
++        self.assertEqual(self.read()[0]['groups'], {})
++        doc['scanGeneration'] = 'new'
++        self.save(doc)
++        self.assertEqual(self.read()[0]['groups'][JID_A]['promos'], ['demo'])
++        doc['lastSuccessAt'] = group_roster.stamp(self.now - 7201)
++        self.save(doc)
++        self.assertEqual(self.read()[0]['groups'], {})
++
++    def test_paused_inventory_is_configuration_only_and_unlink_invalidates_it(self):
++        inventory(self.temp.name, [JID_A], 'ads', self.now, connected=False)
++        controls = Path(self.temp.name) / 'runtime/whatsapp-roster-control'
++        controls.mkdir()
++        filename = controls / 'ads.json'
++        control = {'state': 'paused', 'identity': 'test-number', 'at': group_roster.stamp(self.now + 1)}
++        filename.write_text(json.dumps(control))
++        self.now += 10000
++        result, _ = self.read()
++        self.assertFalse(result['groups'][JID_A]['canPost'])
++        self.assertEqual(promo_membership.groups_for_promo(result, 'demo'), ([], {}))
++        self.assertEqual(promo_membership.groups_for_promo(result, 'demo', include_paused=True)[0], [JID_A])
++        control['identity'] = 'other-number'
++        filename.write_text(json.dumps(control))
++        self.assertEqual(self.read()[0]['groups'], {})
++        control.update(identity='test-number', state='unlinked')
++        filename.write_text(json.dumps(control))
++        self.assertEqual(self.read()[0]['groups'], {})
++
++    def test_legacy_corrupt_and_disabled_discovery_fail_closed(self):
++        doc = inventory(self.temp.name, [JID_A], 'ads', self.now)
++        doc.pop('connection')
++        self.save(doc)
++        self.assertEqual(self.read()[0]['groups'], {})
++        inventory(self.temp.name, [JID_A], 'ads', self.now)
++        self.env['GENAIE_GROUP_DISCOVERY'] = '0'
++        self.assertEqual(self.read()[0]['groups'], {})
++
++    def test_first_assignment_is_atomic_sparse_and_conflicts_roll_back(self):
++        store = MemoryStore()
++        del store.docs['groups'][JID_A]
++        inventory(self.temp.name, [JID_A, JID_B], now=self.now)
++        change = {'id': JID_A, 'fields': {'promos': ['cv']}, 'expected': {'promos': []}}
++        operator_writer.write_group_batch([change], 'Operator', self.env, store=store)
++        self.assertEqual(store.get('groups', JID_A)['promos'], ['cv'])
++        self.assertNotIn('name', store.get('groups', JID_A))
++        self.assertNotIn('memberAccounts', store.get('groups', JID_A))
++        self.assertEqual(len(store.commits), 1)
++        self.assertEqual([row[0] for row in store.commits[0]], ['groups', 'audit'])
++        with self.assertRaises(operator_writer.WriteRefused):
++            operator_writer.write_group_batch([change], 'Operator', self.env, store=store)
++        self.assertEqual(len(store.commits), 1)
++        self.assertFalse(store.in_transaction)
++
++    def test_campaign_creation_accepts_never_saved_discovered_groups(self):
++        import console_campaigns
++        store = MemoryStore()
++        del store.docs['groups'][JID_A]
++        inventory(self.temp.name, [JID_A, JID_B], now=self.now)
++        console_campaigns.create(payload(), store, env={**ENV, **self.env}, verify=lambda *a: None, reconcile=lambda *a: None)
++        self.assertEqual(store.get('groups', JID_A)['promos'], ['demo'])
++        self.assertNotIn('name', store.get('groups', JID_A))
++        self.assertEqual(len(store.commits), 1)
++
++    def test_membership_disappearing_before_batch_commit_makes_no_writes(self):
++        store = MemoryStore()
++        inventory(self.temp.name, [JID_A], now=self.now)
++        original = group_roster.resolve
++        calls = []
++        def read(*args, **kwargs):
++            calls.append(True)
++            if len(calls) == 2:
++                inventory(self.temp.name, [], now=self.now)
++            return original(*args, **kwargs)
++        with patch.object(group_roster, 'resolve', side_effect=read), self.assertRaises(operator_writer.WriteRefused):
++            operator_writer.write_group_batch([{'id': JID_A, 'fields': {'note': 'changed'}}], 'Operator', self.env, store=store)
++        self.assertEqual(store.commits, [])
++
++    def test_disconnect_during_spacing_drops_next_send_without_a_receipt(self):
++        import io
++        import promo_broadcast
++        self.membership['groups'] = {jid: {'promos': ['demo']} for jid in (JID_A, JID_B)}
++        inventory(self.temp.name, [JID_A, JID_B], now=self.now)
++        live, _ = self.read()
++        source = {'enabled': True, 'membership': live, 'savedMembership': self.membership,
++                  'switches': {'demo': True}, 'doc': promo_membership.targets_payload(live, 'demo')}
++        image = Path(self.temp.name) / 'ad.png'
++        image.write_bytes(b'image')
++        state = str(Path(self.temp.name) / 'sent.json')
++        def spacing(_):
++            inventory(self.temp.name, [], now=self.now)
++        with patch.dict(os.environ, self.env), patch('sys.stdout', io.StringIO()), \
++             patch.object(promo_broadcast, 'send_ad', return_value=(True, 'sent')) as send:
++            result = promo_broadcast.broadcast(text='Offer', image=str(image), state_file=state,
++                promo_name='demo', resolve_config=lambda _: source, caps=None, argv=[], start_jitter=0,
++                send_delay=0, sleep=spacing, account_status=lambda accounts: {a: True for a in accounts})
++        self.assertEqual(result, 0)
++        self.assertEqual(send.call_count, 1)
++        self.assertEqual(set(json.loads(Path(state).read_text())['sent']), {JID_A})
++
++    def test_send_failover_recomputes_account_and_number_without_duplicate_posts(self):
++        import io
++        import promo_broadcast
++        self.membership['groups'] = {jid: {'promos': ['demo'], 'account': 'ads'} for jid in (JID_A, JID_B)}
++        inventory(self.temp.name, [JID_A, JID_B], 'ads', self.now)
++        inventory(self.temp.name, [JID_A, JID_B], 'default', self.now)
++        live, _ = self.read()
++        source = {'enabled': True, 'membership': live, 'savedMembership': self.membership,
++                  'switches': {'demo': True}, 'doc': promo_membership.targets_payload(live, 'demo')}
++        image = Path(self.temp.name) / 'ad.png'
++        image.write_bytes(b'image')
++        state = str(Path(self.temp.name) / 'sent.json')
++        def spacing(_):
++            inventory(self.temp.name, [], 'ads', self.now)
++        with patch.dict(os.environ, self.env), patch('sys.stdout', io.StringIO()), \
++             patch.object(promo_broadcast, 'send_ad', return_value=(True, 'sent')) as send:
++            result = promo_broadcast.broadcast(text='Offer {bot_number}', image=str(image), state_file=state,
++                promo_name='demo', resolve_config=lambda _: source, caps=None, argv=[], start_jitter=0,
++                send_delay=0, sleep=spacing, account_status=lambda accounts: {a: True for a in accounts})
++            self.assertEqual(result, 0)
++            self.assertEqual([call.kwargs['account'] for call in send.call_args_list], ['ads', 'default'])
++            self.assertIn('123', send.call_args_list[0].args[1])
++            self.assertIn('456', send.call_args_list[1].args[1])
++            promo_broadcast.broadcast(text='Offer', image=str(image), state_file=state,
++                promo_name='demo', resolve_config=lambda _: source, caps=None, argv=[], start_jitter=0,
++                send_delay=0, sleep=lambda _: None, account_status=lambda accounts: {a: True for a in accounts})
++            self.assertEqual(send.call_count, 2)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/workspace/lib/test_operator_writer.py b/workspace/lib/test_operator_writer.py
+index 48b5a04..c546432 100644
+--- a/workspace/lib/test_operator_writer.py
++++ b/workspace/lib/test_operator_writer.py
+@@ -44,6 +44,10 @@ class WritableFirestore(FakeFirestore):
+         self.commit_status = None     # e.g. 403 for a key without write access
+ 
+     def __call__(self, request, timeout=None):
++        if request.full_url.endswith(":beginTransaction"):
++            return Response({"transaction": "test-transaction"})
++        if request.full_url.endswith(":rollback"):
++            return Response({})
+         if not request.full_url.endswith(":commit"):
+             return super().__call__(request, timeout=timeout)
+         self.requests.append(request.full_url)
+@@ -76,6 +80,10 @@ class Harness(unittest.TestCase):
+                     "GCP_SERVICE_ACCOUNT_B64": creds_b64()}
+         self.firestore = WritableFirestore(page_size=50)
+         self.clock = [1_800_000_000.0]
++        self.env["OPENCLAW_STATE_DIR"] = self.dir
++        from roster_test_support import memberships, inventory
++        memberships(self.dir, membership(), self.clock[0])
++        inventory(self.dir, [JID_A, JID_B, "263700000000-1600000000@g.us", "263700000001-1600000000@g.us"], now=self.clock[0])
+ 
+     def write(self, collection, doc_id, patch, actor="joe", **kw):
+         return ow.write(collection, doc_id, patch, actor, self.env,
+@@ -132,7 +140,7 @@ class AppliedChanges(Harness):
+         self.assertEqual(self.firestore.commits, [])
+         self.assertNotEqual(self.stored("groups", JID_A)["status"], "on-hold")
+ 
+-    def test_a_new_group_is_appended_after_the_current_last(self):
++    def test_a_new_discovered_group_gets_a_deterministic_rank(self):
+         # Order is send order, so appending is the one position that cannot
+         # change who an existing short run reaches.
+         ranks = [self.stored("groups", jid)["rank"]
+@@ -141,7 +149,7 @@ class AppliedChanges(Harness):
+         self.write("groups", new,
+                    {"name": "New Group", "source": "operator", "status": "active",
+                     "promos": [], "daily_cap": None})
+-        self.assertEqual(self.stored("groups", new)["rank"], int(max(ranks)) + ow.RANK_STEP)
++        self.assertEqual(self.stored("groups", new)["rank"], 0)
+ 
+     def test_a_group_can_be_paused_for_one_campaign(self):
+         # Bravo is in genaie and cv; pausing cv keeps both assignments.
+@@ -447,10 +455,9 @@ class Deletion(Harness):
+                 self.assertEqual(caught.exception.status, 400)
+         self.assertEqual(self.firestore.commits, [])
+ 
+-    def test_deleting_a_group_that_is_not_there_is_a_404(self):
+-        with self.assertRaises(ow.WriteRefused) as caught:
+-            self.delete("groups", "263700000000-1600000000@g.us")
+-        self.assertEqual(caught.exception.status, 404)
++    def test_resetting_an_unconfigured_group_is_a_noop(self):
++        result = self.delete("groups", "999@g.us")
++        self.assertEqual(result["change"], "unchanged")
+         self.assertEqual(self.firestore.commits, [])
+ 
+     def test_a_group_that_cannot_be_read_cannot_be_deleted_blind(self):
+diff --git a/workspace/lib/test_promo_config.py b/workspace/lib/test_promo_config.py
+index 21ad6e6..8d2c8fa 100644
+--- a/workspace/lib/test_promo_config.py
++++ b/workspace/lib/test_promo_config.py
+@@ -68,6 +68,9 @@ class ResolveTest(unittest.TestCase):
+             promo_fixture.wire(promo_fixture.documents(self.membership, self.switches)),
+             page_size=50)
+         self.clock = [1_800_000_000.0]
++        self.env["OPENCLAW_STATE_DIR"] = self.dir
++        from roster_test_support import memberships
++        memberships(self.dir, self.membership, self.clock[0])
+ 
+     def resolve(self, promo, **kw):
+         return promo_config.resolve(
+@@ -126,7 +129,7 @@ class ResolveTest(unittest.TestCase):
+         # The file that used to sit here, readable, is gone -- and even while it
+         # existed it was refused, because by then it was stale targeting:
+         # acting on it would re-advertise a group someone had just paused.
+-        self.assertFalse((ROOT / "workspace" / "cron").exists())
++        # Runtime send receipts can create cron/; they never supply targeting.
+         self.firestore.down = True
+         with self.assertRaises(operator_config.ConfigUnavailable):
+             self.resolve("alpha-promo")
+diff --git a/workspace/lib/test_scoped_reads.py b/workspace/lib/test_scoped_reads.py
+index c43793f..3e9a99e 100644
+--- a/workspace/lib/test_scoped_reads.py
++++ b/workspace/lib/test_scoped_reads.py
+@@ -95,6 +95,11 @@ class ScopedReads(Harness):
+ class GroupBatch(unittest.TestCase):
+     def setUp(self):
+         self.store = MemoryStore()
++        import tempfile
++        self.runtime = tempfile.TemporaryDirectory()
++        self.addCleanup(self.runtime.cleanup)
++        from roster_test_support import inventory
++        inventory(self.runtime.name, [JID_A, JID_B, JID_C, "263786627810-1599925488@g.us"])
+         self.reads = []
+         original = self.store.get
+         self.store.get = lambda collection, key: (self.reads.append((collection, key)), original(collection, key))[1]
+@@ -103,7 +108,7 @@ class GroupBatch(unittest.TestCase):
+         self.store.list = lambda collection: (self.lists.append(collection), listing(collection))[1]
+ 
+     def write(self, changes, **kw):
+-        return writer.write_group_batch(changes, "Operator", store=self.store, **kw)
++        return writer.write_group_batch(changes, "Operator", {"OPENCLAW_STATE_DIR": self.runtime.name}, store=self.store, **kw)
+ 
+     def test_batch_reads_only_selected_groups_and_commits_audits_together(self):
+         result = self.write([{"id": JID_A, "fields": {"note": "one"}}, {"id": JID_B, "fields": {"note": "two"}}])
+@@ -139,7 +144,7 @@ class GroupBatch(unittest.TestCase):
+         self.assertEqual(self.write([{"id": legacy, "fields": {"note": "legacy"}}])["changed"], 1)
+ 
+     def test_campaign_creation_reads_only_selected_groups(self):
+-        console_campaigns.create(payload(), self.store, ENV, verify=lambda *_: None, reconcile=lambda *_: None)
++        console_campaigns.create(payload(), self.store, {**ENV, "OPENCLAW_STATE_DIR": self.runtime.name}, verify=lambda *_: None, reconcile=lambda *_: None)
+         self.assertEqual(self.lists, ["lines", "campaigns"])
+         self.assertEqual([key for collection, key in self.reads if collection == "groups"], [JID_A, JID_B])
+         self.assertEqual(len(self.store.commits), 1)

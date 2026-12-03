@@ -23,6 +23,10 @@ export type Group = {
   status: GroupStatus;
   activity: ActivityTier;
   account: string;
+  memberAccounts?: string[];
+  preferredAccount?: string | null;
+  postingAccount?: string | null;
+  canPost?: boolean;
   dailyCapOverride: number | null;
   promos: string[];
   /** Campaigns this group stays assigned to but is paused for: they neither post
@@ -201,6 +205,7 @@ export type ActionCapabilities = {
 };
 
 export type WriteCapabilities = {
+  groupRoster?: 1;
   /** Whether the bot's console API holds a write key at all. */
   enabled: boolean;
   /** Whether a saved change reaches the campaigns. False before the Firestore
@@ -368,7 +373,11 @@ export type GroupContext = Pick<Overview, "accounts" | "capSettings" | "writes" 
   campaigns: Pick<Campaign, "slug" | "name" | "enabled">[];
 };
 
+export type RosterStatus = { version: 1; revision: string; observedAt: string; validUntil: string;
+  lines: Record<string, "posting" | "paused"> };
+
 export type GroupsPayload = {
+  roster?: RosterStatus;
   context?: GroupContext;
   date: string;
   disabledPromos: string[];

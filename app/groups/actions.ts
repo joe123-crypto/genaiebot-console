@@ -115,7 +115,6 @@ async function assignGroupCampaigns(
   const refreshAssignments = () => refreshAssignment(slugs);
 
   let attemptedWrite = false;
-  let legacyProgress: { confirmed: number; jid: string } | undefined;
   try {
     const { groups, context } = await getGroups(undefined, bulk ? { fresh: true, jids } : { fresh: true, jid: jids[0] });
     // The fresh group read already loads and validates the campaign documents.
@@ -172,17 +171,7 @@ async function assignGroupCampaigns(
     if (changes.length > 0) {
       attemptedWrite = true;
       if (!await updateGroupBatch(changes, { by })) {
-        attemptedWrite = false;
-        for (const { id, fields } of changes) {
-          await updateGroup(id, fields, { by, dryRun: true });
-        }
-        let confirmed = jids.length - changes.length;
-        for (const { id, fields } of changes) {
-          legacyProgress = { confirmed, jid: id };
-          attemptedWrite = true;
-          await updateGroup(id, fields, { by });
-          confirmed += 1;
-        }
+        return { ok: false, detail: "The bot needs the discovery-based group assignment update." };
       }
     }
   } catch (error) {
@@ -192,9 +181,7 @@ async function assignGroupCampaigns(
     return {
       ...outcome,
       refreshLive: true,
-      detail: legacyProgress
-        ? `Confirmed assignments for ${legacyProgress.confirmed} of ${jids.length} groups. Stopped at ${legacyProgress.jid}. ${outcome.detail}`
-        : outcome.detail,
+      detail: outcome.detail,
     };
   }
 
@@ -293,6 +280,9 @@ export async function updateGroupAction(
     const group = groups.find((entry) => entry.jid === jid);
     if (!group) return { ok: false, detail: "This group is no longer on record." };
 
+    if ("account" in form && group.memberAccounts && !group.memberAccounts.includes(String(form.account))) {
+      return { ok: false, detail: "Choose a line that currently discovers this group." };
+    }
     const change = changedGroupFields(group, form);
     const fields = Object.keys(change) as GroupEditField[];
     if (fields.length === 0) return { ok: true };
@@ -309,7 +299,9 @@ export async function updateGroupAction(
         detail: "This group changed since you started editing. Close the dialog and reopen it to load the latest.",
       };
     }
-    await updateGroup(jid, change, { by: auditActor(operator) });
+    const result = await updateGroupBatch([{ id: jid, fields: change, expected:
+      Object.fromEntries(fields.filter(field => field in expected).map(field => [field, expected[field]])) }], { by: auditActor(operator) });
+    if (!result) return { ok: false, detail: "The bot needs the discovery-based group settings writer update." };
   } catch (error) {
     return failedWrite(error);
   }
