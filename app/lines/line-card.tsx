@@ -1,6 +1,6 @@
 'use client';
 
-import { Link2, MessageCircle, Pause, Play, Unplug } from 'lucide-react';
+import { Link2, MessageCircle, Pause, Play, Trash2, Unplug } from 'lucide-react';
 import type { WhatsAppAccount } from '@/src/lib/account-types';
 import type { LineSummary } from '@/src/domains/console';
 import type { WriteGate } from '@/src/lib/write-capabilities';
@@ -17,7 +17,7 @@ import { linkedNumberChange } from '@/src/domains/line-edit';
  */
 export function LineCard({
   id, account, line, state, countsKnown, unavailable, disabled, busy, configWrites, createGate, numberGate,
-  linePending, onLink, onPause, onStart, onUnlink, onCreate, onSyncNumber,
+  linePending, onLink, onPause, onStart, onUnlink, onCreate, onSyncNumber, deleteGate, onDelete,
 }: {
   id: string;
   account?: WhatsAppAccount;
@@ -34,6 +34,8 @@ export function LineCard({
   createGate: WriteGate;
   numberGate: WriteGate;
   linePending: boolean;
+  deleteGate: WriteGate;
+  onDelete: () => void;
   onLink: () => void;
   onPause: () => void;
   onStart: () => void;
@@ -41,7 +43,7 @@ export function LineCard({
   onCreate: (number: string) => void;
   onSyncNumber: (from: string, to: string) => void;
 }) {
-  const blocked = disabled || !account || Boolean(account.pairingBy);
+  const blocked = disabled || !account || Boolean(account.pairingBy || account.deletionPending);
   const number = account?.number || line?.number || null;
   const pairing = Boolean(account?.pairingSessionId);
   // A connected line with no pairing attempt has nothing to link: the control
@@ -140,10 +142,24 @@ export function LineCard({
           </div>
         </div>
 
+        <div className="setting-row">
+          <div className="setting-label">
+            <span className="setting-name">Delete line</span>
+            <span className="setting-hint">Permanently remove this line, its login and its bot assignments.</span>
+            {!deleteGate.allowed ? <span className="setting-hint">{deleteGate.reason}</span> : null}
+          </div>
+          <div className="setting-control line-controls">
+            <button type="button" className="btn btn-danger-quiet"
+              disabled={disabled || linePending || !deleteGate.allowed || Boolean(account?.pairingBy || account?.pairingSessionId)}
+              title={!deleteGate.allowed ? deleteGate.reason : account?.pairingBy || account?.pairingSessionId ? 'Wait for linking to finish or expire.' : undefined}
+              onClick={onDelete}><Trash2 size={15} aria-hidden="true" /> Delete line</button>
+          </div>
+        </div>
+
         {unconfigured ? (
           <div className="setting-callout line-callout">
             <p>This line is linked, but it is not in the bot&apos;s configuration yet, so no group or campaign can use it.</p>
-            <button type="button" className="btn btn-sm" disabled={!createGate.allowed || linePending}
+            <button type="button" className="btn btn-sm" disabled={!createGate.allowed || linePending || Boolean(account?.deletionPending)}
               title={createGate.allowed ? undefined : createGate.reason}
               onClick={() => onCreate(unconfigured)}>Add this line to the configuration</button>
           </div>
@@ -151,7 +167,7 @@ export function LineCard({
         {mismatch && line ? (
           <div className="setting-callout is-warning line-callout">
             <p>Adverts on this line give <strong>{line.number}</strong>, but WhatsApp reports <strong>{mismatch}</strong>.</p>
-            <button type="button" className="btn btn-sm" disabled={!numberGate.allowed || linePending}
+            <button type="button" className="btn btn-sm" disabled={!numberGate.allowed || linePending || Boolean(account?.deletionPending)}
               title={numberGate.allowed ? undefined : numberGate.reason}
               onClick={() => onSyncNumber(line.number, mismatch)}>Use the linked number</button>
           </div>

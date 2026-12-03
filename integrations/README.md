@@ -727,3 +727,80 @@ when roster content changes. Verify first assignment, reset, reconnection,
 shared-line failover and a mid-run disconnect in a non-production workspace before
 rolling out the console. Roll back the console before the bot. Discovery presence
 is never restored from configuration snapshots or historical dismissal cutoffs.
+
+## Permanent WhatsApp line deletion
+
+`genaebot-line-deletion.patch` adds the bot half of **Delete line**. It is based
+on genaebot `be0c35e` (including live discovery routing, timeline scheduling,
+line creation, live views and reply policies).
+Apply it to that revision or a descendant containing those changes, resolving
+any subsequent source changes before deployment:
+
+```bash
+git apply --check /path/to/genaiebot_console/integrations/genaebot-line-deletion.patch
+git apply /path/to/genaiebot_console/integrations/genaebot-line-deletion.patch
+python3 -m pip install -r deploy/railway/requirements-console.txt
+python3 workspace/lib/test_line_deletion.py
+node --test workspace/lib/console_accounts.test.mjs
+python3 deploy/test_console_accounts.py
+python3 deploy/test_console_api.py
+python3 deploy/test_console_write_api.py
+python3 workspace/lib/test_operator_writer.py
+python3 workspace/lib/test_operator_config.py
+python3 workspace/lib/test_console_campaigns.py
+python3 deploy/test_promo_account_connectivity.py
+python3 workspace/lib/test_console_live.py
+```
+
+Deploy the companion bot **before** enabling the console control. Set
+`GENAIE_LINE_DELETION=1` on the bot service, so both the console API and campaign
+runners inherit it. Retain its existing read key and console-only
+`GCP_SERVICE_ACCOUNT_WRITE_B64`, with permission to write the workspace's
+`lines`, `line_deletions`, `groups`, `settings` and `audit` documents. The
+runtime/gateway still receives no write key. No R2 credentials are needed for
+line deletion. The console continues to require `CONSOLE_WRITES=1` and the
+member's Lines write permission. Older bots show the Delete control disabled
+with an explanation.
+
+The console's `POST /api/accounts/<id>/delete` accepts only `{}`. It derives the
+audit actor from the signed-in operator and calls the bearer-authenticated bot
+`POST /internal/console/accounts/<id>/delete` with `{ "actor": "..." }`.
+Confirmed completion returns `{ "id": "...", "deleted": true,
+"removedGroups": 0, "contactCleared": false }`. Refusals and uncertain outcomes
+are non-2xx errors, and the console keeps the confirmation open for a manual
+retry. Requests never start a retry loop in the browser.
+
+Deletion records an audited barrier before stopping/logging out the account.
+It then deletes each assigned group's configuration and campaign assignments
+with a complete audit before-image, clears the shared contact setting when
+needed, and removes only that account from authored gateway configuration.
+WhatsApp groups, campaign definitions, send history and click history stay.
+There is no transfer to another line. Saved preferences and the current discovery route both identify affected
+groups. An implicit saved `account` counts as `default`, so deleting the default
+line removes those assignments too. Pending group barriers prevent failover to
+another discovered line from retaining their old campaign assignments; a group
+rediscovered through another line after completion has no saved assignments.
+
+A minimal `lines/<id>` tombstone and `line_deletions/<id>` receipt remain for
+concurrency protection and recovery; the active line configuration and saved
+login are removed. Live readers filter the retired line and its groups before
+validation. Transactional writers refuse new references to the tombstone, and
+campaign submission checks the live line/group rather than trusting a run's
+older roster. One pending-deletion query is added to each live account read;
+this reads only pending receipts. Pairing and shared login directories are
+refused before a destructive change is accepted.
+
+Large group cleanups stop at a bounded checkpoint and return a pending error.
+Retry **Delete line** to resume after a timeout, restart, configuration conflict
+or unavailable gateway. A pending line remains visible with other controls
+blocked, even if the gateway account has already disappeared. Completion is
+reported only after gateway removal is applied and the durable receipt is
+saved. The console also retries its own pairing-record cleanup when needed.
+An explicit **Add line** can reuse a fully deleted ID, including `default`;
+ordinary linking, starting or stale configuration writes cannot recreate it.
+
+After rollout, verify an unused test line disappears across refresh and bot
+restart, the final line returns to the empty screen, and deleting an assigned
+contact line removes its group records and makes future adverts use each
+sending line's number. Keep the deletion flag enabled while retired markers
+exist so campaign submission retains its fresh deletion checks.

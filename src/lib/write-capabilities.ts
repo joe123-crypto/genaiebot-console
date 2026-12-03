@@ -122,6 +122,15 @@ export function canDelete(
   return gate;
 }
 
+export function canDeleteLine(consoleWrites: boolean, writes: WriteCapabilities | undefined): WriteGate {
+  const gate = botGate(consoleWrites, writes);
+  if (!gate.allowed) return gate;
+  if (!writes?.affectsProduction) return { allowed: false, reason: "Deleting a line requires live Firestore configuration." };
+  return writes.lineDeletion?.delete ? gate : { allowed: false, reason: writes.lineDeletion?.reason ??
+    "Deploy the companion bot update for permanent line deletion." };
+}
+
+
 /**
  * Whether a linked line can be given the configuration document that makes it
  * usable. Separate from linking itself, which is the gateway's business and is
@@ -129,6 +138,7 @@ export function canDelete(
  * document, the operator can still link a line -- the screen just says why
  * nothing can be assigned to it yet.
  */
+
 export function canCreateLine(consoleWrites: boolean, writes: WriteCapabilities | undefined): WriteGate {
   const gate = botGate(consoleWrites, writes);
   if (!gate.allowed) return gate;

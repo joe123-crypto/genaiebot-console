@@ -93,6 +93,18 @@ describe("pairing a line in a shared workspace", () => {
     expect(fake.read("workspaces/w-shared01")!.lineLinkedBy).toEqual({});
   });
 
+  it("forgets all of a deleted line's pairing metadata while preserving other lines", async () => {
+    const { recordDeleted } = await import("@/src/lib/line-registry");
+    const OTHER = "22222222-2222-3333-4444-555555555555";
+    fake.put("workspaces/w-shared01", { ownerUid: OWNER.uid,
+      lineLinkedBy: { sales: { uid: BOB.uid, name: "Bob" }, other: { uid: OWNER.uid, name: "Olive" } },
+      linkSessions: { [SID]: { uid: BOB.uid, name: "Bob", accountId: "sales", expiresAt: Date.now() + 60_000 },
+        [OTHER]: { uid: OWNER.uid, name: "Olive", accountId: "other", expiresAt: Date.now() + 60_000 } } });
+    await recordDeleted(OWNER, workspace(), "sales");
+    expect(fake.read("workspaces/w-shared01")!.lineLinkedBy).toEqual({ other: { uid: OWNER.uid, name: "Olive" } });
+    expect(Object.keys(fake.read("workspaces/w-shared01")!.linkSessions as object)).toEqual([OTHER]);
+  });
+
   it("treats an attempt nobody recorded as the owner's", async () => {
     as(OWNER);
     mockRequest.mockResolvedValueOnce(session());

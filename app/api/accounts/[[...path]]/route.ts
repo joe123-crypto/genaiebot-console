@@ -1,9 +1,10 @@
-import { apiOperator } from "@/src/lib/auth";
+import { apiOperator, auditActor } from "@/src/lib/auth";
 import { apiWriteDenial } from "@/src/lib/workspace-guard";
 import { getWorkspace, loadWorkspace } from "@/src/lib/workspace";
-import { accountsFor, maySeeSession, othersOpenSession, recordLinked, recordSession, recordUnlinked } from "@/src/lib/line-registry";
-import { AccountApiError, accountRequest, checkAccounts, checkLinkSession } from '@/src/lib/account-client';
-import { ACCOUNT_WRITES_ENABLED } from '@/src/config';
+import { accountsFor, maySeeSession, othersOpenSession, recordDeleted, recordLinked, recordSession, recordUnlinked } from "@/src/lib/line-registry";
+import { AccountApiError, accountRequest, checkAccounts, checkLineDeletion, checkLinkSession } from '@/src/lib/account-client';
+import { revalidatePath } from 'next/cache';
+import { ACCOUNT_WRITES_ENABLED, WRITES_ENABLED } from '@/src/config';
 import { ACCOUNT_ID } from '@/src/lib/account-types';
 
 export const dynamic = 'force-dynamic';
@@ -53,9 +54,10 @@ export async function POST(request: Request, context: Context) {
   if (denied) return denied;
   const parts = (await context.params).path ?? [];
   const action = parts[1];
-  if (!(parts.length === 0 || parts.length === 2 && ACCOUNT_ID.test(parts[0]) && ['link', 'unlink', 'pause', 'start'].includes(action))) {
+  if (!(parts.length === 0 || parts.length === 2 && ACCOUNT_ID.test(parts[0]) && ['link', 'unlink', 'pause', 'start', 'delete'].includes(action))) {
     return json({ error: 'Not found.' }, 404);
   }
+  if (action === 'delete' && !WRITES_ENABLED) return json({ error: 'Configuration writes are read-only.' }, 403);
   try {
     // Bound actual streamed bytes as Content-Length may be absent or dishonest.
     const reader = request.body?.getReader();
@@ -83,6 +85,15 @@ export async function POST(request: Request, context: Context) {
       // Link on a line someone else is pairing would hand back their QR code.
       const other = othersOpenSession(workspace, accountId, operator.uid);
       if (other) return json({ error: `${other.name || 'Someone else in your workspace'} is linking ${accountId} right now. Try again once they finish, or in a few minutes.` }, 409);
+    }
+    if (action === 'delete') {
+      const other = othersOpenSession(workspace, accountId, operator.uid);
+      if (other) return json({ error: `${other.name || 'Someone else'} is linking this line. Wait for pairing to finish or expire.` }, 409);
+      const result = checkLineDeletion(await accountRequest(`/${accountId}/delete`, { actor: auditActor(operator) }), accountId);
+      try { await recordDeleted(operator, workspace, accountId); }
+      catch { return json({ error: 'The line was deleted, but its console pairing records could not be cleared. Retry Delete line to finish cleanup.' }, 503); }
+      for (const route of ['/lines', '/groups', '/campaigns', '/schedule', '/']) revalidatePath(route, 'layout');
+      return json(result);
     }
     const value = await accountRequest(parts.length ? `/${parts.join('/')}` : '', body);
     if (parts.length === 0 || action === 'link') {

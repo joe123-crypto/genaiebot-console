@@ -60,9 +60,9 @@ export function accountsFor(payload: AccountsPayload, workspace: Workspace, uid:
 
 type Registry = ReturnType<typeof parseLineRegistry>;
 
-/** Read, change and rewrite the two maps in one transaction. Never throws: a
- *  failed record must not fail the WhatsApp action it describes. */
-async function change(operator: Operator, workspace: Workspace, edit: (registry: Registry, now: number) => boolean): Promise<void> {
+/** Read, change and rewrite the two maps in one transaction. Usually best-effort;
+ *  completed deletion uses strict recording so a retry can finish registry cleanup. */
+async function change(operator: Operator, workspace: Workspace, edit: (registry: Registry, now: number) => boolean, strict = false): Promise<void> {
   try {
     const db = firestoreAdmin();
     const ref = db.collection("workspaces").doc(workspace.id);
@@ -79,6 +79,7 @@ async function change(operator: Operator, workspace: Workspace, edit: (registry:
     });
     forgetCachedWorkspace(operator.uid);
   } catch (error) {
+    if (strict) throw error;
     console.error("[line-registry] could not record a line change", {
       workspace: workspace.id, error: error instanceof Error ? error.name : "unknown",
     });
@@ -115,4 +116,15 @@ export async function recordUnlinked(operator: Operator, workspace: Workspace, a
     delete registry.linkedBy[accountId];
     return true;
   });
+}
+
+/** A completed deletion also retires old pairing attempts, including expired ones. */
+export async function recordDeleted(operator: Operator, workspace: Workspace, accountId: string): Promise<void> {
+  await change(operator, workspace, (registry) => {
+    delete registry.linkedBy[accountId];
+    for (const [id, session] of Object.entries(registry.sessions)) {
+      if (session.accountId === accountId) delete registry.sessions[id];
+    }
+    return true;
+  }, true);
 }
