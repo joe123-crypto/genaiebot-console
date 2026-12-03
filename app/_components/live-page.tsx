@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import type { LivePage, SyncStatus } from "@/src/lib/live-types";
 import { displayStamp } from "@/src/lib/timezone";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
+import { SummaryWarningCard } from "./summary-warning";
 
 /** Whether `SyncNotice` has anything to say, for a caller that has to know
  *  before it renders -- Home stacks it with the other warnings. */
@@ -12,11 +13,14 @@ export function syncProblem(sync?: SyncStatus, error?: string | null) {
   return Boolean(error || sync?.stale);
 }
 
-export function SyncNotice({ sync, error, pager }: { sync?: SyncStatus; error?: string | null; pager?: ReactNode }) {
+export function SyncNotice({ sync, error, pager, compact = false }: { sync?: SyncStatus; error?: string | null; pager?: ReactNode; compact?: boolean }) {
   const zone = useDisplayTimezone();
-  return syncProblem(sync, error) ? <p className="banner" role="status"><span>{error ?? (sync?.state === "awaiting-commit" ? "Waiting for saved changes to reach the display." : "Configuration is out of date.")}
+  if (!syncProblem(sync, error)) return null;
+  const message = <span key="sync">{error ?? (sync?.state === "awaiting-commit" ? "Waiting for saved changes to reach the display." : "Configuration is out of date.")}
     {sync?.syncedAt ? ` Last confirmed: ${displayStamp(sync.syncedAt, zone)}.` : " Synchronizing the display index…"}
-    {" "}Your current data and drafts are kept.</span>{pager}</p> : null;
+    {" "}Your current data and drafts are kept.</span>;
+  return compact ? <SummaryWarningCard heading="The schedule may be out of date" rows={[message]} pager={pager} />
+    : <p className="banner" role="status">{message}{pager}</p>;
 }
 
 export function useRosterFreshness(roster?: import("@/src/lib/types").RosterStatus) {

@@ -13,6 +13,7 @@ import { botMinutes, displayClock, displayTimelineClock, zoneShiftMinutes } from
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import { Disclosure } from "@/app/_components/disclosure";
 import { CardStack } from "@/app/_components/card-stack";
+import { SummaryWarningCard } from "@/app/_components/summary-warning";
 import type { StackCard } from "@/app/_components/card-stack";
 import { CalendarCheck, CalendarOff, CheckCircle2, ClipboardPaste, Copy, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import { notifyLiveChange } from "@/app/_components/use-live";
@@ -26,12 +27,6 @@ import { WEEKDAYS } from "@/src/domains/campaign-days";
 const POP_WIDTH = 270;
 /** Rough popover height, only used to decide whether it opens below or above its bar. */
 const POP_ESTIMATE = 180;
-const WARNING_PREVIEW_COUNT = 5;
-/** The card's `schedule-overlap*` class names predate it widening from overlaps
- *  alone to everything that puts a line at risk; they are left as they are so
- *  the stylesheet and the height measurement below keep one name between
- *  them. */
-
 /** A card for the summary's warning stack. `count` is how many warnings it
  *  holds, for the compact label; one when left out. */
 export type SummaryWarning = StackCard & { count?: number };
@@ -105,10 +100,8 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   const [dragging, setDragging] = useState<string | null>(null);
   const saving = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
-  const timelineCard = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
-  const warningCard = useRef<HTMLDivElement>(null);
   const barRefs = useRef(new Map<string, HTMLSpanElement>());
   const drag = useRef<{ key: string; startX: number; minutes: number; width: number; moved: boolean; previous: Draft | null } | null>(null);
   const suppressClick = useRef(false);
@@ -147,7 +140,6 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
    *  lines is not work worth caching. */
   const found = sendSafety(dirty ? posted : activeView, { ...safetyContext, clock: (minutes) => displayTimelineClock(minutes, shift) });
   const warningRows = found.map((warning) => <div key={warning.id} className={warning.severity === "danger" ? "schedule-risk" : undefined}>{warning.text}</div>);
-  const moreRows = warningRows.slice(WARNING_PREVIEW_COUNT);
 
   /** Start times a run may not take, because taking one would put it in flight
    *  beside another run that shares a WhatsApp line with it. Runs on lines it
@@ -172,24 +164,9 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     ? guardRanges.find((range) => Math.abs(guarded.minutes - range.from) < 5 || Math.abs(guarded.minutes - range.to) < 5)
     : undefined;
   const guardedNowhere = guarded !== undefined && guardRanges.length > 0 && freeSpans(guardRanges).length === 0;
-  const hasMoreWarnings = moreRows.length > 0;
-  const overlapCard = (pager: ReactNode) => <div className={`banner schedule-overlap${found.some((warning) => warning.severity === "danger") ? " banner-warning" : ""}`} ref={warningCard}>
-    <div role="status"><div className="card-stack-head"><strong>{found.some((warning) => warning.severity === "danger") ? "This schedule puts a WhatsApp line at risk." : "Worth checking before this day sends."}</strong>{pager}</div>
-      {warningRows.slice(0, WARNING_PREVIEW_COUNT)}
-    </div>
-    {hasMoreWarnings && <details className="schedule-overlap-disclosure" onKeyDown={(event) => {
-      const disclosure = event.currentTarget;
-      if (event.key !== "Escape" || !disclosure.open) return;
-      event.stopPropagation();
-      disclosure.open = false;
-      disclosure.querySelector("summary")?.focus();
-    }}>
-      <summary><span>Show {moreRows.length} more</span><span>Show fewer</span></summary>
-      <div className="schedule-overlap-extra" role="region" aria-label="Additional warnings" tabIndex={0}>
-        {moreRows}
-      </div>
-    </details>}
-  </div>;
+  const overlapCard = (pager: ReactNode) => <SummaryWarningCard
+    heading={found.some((warning) => warning.severity === "danger") ? "This schedule puts a WhatsApp line at risk." : "Worth checking before this day sends."}
+    warning={found.some((warning) => warning.severity === "danger")} rows={warningRows} pager={pager} />;
   const cards: SummaryWarning[] = found.length
     ? [...warnings, { key: "overlaps", name: plural(found.length, "send-safety warning"), count: found.length, render: overlapCard }]
     : warnings;
@@ -212,27 +189,6 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   editingSignal.current = onEditingChange;
   useEffect(() => { editingSignal.current?.(holdPoll); }, [holdPoll]);
   useEffect(() => () => editingSignal.current?.(false), []);
-
-  useEffect(() => {
-    const warning = warningCard.current;
-    const timeline = timelineCard.current;
-    if (!hasMoreWarnings || !warning || !timeline) return;
-
-    const measure = () => {
-      const remaining = timeline.getBoundingClientRect().bottom - warning.getBoundingClientRect().bottom;
-      warning.style.setProperty("--overlap-available-height", `${Math.max(0, remaining)}px`);
-    };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(warning);
-    observer?.observe(timeline);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", measure);
-      warning.style.removeProperty("--overlap-available-height");
-    };
-  }, [hasMoreWarnings]);
 
   useEffect(() => { if (selection) panel.current?.focus({ preventScroll: true }); }, [selection]);
 
@@ -485,7 +441,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
       </div>
     </Disclosure>
     {adding && <AddCampaignDialog timezone={timezone} close={() => setAdding(false)} add={addCampaign} />}
-    <section className="card day-timeline" ref={timelineCard} aria-labelledby="day-timeline-title">
+    <section className="card day-timeline" aria-labelledby="day-timeline-title">
       <div className="card-head"><h2 className="card-title" id="day-timeline-title">Day timeline</h2>
         <div className="timeline-actions">{draft && <button type="button" className="btn" onClick={reset} disabled={locked}>Reset</button>}
           <button type="button" className="btn btn-primary" title={saveUnavailableReason} disabled={pending || Boolean(saveUnavailableReason) || !date || (!uncertain && (!dirty || stale))} onClick={save}>

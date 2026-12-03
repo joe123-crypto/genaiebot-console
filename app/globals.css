@@ -1611,40 +1611,57 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 /* One sentence under a page heading, not a block of its own. */
 .banner-slim { padding: 9px 14px; border-radius: var(--radius-sm); font-size: 12.5px; }
 
-.schedule-overlap { position: relative; display: block; overflow-wrap: anywhere; }
-.schedule-overlap-disclosure { margin-top: 6px; }
-.schedule-overlap-disclosure > summary { width: fit-content; cursor: pointer; font-weight: 600; }
-.schedule-overlap-disclosure > summary:hover { text-decoration: underline; }
-.schedule-overlap-disclosure:not([open]) > summary > span:last-child,
-.schedule-overlap-disclosure[open] > summary > span:first-child { display: none; }
-
-/* Extend the card past its layout box with a continuous background and border. */
-.schedule-overlap:has(.schedule-overlap-disclosure[open]) {
+/* Keep the existing cards' natural size, including their typography and padding.
+   Bounded warning previews cannot enlarge it; details overlay the timeline. */
+.schedule-summary > .banner { overflow-wrap: anywhere; }
+.schedule-summary > .card-stack { padding-bottom: 18px; }
+.summary-warning {
+  --summary-border: var(--danger-border);
+  --summary-background: var(--danger-soft);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.summary-warning.banner-warning { --summary-border: var(--warning-border); --summary-background: var(--warning-soft); }
+.summary-warning .card-stack-head { block-size: 1lh; flex: none; }
+.summary-warning .card-stack-head > strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.summary-warning-preview { min-block-size: 2lh; flex: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.summary-warning-preview .line-notice-item { display: inline; margin: 0; }
+.summary-warning-disclosure { flex: none; }
+.summary-warning-disclosure > summary { width: fit-content; cursor: pointer; font-weight: 600; }
+.summary-warning-disclosure > summary:hover { text-decoration: underline; }
+.summary-warning-disclosure:not([open]) > summary > span:last-child,
+.summary-warning-disclosure[open] > summary > span:first-child { display: none; }
+.summary-warning:has(.summary-warning-disclosure[open]) {
   z-index: 10;
   border-bottom-color: transparent;
   border-radius: var(--radius) var(--radius) 0 0;
 }
-.schedule-overlap-extra {
+.summary-warning-extra {
   position: absolute;
   inset-inline: -1px;
   top: calc(100% - 8px);
-  max-block-size: min(22rem, 50dvh, var(--overlap-available-height, 100dvh));
+  max-block-size: min(22rem, 45dvh);
   overflow-y: auto;
-  padding: 0 14px 12px;
-  border: 1px solid var(--danger-border);
+  padding: 8px 14px 12px;
+  border: 1px solid var(--summary-border);
   border-top: 0;
   border-radius: 0 0 var(--radius) var(--radius);
-  background: var(--danger-soft);
+  background: var(--summary-background);
 }
+.summary-warning-extra > * + * { margin-top: 8px; }
+.summary-warning-extra > .line-notice-item { display: block; margin-inline: 0; }
 
-/* Warnings squared up like a deck: the card in front whole, the ones behind
-   showing only their bottom edges. Every card shares one grid cell, so the
-   deck is as tall as its tallest card and paging never moves the timeline. */
+/* Warnings share one bounded grid cell; only the bottom edges of the
+   cards behind are visible. Space for the edges is reserved in the summary. */
 .card-stack { --stack-edge: 9px; --stack-edges: 0; display: grid; min-width: 0; padding-bottom: calc(var(--stack-edge) * var(--stack-edges)); }
 .card-stack[data-edges="1"] { --stack-edges: 1; }
 .card-stack[data-edges="2"] { --stack-edges: 2; }
-.card-stack-item { grid-area: 1 / 1; display: grid; min-width: 0; z-index: 4; transform-origin: 50% 100%; transition: transform .18s ease, opacity .18s ease; }
-.card-stack-face { display: grid; min-width: 0; }
+.card-stack-item { grid-area: 1 / 1; display: grid; min-width: 0; min-height: 0; z-index: 4; transform-origin: 50% 100%; transition: transform .18s ease, opacity .18s ease; }
+.card-stack-face { display: grid; min-width: 0; min-height: 0; }
 .card-stack-face > .banner { margin: 0; min-width: 0; }
 .card-stack[data-edges] > .card-stack-item > .card-stack-face > .banner { box-shadow: 0 1px 3px rgb(0 0 0 / .1); }
 .card-stack-item[data-depth="1"] { z-index: 3; transform: translateY(var(--stack-edge)) scale(.97); filter: brightness(.97); }
@@ -1656,8 +1673,8 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .card-stack-item:not([data-depth="0"]) > .card-stack-face > * > * { visibility: hidden; }
 .card-stack-item[data-depth="1"]:hover { transform: translateY(calc(var(--stack-edge) + 3px)) scale(.97); }
 .card-stack-item[data-depth="2"]:hover { transform: translateY(calc(var(--stack-edge) * 2 + 3px)) scale(.94); }
-/* The overlap card's extra warnings drop over the timeline, whose bars sit at z-index 4. */
-.card-stack-item[data-depth="0"]:has(.schedule-overlap-disclosure[open]) { z-index: 10; }
+/* Expanded warnings sit above the timeline bars. */
+.card-stack-item[data-depth="0"]:has(.summary-warning-disclosure[open]) { z-index: 10; }
 .card-stack-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .card-stack-pager { display: inline-flex; align-items: center; align-self: flex-start; gap: 2px; flex: 0 0 auto; margin-inline-start: auto; margin-block: -3px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .card-stack-step { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
@@ -1668,6 +1685,10 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 
 .schedule-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; flex: 1 1 440px; min-width: 0; }
 .schedule-count { min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 12px 14px; overflow-wrap: anywhere; }
+.schedule-count .stat-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* This was the existing two-line group warning. Reserve its space even when
+   no line is stopped, so warning changes cannot resize the summary. */
+.schedule-count-groups .stat-note:last-child { block-size: 2lh; flex: none; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .schedule-count .stat-value { font-size: 22px; margin-top: 2px; }
 @media (max-width: 760px) { .schedule-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
@@ -1965,20 +1986,18 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .home-summary .schedule-summary > :is(.banner, .card-stack) { flex: none; order: 1; }
   .home-summary .schedule-counts { flex: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .home-summary .schedule-count { padding: 8px; }
-  /* The summary is an overlay here, so nothing below moves when the deck
-     changes height: size it to the card in front, not the tallest card. */
-  .home-summary .card-stack { position: relative; }
-  .home-summary .card-stack-item:not([data-depth="0"]) { position: absolute; inset: 0 0 calc(var(--stack-edge) * var(--stack-edges)); }
-  .home-summary .card-stack-item:not([data-depth="0"]) > .card-stack-face { min-height: 0; }
-  .home-summary .card-stack-item:not([data-depth="0"]) > .card-stack-face > .banner { min-height: 0; overflow: hidden; }
-  .home-summary .schedule-overlap:has(.schedule-overlap-disclosure[open]) {
-    border-color: var(--danger-border);
+  /* The outer summary already overlays the page on phones. Keep its warning
+     preview bounded, and let requested details scroll inside that overlay. */
+  .home-summary .summary-warning:has(.summary-warning-disclosure[open]) {
+    border-color: var(--summary-border);
     border-radius: var(--radius);
   }
-  .home-summary .schedule-overlap-extra {
+  .home-summary .card-stack:has(.card-stack-item[data-depth="0"] .summary-warning-disclosure[open]) { height: auto; }
+  .home-summary .card-stack-item:not([data-depth="0"]) { position: absolute; inset: 0 0 18px; }
+  .home-summary .card-stack { position: relative; }
+  .home-summary .summary-warning-extra {
     position: static;
-    max-block-size: none;
-    overflow: visible;
+    max-block-size: min(22rem, 45dvh);
     margin-top: 6px;
     padding: 0;
     border: 0;

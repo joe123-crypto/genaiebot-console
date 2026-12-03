@@ -13,8 +13,8 @@ const MAX_EDGES = 2;
 
 /**
  * Cards on top of one another, highest priority in front, the rest showing
- * only their bottom edges. Every card is rendered, so the stack is as tall as
- * its tallest card and paging never moves what sits below it.
+ * only their bottom edges. Home bounds the preview height so new warnings
+ * and paging never move what sits below it.
  *
  * The card in front is the reader's choice only for as long as the same cards
  * are on the table: once one arrives or leaves, the top-priority card is shown
