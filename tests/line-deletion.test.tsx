@@ -116,3 +116,16 @@ it('ignores a membership response started before deletion so the removed card ca
   await act(async () => { release(Response.json(stale)); }); await settle();
   expect(screen.queryByRole('article')).toBeNull();
 });
+
+it('retains a pending default deletion when the gateway returns an implicit placeholder', async () => {
+  accounts = [{ ...row('default'), configured: false, linked: false, number: null, pairingSessionId: null, deletionPending: true }];
+  lines = [];
+  const view = render(createElement(AccountManager, { writesEnabled: true, configWrites: true })); await settle();
+  expect(screen.getByRole('article', { name: 'Account default' })).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Delete line' }) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.queryByText('No WhatsApp lines yet')).toBeNull();
+  view.unmount();
+  render(createElement(AccountManager, { writesEnabled: true, configWrites: true })); await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete line' }));
+  expect(screen.getByRole('dialog', { name: 'Delete default?' })).toBeTruthy();
+});

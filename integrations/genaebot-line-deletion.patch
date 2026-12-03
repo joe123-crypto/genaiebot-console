@@ -210,6 +210,30 @@ index 697c19e..0278728 100644
      def test_live_routes_are_authenticated_uncached_and_do_not_run_legacy_bridge(self):
          base = self.serve()
          live = unittest.mock.Mock()
+diff --git a/deploy/test_promo_account_connectivity.py b/deploy/test_promo_account_connectivity.py
+index e106058..8011f14 100644
+--- a/deploy/test_promo_account_connectivity.py
++++ b/deploy/test_promo_account_connectivity.py
+@@ -48,6 +48,19 @@ class ConnectivityTests(unittest.TestCase):
+         self.assertEqual(set(sent), {"3@g.us"})
+         self.assertEqual([c.args[0] for c in calls], ["3@g.us"])
+ 
++    def test_retiring_shared_group_does_not_disable_its_healthy_secondary_line(self):
++        from contextlib import contextmanager
++        import line_deletion
++        @contextmanager
++        def guard(account, jid=None, env=None):
++            yield jid != "1@g.us"
++        with patch.object(line_deletion, "submission", guard):
++            result, sent, calls = self.run_campaign(lambda accounts: {account: True for account in accounts},
++                                                    lambda *a, **k: (True, '{"messageId":"m"}'))
++        self.assertEqual(result, 0)
++        self.assertEqual([call.args[0] for call in calls], ["2@g.us", "3@g.us"])
++        self.assertEqual(set(sent), {"2@g.us", "3@g.us"})
++
+     def test_missing_status_defers_every_target_without_queueing(self):
+         _, sent, calls = self.run_campaign(lambda accounts: {}, lambda *a, **k: self.fail("must not send"))
+         self.assertEqual(sent, {})
 diff --git a/workspace/bin/console-read b/workspace/bin/console-read
 index 1217bdf..da457a2 100755
 --- a/workspace/bin/console-read
@@ -775,17 +799,18 @@ index 7ddbd52..6defed9 100644
      now = now or time.time
      fetch_args = {"opener": opener, "signer": signer, "now": now, "sleep": sleep}
 diff --git a/workspace/lib/promo_broadcast.py b/workspace/lib/promo_broadcast.py
-index 7ada7a3..6f2461c 100644
+index 7ada7a3..75e2ddd 100644
 --- a/workspace/lib/promo_broadcast.py
 +++ b/workspace/lib/promo_broadcast.py
-@@ -1430,7 +1430,11 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+@@ -1430,7 +1430,12 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
                  "SEND FAILED for %s: no advertised number for account %r "
                  "(check membership.json defaults.accounts)\n" % (jid, account))
              continue
 -        with campaign_deletion.submission(campaign_slug) as active:
 +        with __import__("line_deletion").submission(account, jid) as line_active, campaign_deletion.submission(campaign_slug) as active:
 +            if not line_active:
-+                unavailable.add(account)
++                # A group barrier/config removal does not make the selected
++                # secondary account unavailable to unrelated groups.
 +                deferred += 1
 +                continue
              if not active:

@@ -31,6 +31,7 @@ export const FIRST_LINE_ID = "default";
 export type LineAccountState = {
   id: string;
   configured?: boolean;
+  deletionPending?: boolean;
   linked: boolean | null;
   number: string | null;
   pairingSessionId: string | null;
@@ -46,10 +47,11 @@ export type LineAccountState = {
  * Every condition has to hold, and `configured` is compared to `false` rather
  * than read for truthiness: an older bot does not report it at all, and absent
  * means "cannot tell", which never hides anything. `linked: null` is the
- * gateway failing to read the saved login, not the absence of one.
+ * gateway failing to read the saved login, not the absence of one. Pending
+ * deletion remains visible until its remaining cleanup has completed.
  */
 export function isPhantomLine(account: LineAccountState, configuredIds: ReadonlySet<string>) {
-  return account.configured === false &&
+  return !account.deletionPending && account.configured === false &&
     !configuredIds.has(account.id) &&
     account.linked === false &&
     !account.number &&
