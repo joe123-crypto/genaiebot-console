@@ -16,7 +16,7 @@ export async function getLiveView<T>(view: string, params = new URLSearchParams(
     catch { throw new BotUnavailableError("The live view could not connect. Previous data is retained."); }
     if (!response.ok) throw new BotUnavailableError(response.status === 404 ? "The bot needs the live-view endpoint update; no full-directory fallback was attempted." : "The live view is synchronizing or unavailable. Previous data is retained.", response.status);
     const payload = await response.json();
-    try { requireRosterContract(payload); }
+    try { if (view !== "campaign-clicks") requireRosterContract(payload); }
     catch (error) { throw new BotUnavailableError((error as Error).message, 503); }
     return payload as T;
   }));

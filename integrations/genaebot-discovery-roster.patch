@@ -168,7 +168,7 @@ index ad31e59..ceab9c0 100755
                  and DOC_ID_RE.match(doc_id)):
              self.send_any(404, b'{"error":"not found"}', with_body)
 diff --git a/deploy/railway/whatsapp-group-discovery.mjs b/deploy/railway/whatsapp-group-discovery.mjs
-index 46d4999..84dbc4b 100644
+index 46d4999..17ec071 100644
 --- a/deploy/railway/whatsapp-group-discovery.mjs
 +++ b/deploy/railway/whatsapp-group-discovery.mjs
 @@ -7,7 +7,7 @@
@@ -216,7 +216,7 @@ index 46d4999..84dbc4b 100644
   */
  export async function pruneGroupFromInventory(filename, accountId, jid,
                                                now = () => Date.now()) {
-@@ -139,9 +134,45 @@ export function createWhatsAppGroupDiscovery({ accountId,
+@@ -139,9 +134,46 @@ export function createWhatsAppGroupDiscovery({ accountId,
      !['__proto__', 'constructor', 'prototype'].includes(accountId);
    const filename = inventoryPath(root, accountId);
    const owner = {};
@@ -244,8 +244,9 @@ index 46d4999..84dbc4b 100644
 +
 +  function membershipChanged(update) {
 +    const normalize = value => String(value?.id ?? value ?? '').replace(/:\d+@/, '@');
++    const identities = new Set([socket?.user?.id, socket?.user?.lid].filter(Boolean).map(normalize));
 +    if (update?.action === 'remove' && GROUP.test(update.id ?? '') &&
-+        update.participants?.some(participant => normalize(participant) === normalize(socket?.user?.id))) {
++        update.participants?.some(participant => identities.has(normalize(participant)))) {
 +      void pruneGroupFromInventory(filename, accountId, update.id, () => now().getTime());
 +    }
 +    if (eventTimer) clearTimeout(eventTimer);
@@ -263,7 +264,7 @@ index 46d4999..84dbc4b 100644
      generation++;
      socket = null;
      inFlight = null;
-@@ -189,6 +220,9 @@ export function createWhatsAppGroupDiscovery({ accountId,
+@@ -189,6 +221,9 @@ export function createWhatsAppGroupDiscovery({ accountId,
            inventory.lastAttemptAt = stamp;
            inventory.lastError = failure;
            if (!failure) {
@@ -273,7 +274,7 @@ index 46d4999..84dbc4b 100644
              observeWhatsAppGroups(accountId, groups, root);
              inventory.lastSuccessAt = stamp;
              for (const [jid, metadata] of Object.entries(groups)) {
-@@ -196,7 +230,7 @@ export function createWhatsAppGroupDiscovery({ accountId,
+@@ -196,7 +231,7 @@ export function createWhatsAppGroupDiscovery({ accountId,
                // The account left this group after the lookup began, so this
                // observation is of a membership that has since ended.
                if (prunedSince(filename, jid, startedAt)) continue;
@@ -282,7 +283,7 @@ index 46d4999..84dbc4b 100644
                const name = typeof metadata?.subject === 'string'
                  ? Array.from(metadata.subject.trim().toWellFormed()).slice(0, 512).join('') : '';
                const memberCount = Number.isSafeInteger(metadata?.size) && metadata.size >= 0 ? metadata.size
-@@ -207,6 +241,7 @@ export function createWhatsAppGroupDiscovery({ accountId,
+@@ -207,6 +242,7 @@ export function createWhatsAppGroupDiscovery({ accountId,
                  memberCountObservedAt: memberCount !== null ? stamp : previous?.memberCountObservedAt ?? null };
              }
            }
@@ -290,7 +291,7 @@ index 46d4999..84dbc4b 100644
            forgetOldMarks(filename, startedAt - timeoutMs);
            await atomicSave(filename, inventory, current);
          });
-@@ -232,10 +267,22 @@ export function createWhatsAppGroupDiscovery({ accountId,
+@@ -232,10 +268,22 @@ export function createWhatsAppGroupDiscovery({ accountId,
        return;
      }
      socket = sock;
@@ -314,7 +315,7 @@ index 46d4999..84dbc4b 100644
    return { start, stop, scan };
  }
 diff --git a/deploy/railway/whatsapp-group-discovery.test.mjs b/deploy/railway/whatsapp-group-discovery.test.mjs
-index dfb17fc..d09ae19 100644
+index dfb17fc..93a2272 100644
 --- a/deploy/railway/whatsapp-group-discovery.test.mjs
 +++ b/deploy/railway/whatsapp-group-discovery.test.mjs
 @@ -4,6 +4,7 @@ import os from 'node:os';
@@ -368,7 +369,7 @@ index dfb17fc..d09ae19 100644
    assert.equal(f.timers[0].stopped, true);
    d.start({ groupFetchAllParticipating: async () => ({ '2@g.us': { subject: 'Reconnected' } }) });
    await d.scan(); assert.equal(f.read().groups['2@g.us'].name, 'Reconnected');
-@@ -263,3 +267,43 @@ test('a prune refuses anything that is not a group id', async t => {
+@@ -263,3 +267,58 @@ test('a prune refuses anything that is not a group id', async t => {
      () => pruneGroupFromInventory(inventoryPath(f.root, 'ads'), 'ads', '../../etc@g.us'),
      /Invalid group id/);
  });
@@ -411,6 +412,21 @@ index dfb17fc..d09ae19 100644
 +  assert.deepEqual(Object.keys(f.read().groups), ['2@g.us', '3@g.us']);
 +  assert.ok(calls <= 3);
 +  d.stop(); assert.equal(ev.listenerCount('groups.upsert'), 0);
++});
++
++
++test('LID self-removal is immediate even when reconciliation fails', async t => {
++  const f = fixture(t), d = f.create(), ev = new EventEmitter(); let fail = false;
++  d.start({ user: { id: '123@s.whatsapp.net', lid: '999@lid' }, ev,
++    groupFetchAllParticipating: async () => { if (fail) throw new Error('offline'); return { '1@g.us': {} }; } });
++  await d.scan();
++  fail = true;
++  ev.emit('group-participants.update', { id: '1@g.us', action: 'remove', participants: [{ id: '999:5@lid' }] });
++  await delay(30);
++  assert.equal(f.read().groups['1@g.us'], undefined);
++  await delay(300); await d.scan();
++  assert.equal(f.read().lastError, 'lookup_failed');
++  assert.equal(f.read().groups['1@g.us'], undefined);
 +});
 diff --git a/deploy/test_console_group_actions_api.py b/deploy/test_console_group_actions_api.py
 index 417e083..0b8c511 100644
