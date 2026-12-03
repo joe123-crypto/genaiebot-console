@@ -19,8 +19,7 @@ export type CampaignImageUpload = {
 export type NewCampaign = {
   requestId: string; slug: string; name: string; enabled: boolean;
   captions: string[]; images: CampaignImageUpload[];
-  schedule: { time: string; timezone: string; weekdays: number[] };
-  groups: { jid: string; weekdays?: number[]; paused?: boolean }[];
+  groups: { jid: string; paused?: boolean }[];
   tracking?: Tracking; comment?: string; weeklyComment?: string;
   /** No run timeout: the bot derives it from the group count, so a campaign's
    *  run gets as long as its groups need. */
@@ -54,10 +53,6 @@ export function campaignSlug(name: string) {
   const slug = name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 64).replace(/-$/, "");
   return slug === "new" ? "new-campaign" : slug;
-}
-function weekdays(value: unknown): value is number[] {
-  return Array.isArray(value) && value.length > 0 && value.length <= 7 &&
-    new Set(value).size === value.length && value.every((day) => Number.isInteger(day) && day >= 0 && day <= 6);
 }
 /** Where a workspace's pictures sit in R2: `workspaces/<workspace>/campaigns/`,
  *  the same tree its documents have in Firestore. The bot also still names two
@@ -122,8 +117,7 @@ export function campaignDraftError(value: unknown, keyPrefix?: string, required:
   }
   for (const image of campaign.images) { const error = uploadError(image, campaign.slug, keyPrefix); if (error) return error; }
   if (new Set(campaign.images.map((image) => image.filename)).size !== campaign.images.length || new Set(campaign.images.map((image) => image.key)).size !== campaign.images.length) return "Remove duplicate pictures or filenames.";
-  if (!campaign.schedule || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(campaign.schedule.time) || !weekdays(campaign.schedule.weekdays)) return "Choose a posting time and at least one weekday.";
-  try { if (!campaign.schedule.timezone) return "Choose a timezone."; new Intl.DateTimeFormat("en", { timeZone: campaign.schedule.timezone }); } catch { return "Enter a valid timezone, such as Africa/Harare."; }
+  if ("schedule" in campaign) return "Schedule campaigns from the Home timeline after creating them.";
   // No upper bound: the bot gives a bigger campaign a longer run rather than a
   // ceiling. The 60 KiB request cap below still bounds one request.
   if (!Array.isArray(campaign.groups) || (required.groups && !campaign.groups.length) || new Set(campaign.groups.map((group) => group?.jid)).size !== campaign.groups.length) {
@@ -132,7 +126,7 @@ export function campaignDraftError(value: unknown, keyPrefix?: string, required:
   for (const group of campaign.groups) {
     if (!group || typeof group.jid !== "string" || !/^[0-9-]+@g\.us$/.test(group.jid)) return "A selected group ID is invalid.";
     if (group.paused !== undefined && typeof group.paused !== "boolean") return "A group pause must be on or off.";
-    if (group.weekdays !== undefined && (!weekdays(group.weekdays) || group.weekdays.some((day) => !campaign.schedule.weekdays.includes(day)))) return "Group weekdays must be a nonempty subset of the campaign weekdays.";
+    if ("weekdays" in group) return "Choose posting weekdays from the Home timeline after creating the campaign.";
   }
   if (campaign.failureAlertTo && !/^\+[1-9][0-9]{6,14}$/.test(campaign.failureAlertTo)) return "Use an international phone number for failure alerts.";
   if (campaign.tracking !== undefined) {

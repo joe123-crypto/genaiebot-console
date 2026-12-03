@@ -25,7 +25,6 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetLineAvailability(); });
 function fill() {
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sale" } });
-  fireEvent.change(screen.getByLabelText("Posting time"), { target: { value: "10:00" } });
   fireEvent.click(screen.getByLabelText(/Market One/)); fireEvent.click(screen.getByLabelText(/Market Two/));
   const file = new File([new Uint8Array([1, 2, 3])], "sale.png", { type: "image/png" });
   Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([1, 2, 3]).buffer });
@@ -50,7 +49,8 @@ describe("new campaign form", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => expect(mock.push).toHaveBeenCalledWith("/campaigns/new/caption"));
     expect(stashed().draft).toMatchObject({ enabled: false, name: "Sale", slug: "sale",
-      schedule: { time: "10:00", timezone: "Africa/Harare" }, groups: [{ jid: "1@g.us" }, { jid: "2@g.us" }] });
+      groups: [{ jid: "1@g.us" }, { jid: "2@g.us" }] });
+    expect(stashed().draft.schedule).toBeUndefined();
     expect(stashed().draft.captions).toBeUndefined();
     expect(stashed().draft.tracking).toBeUndefined();
     expect(stashed().groupNames).toEqual({ "1@g.us": "Market One", "2@g.us": "Market Two" });
@@ -63,18 +63,16 @@ describe("new campaign form", () => {
   it("refuses incomplete details without uploading or stashing", async () => {
     render(<NewCampaignForm {...props} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sale" } });
-    fireEvent.change(screen.getByLabelText("Posting time"), { target: { value: "10:00" } });
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await screen.findByText("Choose between 1 and 20 pictures.");
     expect(sessionStorage.getItem(CAMPAIGN_DRAFT_KEY)).toBeNull();
     expect(mock.push).not.toHaveBeenCalled();
   });
-  it("goes on with just a name and a time when the bot needs no pictures or groups", async () => {
+  it("goes on with just a name when the bot needs no pictures or groups", async () => {
     render(<NewCampaignForm {...props} requirements={{ pictures: false, groups: false }} />);
     expect(screen.getByText(/Optional\. Without a picture, each post is the caption as a text message\./)).toBeTruthy();
     expect(screen.getByText(/Optional\. You can add groups later/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sale" } });
-    fireEvent.change(screen.getByLabelText("Posting time"), { target: { value: "10:05" } });
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => expect(mock.push).toHaveBeenCalledWith("/campaigns/new/caption"));
     expect(stashed().draft).toMatchObject({ name: "Sale", images: [], groups: [] });
@@ -108,7 +106,7 @@ describe("new campaign form", () => {
     render(<NewCampaignForm {...props} paginated />);
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Sale");
     expect((screen.getByLabelText("Enabled") as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByLabelText("Posting time") as HTMLInputElement).value).toBe("10:00");
+    expect(screen.queryByLabelText("Posting time")).toBeNull();
     expect((screen.getByLabelText("Campaign note") as HTMLTextAreaElement).value).toBe("Kept note");
     expect(screen.getByRole("button", { name: "Remove Market One" })).toBeTruthy();
     await waitFor(() => expect(screen.getByAltText("Picture 1: sale.png")).toBeTruthy());

@@ -26,6 +26,15 @@ describe("entry server action", () => {
     expect(await saveScheduleEntriesAction(input)).toMatchObject({ ok: false });
     expect(mock.save).not.toHaveBeenCalled();
   });
+  it("requires the weekday capability only for the extended creation request", async () => {
+    const extended = { ...input, changes: [{ ...input.changes[0], weekdays: [0, 2] }] };
+    expect(await saveScheduleEntriesAction(extended)).toMatchObject({ ok: false });
+    expect(mock.save).not.toHaveBeenCalled();
+    mock.capabilities.mockResolvedValue({ enabled: true, affectsProduction: true, fields: {}, delete: [], scheduleEditing: { edit: true, entries: true, weekdays: true } });
+    mock.save.mockResolvedValue({ operationId: input.operationId, entries: [] });
+    expect(await saveScheduleEntriesAction(extended)).toMatchObject({ ok: true });
+    expect(mock.save).toHaveBeenCalledWith(extended, { by: TEST_ACTOR });
+  });
   it("validates untrusted requests before contacting the bot", async () => {
     for (const invalid of [{ ...input, timezone: "UTC" }, { ...input, date: "2026-02-30" }, { ...input, changes: [] },
       { ...input, changes: [{ ...input.changes[0], entryId: "../bad" }] }]) expect(await saveScheduleEntriesAction(invalid)).toMatchObject({ ok: false });

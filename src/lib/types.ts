@@ -216,10 +216,10 @@ export type WriteCapabilities = {
    *  absent means it has nowhere to put them, and creating with pictures is off. */
   /** `picturesOptional` / `groupsOptional`: the bot saves a campaign without
    *  them (no pictures posts the caption as text). Absent means required. */
-  campaignCreation?: { create: boolean; images: boolean; scheduling: boolean; keyPrefix?: string | null;
+  campaignCreation?: { create: boolean; images: boolean; scheduling: boolean; scheduleOptional?: boolean; keyPrefix?: string | null;
     picturesOptional?: boolean; groupsOptional?: boolean };
   campaignDeletion?: { delete: boolean; reason?: string };
-  scheduleEditing?: { edit: boolean; entries?: boolean; reason?: string };
+  scheduleEditing?: { edit: boolean; entries?: boolean; weekdays?: boolean; reason?: string };
   /** Whether the bot's writer will CREATE a `lines` document. Absent from a bot
    *  whose writer still refuses to, which is read as "cannot". */
   lineCreation?: { create: boolean; reason?: string };
@@ -241,6 +241,8 @@ export type ScheduleSaveResult = {
 
 export type ScheduleEntryState = { minutes: number; paused: boolean; skipped: boolean; deleted: boolean };
 export type ScheduleEntry = {
+  /** False for a saved entry whose recurrence excludes the requested day. */
+  occursOnDate?: boolean;
   entryId: string;
   paused: boolean;
   skipped: boolean;
@@ -254,6 +256,8 @@ export type ScheduleEntryChange = {
   entryId: string;
   expectedRevision: string;
   create: boolean;
+  /** Creation only; omitted by legacy daily-repeat clients. */
+  weekdays?: number[];
   time: string;
   paused: boolean;
   skipped: boolean;

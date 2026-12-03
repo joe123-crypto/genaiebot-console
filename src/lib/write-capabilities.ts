@@ -141,13 +141,13 @@ export function canCreateLine(consoleWrites: boolean, writes: WriteCapabilities 
   return canWrite(consoleWrites, writes, "lines", "number");
 }
 
-/** Creation must reach live config, assets and a registered schedule together. */
+/** Creation saves live campaign content without creating a schedule. */
 export function canCreateCampaign(consoleWrites: boolean, writes: WriteCapabilities | undefined): WriteGate {
   const gate = botGate(consoleWrites, writes);
   if (!gate.allowed) return gate;
   if (!writes?.affectsProduction) return { allowed: false, reason: "Campaign creation requires the bot to use live Firestore configuration." };
   const support = writes.campaignCreation;
-  if (!support?.create || !support.scheduling) return { allowed: false, reason: "Deploy the companion bot update for campaign creation, pictures and scheduling." };
+  if (!support?.create || !support.scheduleOptional) return { allowed: false, reason: "Deploy the companion bot update for creating campaigns without a schedule." };
   if (!support.images) return { allowed: false, reason: "Campaign creation requires R2 images on the bot. Set GENAIE_AD_ASSETS_SOURCE=r2 and GENAIE_AD_ASSETS_BASE_URL to the bucket's public HTTPS URL." };
   return { allowed: true };
 }
@@ -171,4 +171,11 @@ export function canCreateInWorkspace(consoleWrites: boolean, writes: WriteCapabi
     return { allowed: false, reason: "The bot would put pictures in another workspace's folder. Check its GENAIE_WORKSPACE_ID." };
   }
   return gate;
+}
+
+/** Adding selected weekdays requires the newer entry contract. */
+export function canAddScheduleEntry(consoleWrites: boolean, writes: WriteCapabilities | undefined): WriteGate {
+  const gate = canEditScheduleEntries(consoleWrites, writes);
+  if (!gate.allowed) return gate;
+  return writes?.scheduleEditing?.weekdays ? gate : { allowed: false, reason: "Deploy the companion bot update to add campaigns with posting weekdays." };
 }

@@ -14,10 +14,14 @@ import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import { Disclosure } from "@/app/_components/disclosure";
 import { CardStack } from "@/app/_components/card-stack";
 import type { StackCard } from "@/app/_components/card-stack";
-import { CalendarCheck, CalendarOff, CheckCircle2, ClipboardPaste, Copy, Pause, Play, Trash2, X } from "lucide-react";
+import { CalendarCheck, CalendarOff, CheckCircle2, ClipboardPaste, Copy, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import { notifyLiveChange } from "@/app/_components/use-live";
 import { saveScheduleAction, saveScheduleEntriesAction } from "@/app/schedule/actions";
 import type { ScheduleEntriesRequest, ScheduleEntryChange } from "@/src/lib/types";
+
+import { AddCampaignDialog } from "./add-campaign-dialog";
+import type { CampaignRow } from "@/src/lib/live-types";
+import { WEEKDAYS } from "@/src/domains/campaign-days";
 
 const POP_WIDTH = 270;
 /** Rough popover height, only used to decide whether it opens below or above its bar. */
@@ -66,14 +70,14 @@ const editable = (slot: DaySlot) => Boolean(slot.scheduleEdit) && slot.scheduleE
 /** `summary` and `warnings` are passed in rather than read here: the counts and
  * the other warning cards poll their own sources, and this component stays free
  * of live fetching. `warnings` comes most urgent first; the overlaps join last. */
-export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, summary, safetyContext, warnings = [], onEditingChange, lines }: {
+export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, addUnavailableReason, summary, safetyContext, warnings = [], onEditingChange, lines }: {
   slots: DaySlot[]; nowMinutes: number; timezone: string; date: string;
   /** Each line's live state. Groups on a disconnected line are taken out of
    *  every run's length here, at render time, rather than out of `slots`: the
    *  draft and the post-save hold both key on the slots as the server sent
    *  them, and a line changing state is not an edit. */
   lines?: LineAvailabilityMap;
-  saveUnavailableReason?: string; entriesUnavailableReason?: string; summary?: ReactNode; warnings?: SummaryWarning[];
+  saveUnavailableReason?: string; entriesUnavailableReason?: string; addUnavailableReason?: string; summary?: ReactNode; warnings?: SummaryWarning[];
   safetyContext?: SafetyContext;
   /** Lets the page hold the live poll still while there are unsaved changes. Read through
    *  a ref, so it need not be a stable reference. */
@@ -86,6 +90,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   const displayZone = useDisplayTimezone();
   const shift = zoneShiftMinutes(timezone, displayZone);
   const shown = (slot: { minutes: number }) => displayClock(slot.minutes, shift);
+  const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
@@ -118,11 +123,13 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   /** Bots without entry support still move times, so this gates the entry actions alone. */
   const entriesEnabled = !entriesUnavailableReason;
   /** The view as it will actually run: what is drawn, timed and checked for overlaps. */
-  const posted = postingSlots(view, lines);
+  const todayView = view.filter(slot => slot.occursOnDate !== false);
+  const offDayEntries = view.filter(slot => slot.occursOnDate === false && !slot.deleted);
+  const posted = postingSlots(todayView, lines);
   const selectedSlot = posted.find((slot) => slotKey(slot) === selected);
   const groups = new Map<string, DaySlot[]>();
   for (const slot of ordered(posted)) groups.set(slot.slug, [...(groups.get(slot.slug) ?? []), slot]);
-  const activeView = postingSlots(dirty ? view : view.flatMap((slot) => {
+  const activeView = postingSlots(dirty ? todayView : todayView.flatMap((slot) => {
     if (slot.scheduleEdit?.status !== "pending") return [slot];
     if (slot.confirmed) return [{ ...slot, ...slot.confirmed, time: clockLabel(slot.confirmed.minutes) }];
     const minutes = slot.scheduleEdit.confirmedMinutes;
@@ -317,12 +324,33 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     setPasteTime(displayClock(Math.min(1439, Math.ceil(runEndsAt(slot) / 5) * 5), shift));
     setConfirmDelete(false);
   }
+  function addCampaign(campaign: CampaignRow, time: string, weekdays: number[]): string | undefined {
+    if (locked || stale || saving.current || !entriesEnabled || addUnavailableReason) return "The timeline is not available for additions. Close this dialog and reload.";
+    const existing = view.find(slot => slot.slug === campaign.slug);
+    const revision = existing?.scheduleEdit?.revision ?? campaign.scheduleEdit?.revision;
+    if (!revision || !/^[a-f0-9]{64}$/.test(revision)) return "This campaign has no usable schedule revision. Refresh the campaign list and try again.";
+    const minutes = Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+    const occursOnDate = weekdays.includes((new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7);
+    const entry: DaySlot = { slug: campaign.slug, name: campaign.name, entryId: crypto.randomUUID(), minutes, time,
+      targetCount: campaign.targetCount, accounts: campaign.accounts, campaignEnabled: campaign.storeEnabled ?? campaign.enabled,
+      paused: false, skipped: false, deleted: false, confirmed: null, occursOnDate,
+      recurrence: { timezone, weekdays }, scheduleEdit: { revision, editable: true, status: "pending", confirmedMinutes: null } };
+    if (occursOnDate) {
+      const candidate = postingSlots([entry], lines)[0];
+      if (blockedRanges(candidate, posted).some(range => minutes > range.from && minutes < range.to)) {
+        return "This time overlaps another run on a shared WhatsApp line. Choose another time or move that run first.";
+      }
+    }
+    setDraft(previous => ({ date, base: touch(previous, entry), slots: [...(previous?.slots ?? slots), entry] }));
+    setFeedback(null);
+    return undefined;
+  }
   function paste(minutes: number) {
     if (!copied || locked || saving.current || stale) return;
     const source = view.find((slot) => slot.slug === copied && !slot.deleted);
     if (!source || !editable(source)) return;
     const entry: DaySlot = { ...source, entryId: crypto.randomUUID(), minutes, time: clockLabel(minutes), paused: false, skipped: false, deleted: false,
-      confirmed: null, recurrence: { timezone, weekdays: [0, 1, 2, 3, 4, 5, 6] } };
+      confirmed: null, occursOnDate: true, recurrence: { timezone, weekdays: [0, 1, 2, 3, 4, 5, 6] } };
     setDraft((previous) => ({ date, base: touch(previous, entry), slots: [...(previous?.slots ?? slots), entry] }));
     setSelection({ key: slotKey(entry) });
     setConfirmDelete(false);
@@ -373,7 +401,8 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     const request: ScheduleEntriesRequest = uncertain ?? { operationId: crypto.randomUUID(), date, timezone,
       changes: changes.map((slot): ScheduleEntryChange => ({ slug: slot.slug, entryId: slot.entryId ?? "primary",
         expectedRevision: slot.scheduleEdit?.revision ?? "", create: !saved.has(slotKey(slot)), time: slot.time,
-        paused: Boolean(slot.paused), skipped: Boolean(slot.skipped), deleted: Boolean(slot.deleted) })) };
+        paused: Boolean(slot.paused), skipped: Boolean(slot.skipped), deleted: Boolean(slot.deleted),
+        ...(!saved.has(slotKey(slot)) && slot.recurrence && (slot.recurrence.weekdays.length < 7 || !addUnavailableReason) ? { weekdays: slot.recurrence.weekdays } : {}) })) };
     saving.current = true;
     setPending(true);
     setFeedback(null);
@@ -455,15 +484,19 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
         {summary}
       </div>
     </Disclosure>
+    {adding && <AddCampaignDialog timezone={timezone} close={() => setAdding(false)} add={addCampaign} />}
     <section className="card day-timeline" ref={timelineCard} aria-labelledby="day-timeline-title">
       <div className="card-head"><h2 className="card-title" id="day-timeline-title">Day timeline</h2>
         <div className="timeline-actions">{draft && <button type="button" className="btn" onClick={reset} disabled={locked}>Reset</button>}
           <button type="button" className="btn btn-primary" title={saveUnavailableReason} disabled={pending || Boolean(saveUnavailableReason) || !date || (!uncertain && (!dirty || stale))} onClick={save}>
-            {pending ? "Saving…" : uncertain ? "Retry original request" : "Save changes"}</button></div>
+            {pending ? "Saving…" : uncertain ? "Retry original request" : "Save changes"}</button>
+          <button type="button" className="btn" aria-label="Add campaign" title={addUnavailableReason ?? entriesUnavailableReason ?? "Add campaign"}
+            disabled={locked || stale || !entriesEnabled || Boolean(addUnavailableReason)} onClick={event => { closeOptions(); event.currentTarget.focus(); setAdding(true); }}><Plus size={17} aria-hidden /></button></div>
       </div>
       <div className="timeline-feedback" tabIndex={0} role="group" aria-label="Schedule feedback">
         {saveUnavailableReason && <p className="card-note">{saveUnavailableReason}</p>}
         {!saveUnavailableReason && entriesUnavailableReason && <p className="card-note">{entriesUnavailableReason}</p>}
+        {!saveUnavailableReason && !entriesUnavailableReason && addUnavailableReason && <p className="card-note">{addUnavailableReason}</p>}
         {feedback && <p className={feedback.error ? "caption-error" : "card-note"} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
         {stale && !uncertain && <p className="caption-error" role="alert">The schedule changed while you were editing. Reset to load the latest times.</p>}
         {heldBy && <p className="card-note" role="status">Kept clear of {label(heldBy.because)}, which is on {lineLabel(heldBy.line)} until {displayTimelineClock(runEndsAt(heldBy.because), shift)}. Two runs sharing a line double its send rate.</p>}
@@ -471,6 +504,13 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
         {holdPoll && <p className="card-note" role="status">Live updates are paused while you have unsaved changes.</p>}
         <p className="card-note" role="status">{dirty ? "Unsaved changes. The bot still runs the saved schedule until you save." : "Saved schedule. Pending updates retain their last-confirmed times."}</p>
       </div>
+      {offDayEntries.length > 0 && <div className="timeline-feedback" role="region" tabIndex={0} aria-label="Schedules outside this day">
+        <strong>{dirty ? "Pending additions outside this day" : "Saved schedules outside this day"}</strong>
+        {offDayEntries.map(slot => <div key={slotKey(slot)}>{label(slot)} · {slot.time} · {slot.recurrence?.weekdays.map(day => WEEKDAYS[day]).join(", ")} · {timezone}
+          {slot.campaignEnabled === false && " · Campaign off"}
+          {!saved.has(slotKey(slot)) && <button type="button" className="btn" disabled={locked} onClick={() => remove(slot)}>Remove addition</button>}
+        </div>)}
+      </div>}
       <div className="card-pad timeline-body">
         <div className="timeline-scroll" role="region" aria-label="Campaign timeline" tabIndex={0} ref={scroller}>
           <div className="timeline-context">

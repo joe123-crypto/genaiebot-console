@@ -136,7 +136,7 @@ export function CampaignCaptionStep({ gate, loadError, aiUnavailableReason, deta
           uploaded.current.add(image.key);
         }
       }
-      setProgress("Saving campaign and schedule…");
+      setProgress("Saving campaign…");
       sent = true;
       const result = await createAction(request);
       if (!result.ok) {
@@ -150,10 +150,10 @@ export function CampaignCaptionStep({ gate, loadError, aiUnavailableReason, deta
       try { sessionStorage.removeItem(CAMPAIGN_DRAFT_KEY); sessionStorage.removeItem(CAMPAIGN_CAPTIONS_KEY); } catch { /* The drafts leave with the tab. */ }
       void forgetDraftFiles();
       if (result.scheduling === "pending") {
-        setSaved({ slug: result.slug, warning: result.warning || "Campaign saved. Scheduling is pending; the bot will retry automatically." });
+        setSaved({ slug: result.slug, warning: "Campaign saved. Add a schedule from the Home timeline." });
         if (onCreated) await onCreated(result.slug, true);
       } else {
-        setSaved({ slug: result.slug, warning: "Campaign saved." });
+        setSaved({ slug: result.slug, warning: "Campaign saved. Add a schedule from the Home timeline." });
         if (onCreated) await onCreated(result.slug, false);
         else { router.push(`/campaigns/${result.slug}`); router.refresh(); }
       }

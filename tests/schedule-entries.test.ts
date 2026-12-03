@@ -16,6 +16,21 @@ describe("schedule entry contracts", () => {
     expect(validScheduleEntriesRequest({ ...request, changes: [...request.changes, { ...request.changes[0], entryId: "repeat-2" }] })).toBe(true);
   });
 
+  it("validates weekdays on new entries and checks off-day responses against the request", () => {
+    const extended = { ...request, changes: [{ ...request.changes[0], weekdays: [0] }] };
+    expect(validScheduleEntriesRequest(extended)).toBe(true);
+    for (const weekdays of [[], [7], [0, 0], [true], null]) {
+      expect(validScheduleEntriesRequest({ ...request, changes: [{ ...request.changes[0], weekdays }] } as never)).toBe(false);
+    }
+    expect(validScheduleEntriesRequest({ ...extended, changes: [{ ...extended.changes[0], create: false }] })).toBe(false);
+    const entry = { slug: "alpha", entryId: "repeat-1", minutes: 735, time: "12:15", paused: false, skipped: false, deleted: false,
+      campaignEnabled: false, recurrence: { timezone: "Africa/Harare", weekdays: [0] }, occursOnDate: false, confirmed: null,
+      scheduleEdit: { editable: true, revision: "b".repeat(64), status: "ready", confirmedMinutes: null } };
+    expect(isScheduleEntriesResult({ operationId: request.operationId, entries: [entry] }, extended)).toBe(true);
+    expect(isScheduleEntriesResult({ operationId: request.operationId, entries: [{ ...entry, occursOnDate: true }] }, extended)).toBe(false);
+    expect(isScheduleEntriesResult({ operationId: request.operationId, entries: [{ ...entry, recurrence: {} }] }, extended)).toBe(false);
+    expect(isScheduleEntriesResult({ operationId: request.operationId, entries: [{ ...entry, recurrence: { timezone: "Africa/Harare", weekdays: [1] } }] }, extended)).toBe(false);
+  });
   it("requires the matching receipt and independently verified entry states", () => {
     const entry = { slug: "alpha", entryId: "repeat-1", minutes: 735, time: "12:15", paused: false, skipped: false, deleted: false,
       campaignEnabled: true, recurrence: { timezone: "Africa/Harare", weekdays: [0, 1, 2, 3, 4, 5, 6] }, confirmed: null,

@@ -10,7 +10,7 @@ import type { WriteGate } from "@/src/lib/write-capabilities";
 
 /** Said wherever the switch is, so nobody expects it to install a cron. */
 export const NO_CRON_NOTE =
-  "No cron is registered for this campaign, so it stays silent whatever this switch says. Registering one is done on the gateway, not here.";
+  "No runs are scheduled for this campaign. Add it from the Home timeline; switching it on alone does not schedule a run.";
 
 /** What each half of the switch does, said once. The header button below and the
  *  Campaigns table's row ask the operator the same question, and two copies of

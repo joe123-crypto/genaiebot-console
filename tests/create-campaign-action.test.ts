@@ -9,7 +9,7 @@ import { BotUnavailableError, WriteRefusedError } from "@/src/lib/bot-client";
 import { createCampaignAction } from "@/app/campaigns/new/actions";
 beforeEach(() => {
   vi.clearAllMocks(); mock.writable = true;
-  mock.overview.mockResolvedValue({ writes: { enabled: true, affectsProduction: true, workspace: "test-workspace", fields: {}, delete: [], campaignCreation: { create: true, images: true, scheduling: true, keyPrefix: "workspaces/test-workspace/campaigns/" } } });
+  mock.overview.mockResolvedValue({ writes: { enabled: true, affectsProduction: true, workspace: "test-workspace", fields: {}, delete: [], campaignCreation: { create: true, images: true, scheduling: true, scheduleOptional: true, keyPrefix: "workspaces/test-workspace/campaigns/" } } });
   mock.groups.mockResolvedValue({ groups: [{ jid: "1@g.us", status: "active" }] });
   mock.create.mockResolvedValue({ slug: "demo", scheduling: "ready" });
 });
@@ -18,12 +18,18 @@ describe("create campaign action", () => {
     expect(await createCampaignAction(validCampaign())).toEqual({ ok: true, slug: "demo", scheduling: "ready" });
     expect(mock.create).toHaveBeenCalledWith(validCampaign(), { by: TEST_ACTOR }); expect(mock.revalidate).toHaveBeenCalledWith("/schedule");
   });
+  it("rejects scheduling fields before any creation attempt", async () => {
+    const input = { ...validCampaign(), schedule: { time: "09:15", timezone: "Africa/Harare", weekdays: [0] } };
+    expect(await createCampaignAction(input)).toMatchObject({ ok: false, outcome: "not-created", detail: expect.stringContaining("Home timeline") });
+    expect(mock.create).not.toHaveBeenCalled();
+    expect(mock.overview).not.toHaveBeenCalled();
+  });
   it("saves a campaign with no pictures or groups only on a bot that takes one", async () => {
     const bare = { ...validCampaign(), images: [], groups: [] };
     expect(await createCampaignAction(bare)).toMatchObject({ ok: false, detail: "Choose between 1 and 20 pictures.", outcome: "not-created" });
     expect(mock.create).not.toHaveBeenCalled();
     mock.overview.mockResolvedValue({ writes: { enabled: true, affectsProduction: true, workspace: "test-workspace", fields: {}, delete: [],
-      campaignCreation: { create: true, images: true, scheduling: true, keyPrefix: "workspaces/test-workspace/campaigns/", picturesOptional: true, groupsOptional: true } } });
+      campaignCreation: { create: true, images: true, scheduling: true, scheduleOptional: true, keyPrefix: "workspaces/test-workspace/campaigns/", picturesOptional: true, groupsOptional: true } } });
     expect(await createCampaignAction(bare)).toEqual({ ok: true, slug: "demo", scheduling: "ready" });
     expect(mock.create).toHaveBeenCalledWith(bare, { by: TEST_ACTOR });
   });

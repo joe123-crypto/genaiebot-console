@@ -639,3 +639,51 @@ click counts, as with the existing posting implementation. Unconfigured or
 unavailable tracking retains the engine's existing direct-link fallback in both
 posting and previews. Existing sent links and their click history are preserved;
 this update does not rewrite stored campaign copy or send any adverts.
+
+
+## Adding campaigns from the timeline
+
+`genaebot-timeline-scheduling.patch` is based on genaebot
+`7da1ba0a546c49ee02e247b2abaa11559773c58c`, which already supports creating
+campaigns with no schedule (`campaignCreation.scheduleOptional=true`) and adding
+their first independent run. Apply this patch to that base, or check it against
+a newer revision before reconciling overlapping changes.
+
+```bash
+git apply --check /path/to/genaiebot_console/integrations/genaebot-timeline-scheduling.patch
+git apply /path/to/genaiebot_console/integrations/genaebot-timeline-scheduling.patch
+python3 -m pytest -q workspace/lib/test_console_schedule_entries.py workspace/lib/test_console_campaigns.py workspace/lib/test_console_schedule.py workspace/lib/test_console_live.py deploy/test_console_read.py deploy/test_console_schedule_api.py deploy/test_console_campaign_api.py
+```
+
+Install the pinned `deploy/railway/requirements-console.txt` dependencies in the
+test environment for the Firestore stream protocol tests. Deploy the **bot first**,
+then the console. No new credentials, environment flags, or data migration are
+needed. Existing schedules and enabled switches are retained.
+
+The existing authenticated `POST /internal/console/schedule` entry contract gains
+optional `weekdays` on `create: true` changes: unique integers, Monday=0 through
+Sunday=6, with at least one selected. Omission keeps the existing daily-repeat
+behavior. New entries use the request's bot timezone. Changing an existing run
+continues to retain its recurrence; passing weekdays on an update is refused.
+The bot advertises `scheduleEditing.weekdays=true`. The plus button stays disabled
+on earlier bots; existing time edits and daily copy/paste continue to work.
+
+Write responses include every changed entry, even when its recurrence excludes
+the requested date. `occursOnDate=false` marks those entries; `minutes`/`time`
+retain the chosen clock time and `confirmed` is null when there is no confirmed
+occurrence on that date. Daily schedule reads continue to return only actual
+occurrences. Revision checks, atomic audit/receipt writes, scheduler reconciliation
+and idempotent replay are unchanged.
+
+The console's creation action now rejects schedule and group-weekday fields and
+requires `campaignCreation.scheduleOptional`. Restored browser drafts drop those
+obsolete fields and receive a new creation request ID. Campaigns are scheduled
+from Home with the plus button, then Save changes. Off campaigns stay off;
+copy/paste remains available for daily repeat runs. An off-day addition is shown
+outside the day bars while staged and after acceptance, until the next schedule
+snapshot or page reload; it remains saved on its chosen weekdays.
+
+Validate the console with `npm test`, `npm run typecheck`, and `npm run build`.
+Verify a newly created campaign has no scheduler job, then add its first run,
+save, reload, and check its weekdays and unchanged enabled switch. Scheduling
+never triggers an immediate send.

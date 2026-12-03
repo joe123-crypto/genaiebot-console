@@ -16,7 +16,6 @@ const sha = "a".repeat(64);
 const draft = {
   requestId: "12345678-1234-1234-1234-123456789abc", slug: "sale", name: "Sale", enabled: false,
   images: [{ filename: "sale.png", key: `workspaces/test-workspace/campaigns/sale/${sha}.png`, sha256: sha, bytes: 3, contentType: "image/png" }],
-  schedule: { time: "10:00", timezone: "Africa/Harare", weekdays: [0, 1, 2, 3, 4, 5, 6] },
   groups: [{ jid: "1@g.us" }],
 };
 const props = { gate: { allowed: true as const } };
@@ -132,7 +131,7 @@ describe("campaign caption step", () => {
     render(<CampaignCaptionStep {...props} />);
     write("Our latest sale"); await keep();
     await create();
-    await screen.findByText(/Scheduling will retry/);
+    await screen.findByText(/Add a schedule from the Home timeline/);
     expect(mocks.push).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Open saved campaign" }).getAttribute("href")).toBe("/campaigns/sale");
     expect(createButton().disabled).toBe(true);
