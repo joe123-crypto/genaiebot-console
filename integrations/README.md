@@ -731,7 +731,8 @@ is never restored from configuration snapshots or historical dismissal cutoffs.
 ## Permanent WhatsApp line deletion
 
 `genaebot-line-deletion.patch` adds the bot half of **Delete line**. It is based
-on genaebot `79f30e8` (including line creation, live views and reply policies).
+on genaebot `be0c35e` (including live discovery routing, timeline scheduling,
+line creation, live views and reply policies).
 Apply it to that revision or a descendant containing those changes, resolving
 any subsequent source changes before deployment:
 
@@ -774,8 +775,11 @@ It then deletes each assigned group's configuration and campaign assignments
 with a complete audit before-image, clears the shared contact setting when
 needed, and removes only that account from authored gateway configuration.
 WhatsApp groups, campaign definitions, send history and click history stay.
-There is no transfer to another line. An implicit group `account` counts as
-`default`, so deleting the default line removes those assignments too.
+There is no transfer to another line. Saved preferences and the current discovery route both identify affected
+groups. An implicit saved `account` counts as `default`, so deleting the default
+line removes those assignments too. Pending group barriers prevent failover to
+another discovered line from retaining their old campaign assignments; a group
+rediscovered through another line after completion has no saved assignments.
 
 A minimal `lines/<id>` tombstone and `line_deletions/<id>` receipt remain for
 concurrency protection and recovery; the active line configuration and saved

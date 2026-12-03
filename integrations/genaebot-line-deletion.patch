@@ -1,8 +1,8 @@
 diff --git a/README.md b/README.md
-index 17a50f8..5c6a5b9 100644
+index 9cd16c1..bdb8833 100644
 --- a/README.md
 +++ b/README.md
-@@ -2201,3 +2201,29 @@ Validate with `python3 workspace/lib/test_public_campaigns.py`,
+@@ -2290,3 +2290,33 @@ Validate with `python3 workspace/lib/test_public_campaigns.py`,
  `deploy/ci-check.sh`. The installed-runtime customer-bot integration checks
  prompt freshness and instruction publishing in an existing WhatsApp session.
  Campaign ownership and private advert status remain deferred.
@@ -22,7 +22,11 @@ index 17a50f8..5c6a5b9 100644
 +stay visible in live account status with `deletionPending: true`; other mutations
 +are refused. Large cleanups checkpoint and ask for another Delete request.
 +Active pairing and shared login directories refuse deletion before acceptance.
-+An explicit Add can reuse an ID only after cleanup is complete.
++Deletion snapshots the groups routed through the line by discovery as well as
++saved line preferences. Their pending barrier prevents shared-line failover from
++keeping old campaign assignments. After cleanup, another line may discover the
++WhatsApp group again, with no campaign assignments. An explicit Add can reuse a
++line ID only after cleanup is complete.
 +
 +Set the flag on the whole bot service, including campaign runners: live line and
 +group checks prevent a previously started campaign from sending through a deleted
@@ -32,8 +36,30 @@ index 17a50f8..5c6a5b9 100644
 +suite, deployment account/API/write suites, operator config/writer suites,
 +`deploy/test_promo_account_connectivity.py` and the live-index suite
 +(with `deploy/railway/requirements-console.txt` installed).
+diff --git a/deploy/railway/README.md b/deploy/railway/README.md
+index f3a9acd..8c43fe1 100644
+--- a/deploy/railway/README.md
++++ b/deploy/railway/README.md
+@@ -1692,3 +1692,17 @@ writes. Roll back the console before rolling back the bot.
+ `actions.removeDiscovery` is now false and the HTTP dismissal route returns 410.
+ Use **Reset settings** to clear assignments while retaining a discovered row, or
+ explicitly leave the WhatsApp group through its selected member line.
++
++### Permanent line deletion
++
++Enable `GENAIE_LINE_DELETION=1` on the bot service when deploying the line deletion
++update. Keep the existing runtime read key and console-only configuration write
++key; the flag must reach both the API and campaign runners. The API advertises
++`writes.lineDeletion.delete`, stops/logs out the selected account, removes its
++configured group assignments and contact reference with audits, then removes the
++gateway account. A durable receipt allows manual retries after an uncertain
++outcome. Retired lines and their pending groups are excluded from discovery;
++shared-group failover cannot retain the deleted line's campaign assignments.
++Historical sends/clicks, campaign definitions and the actual WhatsApp groups stay.
++Deploy this support before the console button. Keep the flag enabled while
++retirement markers exist so old campaign runs continue to check the live barriers.
 diff --git a/deploy/railway/console-api.py b/deploy/railway/console-api.py
-index ad31e59..2a11bc9 100755
+index ceab9c0..e26b9ad 100755
 --- a/deploy/railway/console-api.py
 +++ b/deploy/railway/console-api.py
 @@ -429,6 +429,9 @@ class Handler(BaseHTTPRequestHandler):
@@ -185,10 +211,10 @@ index 697c19e..0278728 100644
          base = self.serve()
          live = unittest.mock.Mock()
 diff --git a/workspace/bin/console-read b/workspace/bin/console-read
-index aecfda2..321b979 100755
+index 1217bdf..da457a2 100755
 --- a/workspace/bin/console-read
 +++ b/workspace/bin/console-read
-@@ -542,6 +542,7 @@ def write_capabilities():
+@@ -583,6 +583,7 @@ def write_capabilities():
          # A line is made when its WhatsApp account is linked, not typed into a
          # form, so this says only that the writer will create the document.
          "lineCreation": {"create": True},
@@ -197,10 +223,10 @@ index aecfda2..321b979 100755
          # (it posts its caption as text) and with no groups (added later). A bot
          # without them is read by the console as requiring both.
 diff --git a/workspace/lib/console_accounts.mjs b/workspace/lib/console_accounts.mjs
-index a68f764..bbb04d7 100644
+index 3d2ce61..c900bc5 100644
 --- a/workspace/lib/console_accounts.mjs
 +++ b/workspace/lib/console_accounts.mjs
-@@ -185,7 +185,10 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+@@ -196,7 +196,10 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
        const configured = snap.config.channels?.whatsapp?.accounts?.[id];
        const enabled = configured?.enabled !== false && snap.config.channels?.whatsapp?.enabled !== false;
        const identity = await readIdentity(snap.config, id);
@@ -212,7 +238,7 @@ index a68f764..bbb04d7 100644
        return { id, number, enabled, configured: Boolean(configured),
          linked: typeof row?.linked === 'boolean' ? row.linked : identity.linked,
          running: typeof row?.running === 'boolean' ? row.running : null,
-@@ -231,6 +234,12 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+@@ -242,6 +245,12 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
      async dispatch(input) {
        const { action, accountId } = input;
        if (action === 'list') return status();
@@ -225,7 +251,7 @@ index a68f764..bbb04d7 100644
        if (action === 'link-status') {
          expireSessions();
          const session = sessions.get(input.sessionId);
-@@ -249,6 +258,72 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+@@ -260,6 +269,73 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
          return publicSession(session);
        }
        if (typeof accountId !== 'string' || !ACCOUNT_ID.test(accountId)) throw new ControlError(400, 'Use an account ID of 1–64 lowercase letters, digits, underscores or hyphens.');
@@ -262,6 +288,7 @@ index a68f764..bbb04d7 100644
 +          // A Firestore-only line need not be invented in gateway config to delete it.
 +          if (!exists && identity.linked === false) return { unlinked: true };
 +          requireAccount(snap.config, accountId);
++          await publishRoster(accountId, 'unlinked', await readIdentity(snap.config, accountId));
 +          await setEnabled(accountId, false);
 +          const stopped = await gateway.request('channels.stop', params(accountId));
 +          if (!stopped.stopped) throw new ControlError(502, 'Stopping the line could not be confirmed. Retry Delete line to continue.');
@@ -299,12 +326,12 @@ index a68f764..bbb04d7 100644
        const pending = activeSession(accountId);
        if (pending) {
 diff --git a/workspace/lib/console_accounts.test.mjs b/workspace/lib/console_accounts.test.mjs
-index 3760f9c..cf61010 100644
+index d376c10..ebfe21a 100644
 --- a/workspace/lib/console_accounts.test.mjs
 +++ b/workspace/lib/console_accounts.test.mjs
-@@ -248,3 +248,75 @@ test('a line added after the first answers nobody until it is told to', async ()
-   await assert.rejects(f.controller.dispatch({ action: 'link', accountId: 'ads', create: true }),
-     (error) => error.status === 409 && /already exists/.test(error.message));
+@@ -257,3 +257,75 @@ test('an already connected start or link keeps its current discovery generation'
+   await f.controller.dispatch({ action: 'link', accountId: 'ads' });
+   assert.deepEqual(changes, []);
  });
 +
 +test('deletion confirms logout then removes only the requested authored account', async () => {
@@ -379,23 +406,46 @@ index 3760f9c..cf61010 100644
 +  assert.ok(f.config().channels.whatsapp.accounts.ads);
 +});
 diff --git a/workspace/lib/console_campaigns.py b/workspace/lib/console_campaigns.py
-index 5536eeb..564da6b 100644
+index d1db996..059bfe9 100644
 --- a/workspace/lib/console_campaigns.py
 +++ b/workspace/lib/console_campaigns.py
-@@ -326,6 +326,7 @@ def create(data, store, env=None, verify=verify_image, reconcile=None):
-         for selection in data["groups"]:
+@@ -348,6 +348,7 @@ def create(data, store, env=None, verify=verify_image, reconcile=None):
              jid = selection["jid"]
-             group = copy.deepcopy(group_docs.get(jid))
-+            __import__("line_deletion").check_group(raw, group)
-             need(group is not None and promo_membership.is_active(group), "%s is no longer an active configured group" % jid)
+             effective = roster["groups"].get(jid)
+             need(effective is not None and promo_membership.is_active(effective), "%s is no longer an active discovered group" % jid)
++            __import__("line_deletion").check_group(raw, effective, jid)
+             group = copy.deepcopy(group_docs.get(jid) or {})
              group["promos"] = list(dict.fromkeys(list(group.get("promos") or []) + [slug]))
              if selection.get("paused"):
+diff --git a/workspace/lib/group_roster.py b/workspace/lib/group_roster.py
+index 5caec54..b3121c8 100644
+--- a/workspace/lib/group_roster.py
++++ b/workspace/lib/group_roster.py
+@@ -31,6 +31,7 @@ def resolve(membership, env=None, now=None):
+     account_ids.update(p.stem for p in directory.glob('*.json'))
+     if env.get('GENAIE_GROUP_DISCOVERY') == '0':
+         account_ids = set()
++    account_ids.difference_update(membership.get('_retiredLines') or [])
+     for account in sorted(account_ids):
+         if not group_discovery.ACCOUNT.fullmatch(account) or account in {'__proto__', 'constructor', 'prototype'}:
+             continue
+@@ -71,7 +72,10 @@ def resolve(membership, env=None, now=None):
+             continue  # Missing, corrupt, expired and obsolete inventories fail closed.
+     groups = {}
+     settings = membership.get('groups') or {}
++    retiring = set(membership.get('_retiringGroups') or [])
+     for jid, observation in sorted(found.items()):
++        if jid in retiring:
++            continue
+         saved = settings.get(jid) or {}
+         preferred = saved.get('account') or 'default'
+         candidates = observation['posting']
 diff --git a/workspace/lib/line_deletion.py b/workspace/lib/line_deletion.py
 new file mode 100644
-index 0000000..ff7dae4
+index 0000000..a062a56
 --- /dev/null
 +++ b/workspace/lib/line_deletion.py
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,267 @@
 +"""Audited line retirement. Tombstones fence stale writes; retries resume cleanup.
 +
 +Gateway operations remain in the serialized account bridge. Only active config
@@ -432,8 +482,13 @@ index 0000000..ff7dae4
 +    return {key for key, fields in raw.get("lines", []) if config.decode_fields(fields).get("deleted") is True}
 +
 +
-+def check_group(raw, group):
-+    if promo_membership.account_of(group) in deleted_ids(raw):
++def retired_groups(raw):
++    return {jid for _, fields in raw.get("lines", [])
++            for jid in config.decode_fields(fields).get("retiredGroups", [])}
++
++
++def check_group(raw, group, jid=None):
++    if jid in retired_groups(raw) or (group or {}).get("account") in deleted_ids(raw):
 +        raise writer.WriteRefused("This WhatsApp line is being deleted or has been deleted. Choose another line.", status=409)
 +
 +
@@ -474,9 +529,19 @@ index 0000000..ff7dae4
 +                              headers=config._auth(token), opener=urllib.request.urlopen, sleep=time.sleep, missing_ok=True)
 +        active = not row or config.decode_fields(row.get("fields", {})).get("deleted") is not True
 +        if active and jid is not None:
++            # A run may have selected a different shared line after discovery
++            # failover. The group's retirement barrier still applies to it.
++            query = {"structuredQuery": {"from": [{"collectionId": "lines"}], "where": {
++                "fieldFilter": {"field": {"fieldPath": "retiredGroups"}, "op": "ARRAY_CONTAINS", "value": config.encode_value(jid)}}}}
++            barriers = config._request(config.API_ROOT + "/" + config.documents_root(creds["project_id"], env) + ":runQuery",
++                data=__import__("json").dumps(query).encode(), method="POST", headers=dict(config._auth(token), **{"Content-Type": "application/json"}),
++                opener=urllib.request.urlopen, sleep=time.sleep)
++            if any("document" in row for row in barriers):
++                yield False
++                return
 +            group_row = config._request(config.documents_url(creds["project_id"], "groups", jid, env),
 +                                        headers=config._auth(token), opener=urllib.request.urlopen, sleep=time.sleep, missing_ok=True)
-+            active = bool(group_row) and promo_membership.account_of(config.decode_fields(group_row.get("fields", {}))) == account
++            active = bool(group_row)
 +        yield active
 +
 +
@@ -519,10 +584,20 @@ index 0000000..ff7dae4
 +                        raise writer.WriteRefused("This line does not exist.", status=404)
 +                    audit_id, audit = writer.audit_document(actor, "lines", account, before, None, reason="Delete WhatsApp line")
 +                    audit["change"] = "deleted"
-+                    operation = {"stage": "accepted", "actor": actor, "removedGroups": 0, "contactCleared": False, "audit": audit_id}
++                    raw = {name: store.list(name) for name in ("settings", "lines", "campaigns", "groups")}
++                    membership = config.assemble(raw)[0]
++                    projected, _ = __import__("group_roster").resolve(membership, env)
++                    saved = {jid: config.decode_fields(fields) for jid, fields in raw["groups"]}
++                    targets = {jid: promo_membership.account_of(group) for jid, group in saved.items()
++                               if promo_membership.account_of(group) == account}
++                    for jid, group in projected["groups"].items():
++                        if group.get("account") == account:
++                            targets[jid] = promo_membership.account_of(saved.get(jid))
++                    operation = {"stage": "accepted", "actor": actor, "removedGroups": 0, "contactCleared": False, "audit": audit_id,
++                                 "groups": targets}
 +                    # Shared with every writer's transactional line read. This
 +                    # marker also filters groups/contact while cleanup is pending.
-+                    commit(store, [("lines", account, {"deleted": True}, before is not None),
++                    commit(store, [("lines", account, {"deleted": True, "retiredGroups": sorted(targets)}, before is not None),
 +                                   ("line_deletions", account, operation, False), ("audit", audit_id, audit, False)], env=env)
 +            finally:
 +                store.rollback()
@@ -536,7 +611,8 @@ index 0000000..ff7dae4
 +            # Each group and its before-image are removed together. No batch limit,
 +            # no lost concurrent edits; a failed commit does not advance the count.
 +            for jid, fields in store.list("groups"):
-+                if promo_membership.account_of(config.decode_fields(fields)) != account:
++                previous = operation.get("groups", {}).get(jid)
++                if previous is None and promo_membership.account_of(config.decode_fields(fields)) != account:
 +                    continue
 +                if time.monotonic() >= deadline:
 +                    raise writer.WriteRefused("Deletion is in progress. The line is blocked from sending. Retry Delete line to finish cleanup.", status=503)
@@ -544,7 +620,8 @@ index 0000000..ff7dae4
 +                try:
 +                    current = store.get("groups", jid)
 +                    operation = store.get("line_deletions", account)
-+                    if current is None or promo_membership.account_of(current) != account:
++                    current_account = promo_membership.account_of(current)
++                    if current is None or current_account not in {account, previous}:
 +                        continue
 +                    audit_id, audit = writer.audit_document(operation["actor"], "groups", jid, current, None, reason="Deleted WhatsApp line " + account)
 +                    operation["removedGroups"] += 1
@@ -569,7 +646,7 @@ index 0000000..ff7dae4
 +        # acknowledgement confirms the authored config is absent and applied.
 +        gateway({"action": "forget", "accountId": account})
 +        operation["stage"] = "complete"
-+        commit(store, [("line_deletions", account, operation, True)], env=env)
++        commit(store, [("line_deletions", account, operation, True), ("lines", account, {"deleted": True}, True)], env=env)
 +        return result(account, operation)
 +
 +
@@ -637,14 +714,19 @@ index 0000000..ff7dae4
 +                store.rollback()
 +        return gateway(request)
 diff --git a/workspace/lib/operator_config.py b/workspace/lib/operator_config.py
-index 14f5add..e5f32c4 100644
+index 14f5add..237e852 100644
 --- a/workspace/lib/operator_config.py
 +++ b/workspace/lib/operator_config.py
-@@ -581,11 +581,18 @@ def assemble(raw):
+@@ -581,11 +581,23 @@ def assemble(raw):
      defaults = _without(settings, RANK, *TOP_LEVEL_SETTINGS)
      defaults["accounts"] = dict((line_id, _without(data, RANK))
                                  for line_id, data in decoded["lines"])
 +    retired_lines = {key for key, data in decoded["lines"] if data.get("deleted") is True}
++    retiring_groups = {jid for _, data in decoded["lines"] for jid in data.get("retiredGroups", [])}
++    if retired_lines:
++        membership["_retiredLines"] = sorted(retired_lines)
++    if retiring_groups:
++        membership["_retiringGroups"] = sorted(retiring_groups)
 +    defaults["accounts"] = {key: value for key, value in defaults["accounts"].items() if key not in retired_lines}
 +    if defaults.get("contact_account") in retired_lines:
 +        defaults["contact_account"] = None
@@ -655,12 +737,12 @@ index 14f5add..e5f32c4 100644
                                  for jid, data in decoded["groups"])
 +    import promo_membership
 +    membership["groups"] = {jid: group for jid, group in membership["groups"].items()
-+                            if promo_membership.account_of(group) not in retired_lines}
++                            if group.get("account") not in retired_lines and jid not in retiring_groups}
      enabled = dict((slug, data.get("enabled", True)) for slug, data in decoded["campaigns"])
      # Retain negative switches while removing definitions and stale references.
      import campaign_deletion
 diff --git a/workspace/lib/operator_writer.py b/workspace/lib/operator_writer.py
-index d9a62cf..693c6b2 100644
+index 7ddbd52..6defed9 100644
 --- a/workspace/lib/operator_writer.py
 +++ b/workspace/lib/operator_writer.py
 @@ -336,10 +336,18 @@ def prepare(raw, collection, doc_id, patch):
@@ -678,11 +760,11 @@ index d9a62cf..693c6b2 100644
          current[operator_config.RANK] = next_rank(_decoded(raw, collection))
      fields = apply_fields(collection, current, patch)
 +    if collection == "groups":
-+        line_deletion.check_group(raw, fields)
++        line_deletion.check_group(raw, fields, doc_id)
      problems = reinterpreted(collection, patch, fields)
      if problems:
          raise WriteRefused("this change would be read differently from how it was "
-@@ -433,7 +441,8 @@ def write(collection, doc_id, patch, actor, env=None, *, opener=None, signer=Non
+@@ -439,7 +447,8 @@ def write(collection, doc_id, patch, actor, env=None, *, opener=None, signer=Non
          except operator_config.ConfigInvalid as ex:
              raise WriteRefused(str(ex)) from ex
      import campaign_deletion
@@ -693,10 +775,10 @@ index d9a62cf..693c6b2 100644
      now = now or time.time
      fetch_args = {"opener": opener, "signer": signer, "now": now, "sleep": sleep}
 diff --git a/workspace/lib/promo_broadcast.py b/workspace/lib/promo_broadcast.py
-index fdf72ea..715ab81 100644
+index 7ada7a3..6f2461c 100644
 --- a/workspace/lib/promo_broadcast.py
 +++ b/workspace/lib/promo_broadcast.py
-@@ -1372,7 +1372,11 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+@@ -1430,7 +1430,11 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
                  "SEND FAILED for %s: no advertised number for account %r "
                  "(check membership.json defaults.accounts)\n" % (jid, account))
              continue
@@ -711,10 +793,10 @@ index fdf72ea..715ab81 100644
                  break
 diff --git a/workspace/lib/test_line_deletion.py b/workspace/lib/test_line_deletion.py
 new file mode 100644
-index 0000000..68bc963
+index 0000000..c45a4cb
 --- /dev/null
 +++ b/workspace/lib/test_line_deletion.py
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,200 @@
 +"""Real retirement state machine over an atomic in-memory Firestore transport."""
 +import copy
 +import os
@@ -861,8 +943,8 @@ index 0000000..68bc963
 +            with deletion.submission("test", JID_A, self.env) as active: self.assertFalse(active)
 +            self.assertEqual(read.call_count, 1)
 +            # Even after explicit ID reuse, a run's stale group snapshot cannot send.
-+            for current_group, expected in [(None, False), ({"account": "default"}, False), ({"account": "test"}, True)]:
-+                read.side_effect = [{"fields": config.encode_fields({"number": "+263123456789"})}, None if current_group is None else {"fields": config.encode_fields(current_group)}]
++            for current_group, expected in [(None, False), ({"account": "default"}, True), ({"account": "test"}, True)]:
++                read.side_effect = [{"fields": config.encode_fields({"number": "+263123456789"})}, [], None if current_group is None else {"fields": config.encode_fields(current_group)}]
 +                with deletion.submission("test", JID_A, self.env) as active: self.assertEqual(active, expected)
 +            read.side_effect = config.ConfigUnavailable("outage")
 +            with self.assertRaises(config.ConfigUnavailable):
@@ -874,6 +956,38 @@ index 0000000..68bc963
 +            factory.assert_called_once_with(self.env)
 +            with self.assertRaises(writer.WriteRefused):
 +                deletion.control({"action": "delete", "accountId": "test", "actor": "operator"}, self.gateway, self.env)
++
++    def test_discovery_selected_line_is_retired_without_shared_group_failover(self):
++        from roster_test_support import inventory
++        import group_roster
++        self.put("groups", JID_A, {"promos": ["cv"], "status": "active", "note": "no line preference"})
++        inventory(self.tmp.name, [JID_A], "test")
++        inventory(self.tmp.name, [JID_A], "secondary")
++        # Sorted candidate names choose secondary; make test the explicit preference
++        # in discovery by keeping secondary paused until acceptance is recorded.
++        inventory(self.tmp.name, [JID_A], "secondary", connected=False)
++        self.failure = "delete-unlink"
++        with self.assertRaises(writer.WriteRefused): self.delete()
++        inventory(self.tmp.name, [JID_A], "secondary")
++        raw = {name: self.store.list(name) for name in config.COLLECTIONS}
++        membership = config.assemble(raw)[0]
++        projected, _ = group_roster.resolve(membership, self.env)
++        self.assertNotIn(JID_A, projected["groups"])
++        self.assertIn(JID_A, self.store.get("lines", "test")["retiredGroups"])
++        with self.assertRaises(writer.WriteRefused): writer.prepare(raw, "groups", JID_A, {"promos": ["cv"]})
++        self.failure = None
++        self.assertEqual(self.delete()["removedGroups"], 1)
++        raw = {name: self.store.list(name) for name in config.COLLECTIONS}
++        projected, _ = group_roster.resolve(config.assemble(raw)[0], self.env)
++        self.assertEqual(projected["groups"][JID_A]["account"], "secondary")
++        self.assertEqual(projected["groups"][JID_A]["promos"], [])
++
++    def test_fresh_group_barrier_blocks_an_old_runs_shared_line_failover(self):
++        with patch.object(config, "credentials", return_value={"project_id": "test"}), patch.object(config, "access_token", return_value="fixture"), patch.object(config, "_request") as read:
++            read.side_effect = [{"fields": config.encode_fields({"number": "+123"})}, [{"document": {"name": "retired-line"}}]]
++            with deletion.submission("secondary", JID_A, self.env) as active:
++                self.assertFalse(active)
++            self.assertEqual(read.call_count, 2)
 +
 +    def test_capability_is_off_by_default(self):
 +        self.assertFalse(deletion.capability({})["delete"])
