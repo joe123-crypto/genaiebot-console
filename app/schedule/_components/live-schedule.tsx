@@ -4,7 +4,7 @@ import { EntryTimeline } from "./entry-timeline";
 import { ScheduleCounts } from "./schedule-counts";
 import { canAddScheduleEntry, canEditSchedule, canEditScheduleEntries } from "@/src/lib/write-capabilities";
 import { minutesOfDay, plural } from "@/src/lib/format";
-import { SyncNotice, syncProblem } from "@/app/_components/live-page";
+import { SyncNotice, syncProblem, useRosterFreshness } from "@/app/_components/live-page";
 import { StoppedLinesNotice } from "@/app/_components/line-notice";
 import { useLineAvailability } from "@/app/_components/use-line-availability";
 import { stoppedLines } from "@/src/domains/line-availability";
@@ -15,6 +15,7 @@ import type { SafetyContext } from "@/src/domains/send-safety";
 
 export function LiveScheduleView({ initial, initialError, writable }: { initial: LiveSchedule | null; initialError?: string; writable: boolean }) {
   const [data, setData] = useState(initial);
+  const rosterExpired = useRosterFreshness(data?.roster);
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [now, setNow] = useState<number | null>(null);
   /** Held still while the timeline has a draft, so a poll cannot move the saved times out
@@ -35,7 +36,7 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
     if (latest.current?.revision) query.set("since", latest.current.revision);
     try { const next = await liveFetch<LiveSchedule>("schedule", query, signal);
       if (signal?.aborted) return;
-      setData(previous => next.unchanged && previous ? { ...previous, sync: next.sync } : next); setError(null);
+      setData(previous => next.unchanged && previous ? { ...previous, sync: next.sync, roster: next.roster } : next); setError(null);
     } catch (reason) { if (!signal?.aborted) setError(reason instanceof Error ? reason.message : "Schedule updates unavailable."); }
   }
   useEffect(() => { if (initial) return; const controller = new AbortController(); void read(controller.signal); return () => controller.abort(); }, [initial]);
@@ -63,15 +64,15 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
    *  every other card in doubt, and a stopped line is posting nothing now,
    *  where an overlap is only a risk. The timeline adds the overlaps last. */
   const warnings: SummaryWarning[] = [];
-  if (syncProblem(data?.sync, error)) warnings.push({ key: "sync", name: "The schedule may be out of date",
-    render: (pager) => <SyncNotice sync={data?.sync} error={error} pager={pager} /> });
+  if (rosterExpired || syncProblem(data?.sync, error)) warnings.push({ key: "sync", name: "The schedule may be out of date",
+    render: (pager) => <SyncNotice sync={data?.sync} error={rosterExpired ? "Group discovery could not be verified. Posting counts are unavailable; your draft is kept." : error} pager={pager} /> });
   // Keyed by the lines, so a line that stops while another card is in front still comes to the top.
   if (stopped.length) warnings.push({ key: `lines:${stopped.map(({ id }) => id).join(",")}`, count: stopped.length,
     name: `${plural(stopped.length, "line")} not posting`,
     render: (pager) => <StoppedLinesNotice state={availability} pager={pager} /> });
   const timeline = Boolean(data?.slots && data.date && data.timezone);
   return <>{!timeline && <SyncNotice sync={data?.sync} error={error} />}{data?.slots && data.date && data.timezone ?
-    <EntryTimeline slots={data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
+    <EntryTimeline slots={rosterExpired ? data.slots.map(slot => ({ ...slot, targetCount: 0, accounts: {} })) : data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
       saveUnavailableReason={gate.allowed ? undefined : gate.reason}
       entriesUnavailableReason={entryGate.allowed ? undefined : entryGate.reason}
       addUnavailableReason={addGate.allowed ? undefined : addGate.reason}

@@ -33,7 +33,7 @@ import {
 } from "@/src/domains/group-filter";
 import { campaignTitle, confirmLabel, groupLabel, heldBackLabel, shortJid } from "@/src/lib/format";
 import {
-  groupLine, lineReason, lineStopped, lineWithheld, type LineAvailabilityMap,
+  groupLine, lineReason, lineStopped, type LineAvailabilityMap,
 } from "@/src/domains/line-availability";
 import type { Group, GroupStatus } from "@/src/lib/types";
 
@@ -110,10 +110,6 @@ type Props = {
    *  first good read -- every line reads "cannot tell" and the table behaves
    *  exactly as it did, which is the only direction this may fail in. */
   lines?: LineAvailabilityMap | null;
-  /** Rows whose line is disconnected are held back by default. This lists them
-   *  anyway, marked. */
-  showHidden?: boolean;
-  onShowHidden?: () => void;
 };
 
 const VIEWS: GroupView[] = ["all", "needs-decision", "advertising", "no-campaign"];
@@ -123,7 +119,7 @@ export function GroupsTable({
   groups, disabledPromos, rotates = true, writesEnabled, editing = NO_EDITING, initialFilter,
   campaigns = NO_CAMPAIGNS, campaignGate = NO_CAMPAIGN_WRITES,
   removeGate = NO_CAMPAIGN_WRITES, scheduleGate = NO_CAMPAIGN_WRITES, remote, pagination, scrollRef,
-  lines, showHidden = false, onShowHidden,
+  lines,
 }: Props) {
   const displayZone = useDisplayTimezone();
   const id = useId();
@@ -172,15 +168,9 @@ export function GroupsTable({
   /** A group an operator may put into a campaign. The bot refuses a non-active
    *  one, and a disconnected line has nothing to post through. A pause is
    *  deliberate and one click undoes it, so it does not block configuring. */
-  const assignable = (group: Group) => group.status === "active" && !lineWithheld(lineOf(group));
+  const assignable = (group: Group) => group.status === "active";
   const listed = remote ? groups : sortGroupsForTable(filterGroups(groups, filter));
-  /* Held back, not dropped: the row is still a record, the banner's "Show them"
-     lists it, and one already ticked stays so a selection cannot shrink from
-     under the operator. Before the first good gateway read every line reads
-     "cannot tell", so nothing is held back and the table is as it was. */
-  const visible = showHidden ? listed
-    : listed.filter((group) => !lineWithheld(lineOf(group)) || selectedGroups.has(group.jid));
-  const heldBack = listed.length - visible.length;
+  const visible = listed;
   const canAssign = writesEnabled && campaignGate.allowed;
   // Removal is offered whatever the group's status: the bot refuses to add an
   // on-hold group to a campaign, but never refuses to take one out.
@@ -358,14 +348,11 @@ export function GroupsTable({
         shown={visible.length}
         total={remote?.total ?? groups.length}
         noun="group"
-        /* Rows held back make "Showing all N groups" a lie, so the count has to
-           name both numbers even when no facet is set. */
-        unfiltered={unfiltered && heldBack === 0 && (!remote || visible.length === remote.total)}
+        unfiltered={unfiltered && (!remote || visible.length === remote.total)}
       >
         <p className="card-note groups-table-key">
-          Groups needing a decision are listed first. A group the bot cannot post in returns{" "}
-          <code>forbidden</code> at send time; one it has left returns <code>item-not-found</code>.
-          A cap is posts a day, from any campaign. Highlighted campaigns are the ones today&apos;s
+          Groups discovered on your connected or deliberately paused lines appear here.
+          New groups can be assigned immediately. A cap is posts a day, from any campaign. Highlighted campaigns are the ones today&apos;s
           rotation gives those posts
           to; one marked <span className="tag-turn" aria-hidden="true">⟳</span> is waiting its turn
           {rotates
@@ -373,19 +360,6 @@ export function GroupsTable({
             : " — but turns are off in Settings, so it keeps waiting"}. A struck-through campaign
           is switched off or paused for the group, and waits for nothing.
         </p>
-        {heldBack > 0 ? (
-          /* Scoped to the rows loaded, and saying so. The table pages as you
-             scroll, so only the banner above -- which counts from the lines
-             view -- can give a total. */
-          <p className="card-note groups-held-note" role="status">
-            {heldBack === 1
-              ? "One group loaded is hidden: its line is not connected."
-              : `${heldBack} of the groups loaded are hidden: their line is not connected.`}{" "}
-            {onShowHidden ? (
-              <button type="button" className="link" onClick={onShowHidden}>Show them</button>
-            ) : null}
-          </p>
-        ) : null}
       </FilterSummary>
 
       {canAssign ? (
@@ -549,12 +523,9 @@ export function GroupsTable({
                       {writesEnabled ? remote ? <button type="button" className="row-action"
                         aria-label={`Add campaign to ${confirmLabel(group)}`} aria-haspopup="dialog"
                         disabled={!campaignGate.allowed || !assignable(group)}
-                        title={lineWithheld(line) ? lineReason(group.account, line) ?? undefined : undefined}
                         onClick={() => setCampaignGroup(group)}>+</button>
                         : <AddGroupCampaign group={group} campaigns={campaigns}
-                          gate={lineWithheld(line)
-                            ? { allowed: false, reason: lineReason(group.account, line) ?? READ_ONLY_REASON }
-                            : campaignGate} /> : null}
+                          gate={campaignGate} /> : null}
                     </div>
                   </td>
                   <td>
@@ -606,10 +577,8 @@ export function GroupsTable({
                 <td colSpan={columns}>
                   <div className="empty">
                     {groups.length === 0
-                      ? "No groups on record."
-                      : heldBack > 0
-                        ? "Every group here is on a line that is not connected."
-                        : "No group matches these filters."}
+                      ? "No groups discovered on your eligible WhatsApp lines."
+                      : "No group matches these filters."}
                   </div>
                 </td>
               </tr>

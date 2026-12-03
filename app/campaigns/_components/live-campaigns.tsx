@@ -33,7 +33,7 @@ export function LiveCampaigns({ initial, initialError, filter: initialFilter, wr
     {(data.page?.deletions ?? []).filter(deletion => deletion.cleanup === "pending").map(deletion =>
       <div className="banner" role="status" key={deletion.slug}>{deletion.name} deleted. Cleanup is pending; the bot retries automatically. {deletion.detail}</div>)}
     </div>
-    <CampaignsTable scrollRef={scrollRoot} endRef={end} campaigns={data.rows} initialFilter={initialFilter} writesEnabled={writable}
+    <CampaignsTable rosterAvailable={!data.rosterExpired} scrollRef={scrollRoot} endRef={end} campaigns={data.rows} initialFilter={initialFilter} writesEnabled={writable}
       switchGate={canWrite(writable, writes, "campaigns", "enabled")} deleteGate={deleteGate}
       remote={{ onFilter: setFilter, total: data.page?.total ?? 0, lines: data.page?.facets?.lines ?? [] }} />
     <LoadMore scrollRoot={scroller} target={end} next={data.page?.nextCursor} loading={data.loading} load={data.loadMore} /></div>;

@@ -19,12 +19,29 @@ export function SyncNotice({ sync, error, pager }: { sync?: SyncStatus; error?: 
     {" "}Your current data and drafts are kept.</span>{pager}</p> : null;
 }
 
+export function useRosterFreshness(roster?: import("@/src/lib/types").RosterStatus) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!roster) return;
+    const deadline = Date.parse(roster.validUntil);
+    const update = () => setNow(Date.now());
+    update();
+    const timer = setTimeout(update, Math.max(0, deadline - Date.now()) + 1);
+    window.addEventListener("online", update);
+    document.addEventListener("visibilitychange", update);
+    return () => { clearTimeout(timer); window.removeEventListener("online", update); document.removeEventListener("visibilitychange", update); };
+  }, [roster?.validUntil]);
+  const deadline = roster ? Date.parse(roster.validUntil) : Infinity;
+  return roster ? !Number.isFinite(deadline) || now >= deadline : false;
+}
+
 export function useLivePage<T>(view: string, initial: LivePage<T> | null, query: string, rowKey: (row: T) => string,
   root: React.RefObject<HTMLElement | null>, initialError?: string, scrollRoot?: React.RefObject<HTMLElement | null>) {
   const [page, setPage] = useState(initial);
   const [rows, setRows] = useState<T[]>(initial?.rows ?? []);
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [loading, setLoading] = useState(false);
+  const expired = useRosterFreshness(page?.roster);
   const state = useRef({ page, query, rows }); state.current = { page, query, rows };
   const epoch = useRef(0);
   const busy = useRef(false);
@@ -77,7 +94,7 @@ export function useLivePage<T>(view: string, initial: LivePage<T> | null, query:
       }
       if (controller.signal.aborted || generation !== epoch.current) return;
       setError(null);
-      if (data.unchanged) { setPage(previous => previous ? { ...previous, sync: data.sync } : data); return; }
+      if (data.unchanged) { setPage(previous => previous ? { ...previous, sync: data.sync, roster: data.roster } : data); return; }
       displayedQuery.current = current.query;
       // Restore inside the committed DOM; a requestAnimationFrame can precede
       // React's concurrent update and measure the old rows.
@@ -112,6 +129,11 @@ export function useLivePage<T>(view: string, initial: LivePage<T> | null, query:
     return () => { epoch.current++; inFlight.current?.abort(); window.removeEventListener("genaie:changed", changed); };
   }, []);
   useLivePoll(signal => request(signal));
-  return { page, rows, error, loading, loadMore: () => { if (page?.nextCursor) void request(undefined, true); },
+  const membershipExpired = expired && (view === "groups" || view === "preview");
+  return { page: membershipExpired && page ? { ...page, rows: [], total: 0, nextCursor: null } : page,
+    rows: membershipExpired ? [] : rows,
+    rosterExpired: expired,
+    error: expired && page ? "Group discovery could not be verified. Refreshing the roster; your drafts are kept." : error,
+    loading, loadMore: () => { if (page?.nextCursor) void request(undefined, true); },
     refresh: () => setRefreshKey(value => value + 1) };
 }

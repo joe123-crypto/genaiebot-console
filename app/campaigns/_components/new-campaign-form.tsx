@@ -13,7 +13,7 @@ import type { WriteGate } from "@/src/lib/write-capabilities";
 import { useLineAvailability } from "@/app/_components/use-line-availability";
 import { groupLine, lineNote, lineWithheld } from "@/src/domains/line-availability";
 
-type GroupChoice = Pick<Group, "jid" | "name" | "account" | "status">;
+type GroupChoice = Pick<Group, "jid" | "name" | "account" | "status" | "memberAccounts">;
 type Picture = { id: string; file: File; preview: string; uploaded?: CampaignImageUpload };
 export function NewCampaignForm({ groups: incomingGroups, gate, loadError, paginated = false, keyPrefix,
   nextHref = "/campaigns/new/caption", cancelHref = "/campaigns", requirements = CAMPAIGN_REQUIRES_ALL }: {
@@ -83,7 +83,7 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
    *  post through; a paused one is a deliberate stop that one click undoes, so
    *  it stays pickable and only wears a note. */
   const pickable = (group: GroupChoice) =>
-    group.status === "active" && !lineWithheld(groupLine(availability.map, group.account));
+    group.status === "active" && (group.memberAccounts !== undefined || !lineWithheld(groupLine(availability.map, group.account)));
   const unavailable = Object.keys(selected).filter((jid) => !groups.some((group) => group.jid === jid && pickable(group)));
   // A paused assignment sends nothing, so it does not lengthen the run.
   const sending = Object.values(selected).filter((settings) => !settings.paused).length;

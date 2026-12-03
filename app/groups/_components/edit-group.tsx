@@ -179,7 +179,9 @@ export function EditGroup({ group, label, lines, tiers, gate, editable, initiall
               <select id={`${id}-account`} className="modal-input" value={draft.account}
                       disabled={disabled("account")}
                       onChange={(event) => set("account", event.target.value)}>
-                {lines.map((line) => <option key={line} value={line}>{line}</option>)}
+                {opened.preferredAccount && opened.memberAccounts && !opened.memberAccounts.includes(opened.preferredAccount)
+                  ? <option value={opened.preferredAccount} disabled>{opened.preferredAccount} (not a current member)</option> : null}
+                {(opened.memberAccounts ?? lines).map((line) => <option key={line} value={line}>{line}</option>)}
               </select>
             ))}
             {control("daily_cap", (

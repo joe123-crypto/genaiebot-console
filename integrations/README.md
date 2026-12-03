@@ -687,3 +687,43 @@ Validate the console with `npm test`, `npm run typecheck`, and `npm run build`.
 Verify a newly created campaign has no scheduler job, then add its first run,
 save, reload, and check its weekdays and unchanged enabled switch. Scheduling
 never triggers an immediate send.
+
+
+## Discovery-based group roster
+
+`genaebot-discovery-roster.patch` targets bot commit
+`3f68ff4` (current `main` at implementation). It includes the bot code and
+its regression fixtures. In a clean bot checkout at that revision:
+
+```sh
+git apply --check /path/to/genaiebot_console/integrations/genaebot-discovery-roster.patch
+git apply /path/to/genaiebot_console/integrations/genaebot-discovery-roster.patch
+./deploy/ci-check.sh
+```
+
+Requires the companion bot's `groupRoster: 1` live API contract and
+`writes.groupRoster: 1`. Install `group_roster.py` together with the discovery,
+account-control, config resolver, writer, campaign creation, live API, read bridge,
+and broadcaster changes. Deploy the bot before the console. Older backends show
+an explicit upgrade requirement; there is no Firestore-roster fallback.
+
+`groups/<jid>` remains settings storage. There is no bulk rewrite or deletion.
+Connection events, discovery scans, heartbeats and roster polling make zero
+Firestore writes. The first explicit assignment/configuration save creates a
+sparse audited settings document, atomically with its changes. Resetting settings
+keeps the discovered row. Legacy discovery-dismissal controls are retired.
+
+Runtime inventories include the connection identity hash, generation, heartbeat,
+and successful scan generation. Successful complete scans replace membership;
+failed scans retain observations without renewing scan freshness. Membership events
+trigger debounced scans; self-removal prunes immediately. Heartbeats run every
+30 seconds and expire after 90 seconds. Connected inventories expire after two
+hours without a successful scan. Explicit pause retains the same linked identity's
+inventory for configuration only; restart requires discovery for the new session.
+
+Verify `/internal/console/live/groups` lists never-saved groups, removes disconnected
+memberships, renews `roster.validUntil` on unchanged polls, and invalidates cursors
+when roster content changes. Verify first assignment, reset, reconnection,
+shared-line failover and a mid-run disconnect in a non-production workspace before
+rolling out the console. Roll back the console before the bot. Discovery presence
+is never restored from configuration snapshots or historical dismissal cutoffs.

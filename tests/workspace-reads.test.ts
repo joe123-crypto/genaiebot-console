@@ -26,7 +26,7 @@ describe("concurrent reads for two workspaces", () => {
   it("never share a request, an address or a token", async () => {
     let release!: () => void;
     const ready = new Promise<void>((resolve) => { release = resolve; });
-    const fetch = vi.fn(async (url: string, _init?: RequestInit) => { await ready; return Response.json({ campaigns: [], from: url }); });
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => { await ready; return Response.json({ groupRoster: 1, roster: { version: 1, validUntil: "2099-01-01T00:00:00Z" }, campaigns: [], from: url }); });
     vi.stubGlobal("fetch", fetch);
     vi.mocked(botTarget).mockResolvedValueOnce(ALICE).mockResolvedValueOnce(BOB);
     const reads = Promise.all([getOverview(), getOverview()]);
@@ -41,7 +41,7 @@ describe("concurrent reads for two workspaces", () => {
   });
 
   it("applies to live views too", async () => {
-    const fetch = vi.fn(async (url: string) => Response.json({ from: url }));
+    const fetch = vi.fn(async (url: string) => Response.json({ groupRoster: 1, roster: { version: 1, validUntil: "2099-01-01T00:00:00Z" }, from: url }));
     vi.stubGlobal("fetch", fetch);
     vi.mocked(botTarget).mockResolvedValueOnce(ALICE).mockResolvedValueOnce(BOB);
     const [alice, bob] = await Promise.all([getLiveView<{ from: string }>("groups"), getLiveView<{ from: string }>("groups")]);

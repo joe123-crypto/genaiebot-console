@@ -84,6 +84,7 @@ describe("newGroupFromDiscovered", () => {
 /* -------------------------------------------------------------- actions -- */
 
 const updateGroup = vi.fn();
+const updateGroupBatch = vi.fn();
 const getGroups = vi.fn();
 const removeGroupDiscovery = vi.fn();
 const getOverview = vi.fn();
@@ -91,6 +92,7 @@ const revalidate = vi.fn();
 
 async function loadActions(writes = true) {
   vi.resetModules();
+  updateGroupBatch.mockReset().mockImplementation(async (changes, options) => { await updateGroup(changes[0].id, changes[0].fields, options); return { done: [changes[0].id], changed: 1 }; });
   for (const fn of [updateGroup, getGroups, getOverview, removeGroupDiscovery, revalidate]) fn.mockReset();
   getGroups.mockResolvedValue({ groups: [group()], discoveredGroups: [] });
   getOverview.mockResolvedValue({
@@ -115,7 +117,7 @@ async function loadActions(writes = true) {
       }
     }
     return {
-      updateGroup, getGroups, getOverview, getConfiguration: getOverview, deleteGroup: vi.fn(), removeGroupDiscovery,
+      updateGroup, updateGroupBatch, getGroups, getOverview, getConfiguration: getOverview, deleteGroup: vi.fn(), removeGroupDiscovery,
       BotUnavailableError, WriteRefusedError,
       WritesDisabledError: class extends Error { detail = "writes off"; },
     };

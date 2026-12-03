@@ -7,19 +7,11 @@ import { Trash2 } from "lucide-react";
 import { deleteGroupAction } from "@/app/groups/actions";
 import type { WriteGate } from "@/src/lib/write-capabilities";
 
-/**
- * What a delete actually does, in one place.
- *
- * A delete removes the group from the bot's records and nothing else. Two extra
- * things can be asked for alongside it, and both are off unless ticked: taking
- * the bot's number out of the WhatsApp group, and forgetting what the bot stored
- * about the group while it advertised there. The copy below has to be exact
- * about which of those happened, because the row disappears the moment it does.
- */
+/** Reset only operator intent. Discovery continues to supply the row. */
 export const DELETE_EXPLAINER =
-  "The group leaves the bot's records and every campaign. Its full record is kept in the audit trail.";
+  "This clears the group's campaign assignments and custom settings. Its previous settings are kept in the audit trail.";
 export const DELETE_CAVEAT =
-  "On its own this does not touch WhatsApp: the bot stays in the group, so it comes back under Unassigned.";
+  "The group remains in the table while a linked line discovers it. No campaigns are assigned automatically.";
 /** The gentler way out, which keeps the group's campaigns for later. */
 export const DELETE_ALTERNATIVE =
   "To stop advertising but keep its campaigns, set its status to on hold instead.";
@@ -118,7 +110,7 @@ export function DeleteGroup({ jid, label, account, onIncomplete, gate = ALLOWED,
         onClick={() => setOpen(true)}
         disabled={!gate.allowed}
         title={gate.allowed ? undefined : gate.reason}
-        aria-label={`Delete ${label}`}
+        aria-label={`Reset settings for ${label}`}
       >
         <Trash2 size={15} aria-hidden />
       </button>
@@ -133,7 +125,7 @@ export function DeleteGroup({ jid, label, account, onIncomplete, gate = ALLOWED,
             onClick={(event) => event.stopPropagation()}
           >
             <h2 className="modal-title" id="delete-group-title">
-              Delete {label}?
+              Reset settings for {label}?
             </h2>
             <p className="modal-body">
                   {DELETE_EXPLAINER} <strong>{DELETE_CAVEAT}</strong> {DELETE_ALTERNATIVE}
@@ -141,7 +133,7 @@ export function DeleteGroup({ jid, label, account, onIncomplete, gate = ALLOWED,
                 {gate.allowed && gate.warning ? <p className="modal-warning">{gate.warning}</p> : null}
 
                 <fieldset className="delete-group-extras" disabled={pending}>
-                  <legend className="modal-label">Alongside the delete</legend>
+                  <legend className="modal-label">Alongside the reset</legend>
                   <label className="delete-group-extra"
                     title={leaveGate.allowed ? undefined : leaveGate.reason}>
                     <input
@@ -219,7 +211,7 @@ export function DeleteGroup({ jid, label, account, onIncomplete, gate = ALLOWED,
                     onClick={submit}
                     disabled={!armed || pending}
                   >
-                    {pending ? "Deleting…" : "Delete group"}
+                    {pending ? "Resetting…" : "Reset settings"}
                   </button>
                 </div>
           </div>

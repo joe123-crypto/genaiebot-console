@@ -7,3 +7,9 @@ it("never falls back to full-directory endpoints or retries a missing live endpo
   await expect(getLiveView("groups")).rejects.toMatchObject({ status: 404 });
   expect(fetch).toHaveBeenCalledTimes(1); expect(fetch.mock.calls[0][0]).toContain("/live/groups?");
 });
+
+it("accepts independent click reports without requiring a membership lease", async () => {
+  const report = { total: 7, today: 2 };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(report)));
+  await expect(getLiveView("campaign-clicks")).resolves.toEqual(report);
+});

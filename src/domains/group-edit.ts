@@ -42,7 +42,7 @@ export function currentGroupValues(group: Group): Record<GroupEditField, GroupEd
     name: group.name,
     status: group.status,
     activity: group.activity,
-    account: group.account,
+    account: group.preferredAccount ?? group.account,
     daily_cap: group.dailyCapOverride,
     note: group.note,
   };
