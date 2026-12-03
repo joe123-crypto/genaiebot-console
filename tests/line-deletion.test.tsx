@@ -44,7 +44,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 it('shows permanent deletion, affected groups and contact behavior, and requires the exact line name', async () => {
   render(createElement(AccountManager, { writesEnabled: true, configWrites: true })); await settle(); open();
   const dialog = screen.getByRole('dialog', { name: 'Delete test?' });
-  expect(dialog.textContent).toContain('3 group configuration record(s)');
+  expect(dialog.textContent).toContain('3 groups currently use this line');
   expect(dialog.textContent).toContain('This is the contact line');
   const button = within(dialog).getByRole('button', { name: 'Delete line' }) as HTMLButtonElement;
   expect(button.disabled).toBe(true);
