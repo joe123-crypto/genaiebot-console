@@ -90,7 +90,7 @@ describe("picture keys", () => {
 describe("creating on a workspace's bot", () => {
   const writes = (workspace: string | null | undefined, keyPrefix: string | null = "workspaces/wk-alice1/campaigns/"): WriteCapabilities => ({
     enabled: true, affectsProduction: true, fields: {}, delete: [], workspace,
-    campaignCreation: { create: true, images: true, scheduling: true, keyPrefix },
+    campaignCreation: { create: true, images: true, scheduling: true, scheduleOptional: true, keyPrefix },
   });
 
   it("requires the bot to serve this very workspace", () => {

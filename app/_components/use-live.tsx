@@ -91,5 +91,5 @@ export function LoadMore({ next, loading, load, scrollRoot, target }: {
     const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) callback.current(); }, { root: scrollRoot?.current ?? null, rootMargin: "100px" });
     observer.observe(element); return () => observer.disconnect();
   }, [next, loading, scrollRoot, target]);
-  return <div ref={sentinel} className="card-pad">{next ? <button className="btn" disabled={loading} onClick={load}>{loading ? "Loading…" : "Load more"}</button> : null}</div>;
+  return <div ref={sentinel} className="card-pad">{next ? <button type="button" className="btn" disabled={loading} onClick={load}>{loading ? "Loading…" : "Load more"}</button> : null}</div>;
 }

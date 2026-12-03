@@ -75,15 +75,19 @@ describe("campaign creation", () => {
     expect(campaignImageFilename("...", sha, "image/png")).toBe(`image-${sha.slice(0, 12)}.png`);
   });
   it("gates on all bot capabilities and live config", () => {
-    const writes = { enabled: true, affectsProduction: true, fields: {}, delete: [], campaignCreation: { create: true, images: true, scheduling: true } };
+    const writes = { enabled: true, affectsProduction: true, fields: {}, delete: [], campaignCreation: { create: true, images: true, scheduling: true, scheduleOptional: true } };
     expect(canCreateCampaign(true, writes).allowed).toBe(true);
     expect(canCreateCampaign(false, writes).allowed).toBe(false);
     expect(canCreateCampaign(true, undefined).allowed).toBe(false);
     expect(canCreateCampaign(true, { ...writes, affectsProduction: false }).allowed).toBe(false);
-    expect(canCreateCampaign(true, { ...writes, campaignCreation: { ...writes.campaignCreation, scheduling: false } }).allowed).toBe(false);
+    expect(canCreateCampaign(true, { ...writes, campaignCreation: { ...writes.campaignCreation, scheduleOptional: false } }).allowed).toBe(false);
+  });
+  it("creates without scheduler support when the bot accepts unscheduled campaigns", () => {
+    expect(canCreateCampaign(true, { enabled: true, affectsProduction: true, fields: {}, delete: [],
+      campaignCreation: { create: true, images: true, scheduling: false, scheduleOptional: true } }).allowed).toBe(true);
   });
   it("identifies missing image configuration on an updated bot", () => {
-    const writes = { enabled: true, affectsProduction: true, fields: {}, delete: [], campaignCreation: { create: true, images: false, scheduling: true } };
+    const writes = { enabled: true, affectsProduction: true, fields: {}, delete: [], campaignCreation: { create: true, images: false, scheduling: true, scheduleOptional: true } };
     const gate = canCreateCampaign(true, writes);
     expect(gate.allowed).toBe(false);
     if (gate.allowed) throw new Error("Expected image configuration to block creation");
@@ -91,7 +95,7 @@ describe("campaign creation", () => {
     expect(gate.reason).toContain("GENAIE_AD_ASSETS_BASE_URL");
     expect(gate.reason).not.toContain("Deploy the companion bot");
   });
-  it("keeps the upgrade explanation when creation or scheduling support is missing", () => {
+  it("keeps the upgrade explanation when unscheduled creation support is missing", () => {
     for (const support of [undefined, { create: false, images: false, scheduling: true }, { create: true, images: false, scheduling: false }]) {
       const gate = canCreateCampaign(true, { enabled: true, affectsProduction: true, fields: {}, delete: [], campaignCreation: support });
       expect(gate.allowed).toBe(false);

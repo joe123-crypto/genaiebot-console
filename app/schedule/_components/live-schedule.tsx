@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { EntryTimeline } from "./entry-timeline";
 import { ScheduleCounts } from "./schedule-counts";
-import { canEditSchedule, canEditScheduleEntries } from "@/src/lib/write-capabilities";
+import { canAddScheduleEntry, canEditSchedule, canEditScheduleEntries } from "@/src/lib/write-capabilities";
 import { minutesOfDay, plural } from "@/src/lib/format";
 import { SyncNotice, syncProblem } from "@/app/_components/live-page";
 import { StoppedLinesNotice } from "@/app/_components/line-notice";
@@ -54,6 +54,7 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
   }, []);
   useLivePoll(read, !editing);
   const gate = canEditSchedule(writable, data?.writes);
+  const addGate = canAddScheduleEntry(writable, data?.writes);
   const entryGate = canEditScheduleEntries(writable, data?.writes);
   /* Shared with the counts beside it: the store reads the gateway once for both. */
   const availability = useLineAvailability();
@@ -73,6 +74,7 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
     <EntryTimeline slots={data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
       saveUnavailableReason={gate.allowed ? undefined : gate.reason}
       entriesUnavailableReason={entryGate.allowed ? undefined : entryGate.reason}
+      addUnavailableReason={addGate.allowed ? undefined : addGate.reason}
       onEditingChange={setEditing}
       safetyContext={safetyContext}
       summary={<ScheduleCounts campaignsToday={new Set(data.slots.map((slot) => slot.slug)).size} />} /> : <p role="status">Loading the live schedule…</p>}</>;
