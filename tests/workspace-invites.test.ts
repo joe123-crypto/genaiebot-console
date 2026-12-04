@@ -90,12 +90,13 @@ describe("accepting a link", () => {
     expect(await currentHome(BOB)).toMatchObject({ workspaceId: "wk-bobbb1", owns: true, others: 0 });
     expect(await acceptInvite(BOB, token)).toEqual({ ok: true, workspaceId: "wk-alice1" });
     expect(fake.read(`consoleUsers/${BOB.uid}`)).toMatchObject({
-      workspaceId: "wk-alice1", joined: { workspaceId: "wk-alice1" }, previousWorkspaceId: "wk-bobbb1",
+      workspaceId: "wk-alice1", joined: { workspaceId: "wk-alice1", onboarding: { status: "pending" } }, previousWorkspaceId: "wk-bobbb1",
     });
     // Their own is left exactly as it was.
     expect(fake.read("workspaces/wk-bobbb1")).toMatchObject({ ownerUid: BOB.uid });
     const workspace = await getWorkspace();
     expect(workspace!.id).toBe("wk-alice1");
+    expect(workspace!.memberOnboarding).toBe("pending");
     expect(memberOf(workspace!, BOB.uid)).toEqual({ role: "member", access: PRESETS.editor.access });
     expect((await previewInvite(token)).state).toBe("used");
   });
@@ -218,6 +219,7 @@ describe("managing the people in a workspace", () => {
     as(BOB);
     expect(await leaveWorkspace(BOB)).toMatchObject({ ok: false, detail: expect.stringMatching(/You own/) });
     as(ALICE);
+    expect((await getWorkspace())!.memberOnboarding).toBe("done");
     expect(await leaveWorkspace(ALICE)).toEqual({ ok: true });
     expect(fake.read(`consoleUsers/${ALICE.uid}`)!.workspaceId).not.toBe("wk-alice1");
     expect(members()[ALICE.uid]).toBeUndefined();

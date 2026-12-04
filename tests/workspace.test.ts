@@ -288,6 +288,30 @@ describe("members", () => {
     expect((await botTarget()).token).toBe(deriveBotToken("wk-alice1", SECRET));
   });
 
+  it.each(["member", "admin"])("onboards an invited %s even when the workspace setup is done", async (role) => {
+    aliceWorkspace({ [BOB.uid]: { role, access: READ_ACCESS } });
+    bobJoined(); as(BOB);
+    expect((await getWorkspace())!.memberOnboarding).toBe("pending");
+    await expect(requireWorkspace()).rejects.toThrow("REDIRECT /onboarding");
+    await finishOnboarding("done");
+    expect((await getWorkspace())!.memberOnboarding).toBe("done");
+    expect(store.get(`consoleUsers/${BOB.uid}`)).toMatchObject({ joined: { workspaceId: "wk-alice1", onboarding: { status: "done" } } });
+    expect(store.get("workspaces/wk-alice1")!.onboarding).toBeUndefined();
+    await expect(requireWorkspace()).resolves.toMatchObject({ memberOnboarding: "done" });
+  });
+
+  it("a member's skip ends only their setup, keeping the owner's pending setup and their access", async () => {
+    aliceWorkspace({ [BOB.uid]: { role: "member", access: READ_ACCESS }, [CAROL.uid]: { role: "member", access: READ_ACCESS } });
+    store.set("workspaces/wk-alice1", { ...store.get("workspaces/wk-alice1"), onboarding: { status: "pending" } });
+    bobJoined(); as(BOB);
+    await finishOnboarding("skipped");
+    await finishOnboarding("done");
+    await expect(requireWorkspace()).resolves.toMatchObject({ memberOnboarding: "skipped", onboarding: "pending" });
+    expect(store.get("workspaces/wk-alice1")).toMatchObject({ onboarding: { status: "pending" }, members: {
+      [BOB.uid]: { role: "member", access: READ_ACCESS }, [CAROL.uid]: { role: "member", access: READ_ACCESS },
+    } });
+  });
+
   it("still refuses, and never moves, a pointer that was not made by joining", async () => {
     aliceWorkspace();
     store.set(`consoleUsers/${BOB.uid}`, { workspaceId: "wk-alice1" });

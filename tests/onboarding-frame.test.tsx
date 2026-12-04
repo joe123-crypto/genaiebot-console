@@ -21,6 +21,11 @@ const frame = (step: OnboardingStep, width?: 'narrow' | 'wide') => render(create
 afterEach(cleanup);
 
 describe('OnboardingLayout', () => {
+  it('omits bot creation from an invited member’s progress', () => {
+    render(createElement(OnboardingLayout, { operator, step: 'whatsapp', steps: ['whatsapp', 'campaign'], children: 'Link your phone' }));
+    expect(screen.queryByText('Create your bot')).toBeNull();
+    expect(screen.getByText('Step 2 of 3 · Connect WhatsApp')).toBeTruthy();
+  });
   it('leaves the console out: no sidebar and no section links', () => {
     const { container } = frame('whatsapp');
     expect(container.querySelector('.console-sidebar')).toBeNull();

@@ -28,6 +28,7 @@ let accounts: WhatsAppAccount[];
 let posts: Array<{ url: string; body: string }>;
 let scanned: boolean;
 let expired: boolean;
+let pairingAccountId: string;
 
 async function settle() { await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); }); }
 async function advance(ms: number) { await act(async () => { vi.advanceTimersByTime(ms); }); }
@@ -36,20 +37,22 @@ const step = (props: Record<string, unknown> = {}) =>
 
 beforeEach(() => {
   vi.useFakeTimers();
-  accounts = [invented()]; posts = []; scanned = false; expired = false;
+  accounts = [invented({ configured: true })]; posts = []; scanned = false; expired = false; pairingAccountId = 'default';
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const url = String(input);
     if (init.method === 'POST') {
       posts.push({ url, body: String(init.body ?? '') });
-      accounts = [{ ...invented(), configured: true, pairingSessionId: SESSION }];
-      return new Response(JSON.stringify({ id: SESSION, accountId: 'default', state: 'waiting', qrDataUrl: 'data:image/png;base64,YQ==', expiresAt: '2026-11-26T00:02:00Z' }), { status: 200 });
+      pairingAccountId = url === '/api/accounts' ? JSON.parse(String(init.body)).id : url.split('/')[3];
+      const pending = invented({ id: pairingAccountId, configured: true, pairingSessionId: SESSION });
+      accounts = [...accounts.filter((account) => account.id !== pairingAccountId && account.configured !== false), pending];
+      return new Response(JSON.stringify({ id: SESSION, accountId: pairingAccountId, state: 'waiting', qrDataUrl: 'data:image/png;base64,YQ==', expiresAt: '2026-11-26T00:02:00Z' }), { status: 200 });
     }
     if (url.includes('/link-sessions/')) {
-      if (scanned) accounts = accounts.map((a) => ({ ...a, linked: true, connected: true, number: '+263785632943', pairingSessionId: null }));
+      if (scanned) accounts = accounts.map((a) => a.id === pairingAccountId ? ({ ...a, linked: true, connected: true, number: '+263785632943', pairingSessionId: null }) : a);
       const state = scanned ? 'connected' : expired ? 'expired' : 'waiting';
-      return new Response(JSON.stringify({ id: SESSION, accountId: 'default', state, qrDataUrl: state === 'waiting' ? 'data:image/png;base64,YQ==' : null, expiresAt: '2026-11-26T00:02:00Z' }), { status: 200 });
+      return new Response(JSON.stringify({ id: SESSION, accountId: pairingAccountId, state, qrDataUrl: state === 'waiting' ? 'data:image/png;base64,YQ==' : null, expiresAt: '2026-11-26T00:02:00Z' }), { status: 200 });
     }
     const data = url === '/api/account-membership' ? { lines: [], writes: WRITES } : { observedAt: '2026-11-26T00:00:00Z', accounts };
     return new Response(JSON.stringify(data), { status: 200 });
@@ -58,10 +61,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); createLine.mockReset(); replace.mockReset(); });
 
 describe('the onboarding WhatsApp step', () => {
-  it('makes the first line and shows its QR code without a click, then configures it once scanned', async () => {
+  it('opens an empty line and shows its QR code without a click, then configures it once scanned', async () => {
     createLine.mockResolvedValue({ ok: true });
     step(); await settle();
-    expect(posts).toEqual([{ url: '/api/accounts', body: '{"id":"default"}' }]);
+    expect(posts).toEqual([{ url: '/api/accounts/default/link', body: '{}' }]);
     expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /QR code/ })).toBeNull();
     scanned = true;
@@ -128,7 +131,7 @@ describe('the onboarding WhatsApp step', () => {
 
   it('offers nothing to press where this console cannot link numbers', async () => {
     step({ writesEnabled: false }); await settle();
-    expect((screen.getByRole('button', { name: 'Show QR code' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Generate QR code' }) as HTMLButtonElement).disabled).toBe(true);
     expect(posts).toEqual([]);
     expect(screen.getByText(/cannot link WhatsApp numbers/)).toBeTruthy();
   });
@@ -145,5 +148,81 @@ describe('the onboarding WhatsApp step', () => {
     expect(screen.getByRole('link', { name: 'Continue' })).toBeTruthy();
     await advance(5000);
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('opens the name form when no real slot exists, then generates the named line in one submit', async () => {
+    accounts = [invented()];
+    createLine.mockResolvedValue({ ok: true });
+    step(); await settle();
+    expect(screen.getByLabelText('Line name')).toBeTruthy();
+    expect(posts).toEqual([]);
+    fireEvent.change(screen.getByLabelText('Line name'), { target: { value: 'sales' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate QR code' })); await settle();
+    expect(posts).toEqual([{ url: '/api/accounts', body: '{"id":"sales"}' }]);
+    expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
+    scanned = true;
+    await advance(2000); await settle();
+    expect(createLine).toHaveBeenCalledWith('sales');
+    await advance(1500);
+    expect(replace).toHaveBeenCalledWith('/onboarding/campaign');
+  });
+
+  it('uses an empty named slot even when a teammate already has a connected line', async () => {
+    accounts = [invented({ configured: true, linked: true, connected: true }), invented({ id: 'sales', configured: true })];
+    createLine.mockResolvedValue({ ok: true });
+    step({ linkedAccountIds: [] }); await settle();
+    expect(posts).toEqual([{ url: '/api/accounts/sales/link', body: '{}' }]);
+    expect(screen.queryByText(/WhatsApp is connected/)).toBeNull();
+    scanned = true;
+    await advance(2000); await settle();
+    expect(createLine).toHaveBeenCalledWith('sales');
+    await advance(1500);
+    expect(replace).toHaveBeenCalledWith('/onboarding/campaign');
+  });
+
+  it('offers the name form when existing lines belong to teammates', async () => {
+    accounts = [invented({ configured: true, linked: true, connected: true })];
+    step({ linkedAccountIds: [] }); await settle();
+    expect(screen.getByLabelText('Line name')).toBeTruthy();
+    expect(posts).toEqual([]);
+    await advance(10000);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { pairingBy: 'A teammate' }, { linked: true }, { linked: null },
+    { deletionPending: true }, { startBlockedReason: 'Applying configuration' },
+  ])('does not take over an unavailable or saved login: %j', async (overrides) => {
+    accounts = [invented({ configured: true, ...overrides })];
+    step({ linkedAccountIds: [] }); await settle();
+    expect(posts).toEqual([]);
+    expect(screen.getByLabelText('Line name')).toBeTruthy();
+  });
+
+  it('resumes an existing pairing session without creating another QR code', async () => {
+    accounts = [invented({ id: 'unused', configured: true }), invented({ configured: true, linked: null, pairingSessionId: SESSION })];
+    step({ linkedAccountIds: [] }); await settle();
+    expect(posts).toEqual([]);
+    expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
+  });
+
+  it('recognizes a connection this invitee previously linked', async () => {
+    accounts = [invented({ id: 'sales', configured: true, linked: true, connected: true })];
+    step({ linkedAccountIds: ['sales'] }); await settle();
+    expect(posts).toEqual([]);
+    await advance(1500);
+    expect(replace).toHaveBeenCalledWith('/onboarding/campaign');
+  });
+
+  it('waits for an invitee’s saved login to reconnect rather than asking for a duplicate line', async () => {
+    accounts = [invented({ id: 'sales', configured: true, linked: true })];
+    step({ linkedAccountIds: ['sales'] }); await settle();
+    expect(screen.getByText(/Your number is linked and connecting/)).toBeTruthy();
+    expect(screen.queryByLabelText('Line name')).toBeNull();
+    expect(posts).toEqual([]);
+    accounts = accounts.map((account) => ({ ...account, connected: true }));
+    await advance(5000); await settle();
+    await advance(1500);
+    expect(replace).toHaveBeenCalledWith('/onboarding/campaign');
   });
 });

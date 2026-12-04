@@ -245,7 +245,8 @@ export async function acceptInvite(operator: Operator, token: unknown): Promise<
       },
     });
     if (leaving) transaction.update(leaving.ref, { members: leaving.members });
-    const pointerFields = { workspaceId, joined: { workspaceId, at: FieldValue.serverTimestamp() }, previousWorkspaceId: previous };
+    const pointerFields = { workspaceId, joined: { workspaceId, at: FieldValue.serverTimestamp(),
+      onboarding: { status: "pending", at: FieldValue.serverTimestamp() } }, previousWorkspaceId: previous };
     if (user.exists) transaction.update(userRef, pointerFields);
     else transaction.create(userRef, { email: operator.email, createdAt: FieldValue.serverTimestamp(), ...pointerFields });
     transaction.update(inviteRef, { usedBy: operator.uid, usedAt: FieldValue.serverTimestamp() });
@@ -380,7 +381,8 @@ export async function transferOwnership(operator: Operator, uid: unknown): Promi
     transaction.update(ref, { ownerUid: uid, members });
     // The new owner stops being someone who joined; the old one starts.
     transaction.update(heirRef, { joined: null });
-    transaction.update(ownerRef, { joined: { workspaceId: workspace.id, at: FieldValue.serverTimestamp() } });
+    transaction.update(ownerRef, { joined: { workspaceId: workspace.id, at: FieldValue.serverTimestamp(),
+      onboarding: { status: "done", at: FieldValue.serverTimestamp() } } });
     return { ok: true };
   });
   forgetCachedWorkspace(operator.uid);

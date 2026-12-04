@@ -13,6 +13,7 @@ import { skipOnboardingAction } from "../actions";
 
 type FrameProps = {
   operator: Operator; step: OnboardingStep;
+  steps?: readonly OnboardingStep[];
   /** Left out where the step's own screen has its heading (the caption step). */
   title?: string; subtitle?: ReactNode;
   /** A single card for the bot and WhatsApp steps; the campaign screens need
@@ -36,11 +37,10 @@ export async function OnboardingFrame(props: FrameProps) {
 }
 
 /** Signing up is the Google sign-in that made the workspace, so it is always done. */
-const STEPS = [{ key: "signup", label: "Sign up" }, ...ONBOARDING_STEPS.map((each) => ({ key: each, label: ONBOARDING_STEP_LABEL[each] }))];
-
 /** The frame itself, with nothing to wait on, so it renders anywhere. */
-export function OnboardingLayout({ operator, step, title, subtitle, width = "narrow", children }: FrameProps) {
-  const at = ONBOARDING_STEPS.indexOf(step) + 1;
+export function OnboardingLayout({ operator, step, steps = ONBOARDING_STEPS, title, subtitle, width = "narrow", children }: FrameProps) {
+  const stages = [{ key: "signup", label: "Sign up" }, ...steps.map((each) => ({ key: each, label: ONBOARDING_STEP_LABEL[each] }))];
+  const at = steps.indexOf(step) + 1;
   const initial = operator.name.trim().charAt(0).toUpperCase() || "?";
   return (
     <div className="onboarding-app">
@@ -58,9 +58,9 @@ export function OnboardingLayout({ operator, step, title, subtitle, width = "nar
 
       <main className="onboarding-body">
         <nav className="onboarding-progress" aria-label="Setup progress">
-          <p className="onboarding-progress-count" aria-hidden>Step {at + 1} of {STEPS.length} · {STEPS[at].label}</p>
+          <p className="onboarding-progress-count" aria-hidden>Step {at + 1} of {stages.length} · {stages[at].label}</p>
           <ol className="onboarding-timeline">
-            {STEPS.map((each, index) => {
+            {stages.map((each, index) => {
               const state = index < at ? "is-done" : index === at ? "is-current" : "is-upcoming";
               return (
                 <li key={each.key} className={`onboarding-stage ${state}`} aria-current={index === at ? "step" : undefined}>
