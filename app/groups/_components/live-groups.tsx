@@ -10,6 +10,7 @@ import { SyncNotice, useLivePage } from "@/app/_components/live-page";
 import { liveFetch, LoadMore, useDebounced, useLivePoll, useVisibleIds } from "@/app/_components/use-live";
 import { useMobileLayout } from "@/app/_components/use-mobile-layout";
 import type { LineAvailabilityMap } from "@/src/domains/line-availability";
+import { JoinGroup } from "./join-group";
 
 export function LiveGroups({ initial, initialError, filter: initialFilter, writable }: {
   initial: LivePage<Group> | null; initialError?: string; filter: GroupFilter; writable: boolean;
@@ -49,6 +50,7 @@ export function LiveGroups({ initial, initialError, filter: initialFilter, writa
   };
   return <div ref={root} className="live-groups">
     <SyncNotice sync={groups.page?.sync} error={groups.error} />
+    <JoinGroup gate={canAct(writable, context?.actions, "joinGroup")} />
     <GroupsTable scrollRef={groupsScroll}
       pagination={<LoadMore next={groups.page?.nextCursor} loading={groups.loading} load={groups.loadMore} />} groups={groups.rows.map(row => ({ ...row, metrics: metrics[row.jid] ?? row.metrics }))}
       disabledPromos={groups.page?.disabledPromos ?? []} rotates={context?.capSettings?.rotation ?? true}

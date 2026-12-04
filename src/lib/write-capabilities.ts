@@ -101,6 +101,9 @@ export function canAct(
   name: keyof ActionCapabilities,
 ): WriteGate {
   if (!consoleWrites) return { allowed: false, reason: READ_ONLY_REASON };
+  if (name === "joinGroup" && actions?.joinGroup === undefined) {
+    return { allowed: false, reason: "Deploy the companion bot update to join WhatsApp groups." };
+  }
   if (name === "removeDiscovery" && actions?.removeDiscovery === undefined) {
     return { allowed: false, reason: "Deploy the companion bot update to remove discovered groups." };
   }
