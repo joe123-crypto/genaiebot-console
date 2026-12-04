@@ -202,6 +202,7 @@ export type ActionCapabilities = {
   leaveGroup: boolean;
   clearRecords: boolean;
   removeDiscovery?: boolean;
+  joinGroup?: boolean;
 };
 
 export type WriteCapabilities = {

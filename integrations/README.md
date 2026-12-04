@@ -1,3 +1,44 @@
+# Joining WhatsApp groups
+
+`genaebot-group-join.patch` targets companion bot commit **`6cae3de`**. It adds
+`POST /internal/console/groups/join`, the `console-group-join` bridge and a join
+operation on the existing per-line live-socket worker. The console enables
+**Join group** only when `context.actions.joinGroup` is reported. Joining needs
+Groups write access and `CONSOLE_WRITES=1`; it does not need a Firestore write
+key. `GENAIE_GROUP_ACTIONS=0` disables the backend operation.
+
+Apply and deploy the bot changes before deploying the console:
+
+```sh
+git apply --check /path/to/genaiebot_console/integrations/genaebot-group-join.patch
+git apply /path/to/genaiebot_console/integrations/genaebot-group-join.patch
+python3 deploy/test_console_group_join.py
+node --test deploy/railway/whatsapp-group-join.test.mjs deploy/railway/whatsapp-group-actions.test.mjs
+```
+
+Requests contain `account`, `inviteLink`, `requestId` and `actor`. Only HTTPS
+`chat.whatsapp.com` group invitations are accepted; JIDs are not join credentials.
+The API rechecks live line status, and the socket worker checks connection,
+current ownership and enabled configuration before sending the invitation.
+Receipts distinguish submitted, already-member and unconfirmed outcomes. A
+returned group JID never implies confirmed membership or admin approval.
+
+No group rows, campaign assignments or discovery entries are written. The
+normal discovery process adds a group only after membership is granted; its
+existing cadence is unchanged. Joining a group using a second line does not
+rewrite its configured campaign line. No pending-request dashboard is added.
+
+The queue expires unstarted requests after 20 seconds. A provider timeout is
+unconfirmed; repeated request IDs reuse the existing receipt rather than
+resubmitting. In-flight attempts for the same line and invitation are shared.
+Audit entries in `$OPENCLAW_STATE_DIR/logs/group-joins.jsonl` contain the actor,
+line, request ID and outcome, without invitation codes or credentials.
+
+After rollout, use an authorized test invitation to verify the selected line
+requests membership. Verify an approval-required group is absent until granted
+and discovered, and that existing campaign assignments do not change. Rolling
+back the bot removes the capability and leaves the console control disabled.
+
 # Bot support for caption editing
 
 The console's caption editor needs the bot's config writer, read bridge and

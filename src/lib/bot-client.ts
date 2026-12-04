@@ -24,6 +24,7 @@ import { deduplicateRead, invalidateRemoteReads, withReadSlot } from "@/src/lib/
 import { botErrorMetadata, type BotErrorMetadata } from "@/src/lib/bot-error-metadata";
 import { BotUnavailableError, WriteRefusedError } from "./bot-errors";
 import { botTarget, getWorkspace } from "./workspace";
+import type { GroupJoinResult } from "@/src/domains/group-join";
 
 const run = promisify(execFile);
 
@@ -627,6 +628,21 @@ export async function groupAction(
   const route = `groups/${encodeURIComponent(jid)}/actions`;
   if (WRITE_SOURCE === "remote") return writeRemote<GroupActionResult>(route, body);
   return runBridge<GroupActionResult>(ACTION_BRIDGE, [], { jid, ...body });
+}
+
+/** Joining changes WhatsApp membership only; discovery owns the group list. */
+export async function joinWhatsAppGroup(account: string, inviteLink: string, requestId: string, by: string): Promise<GroupJoinResult> {
+  if (!WRITES_ENABLED) throw new WritesDisabledError();
+  const body = { account, inviteLink, requestId, actor: by };
+  const result = WRITE_SOURCE === "remote"
+    ? await writeRemote<GroupJoinResult>("groups/join", body)
+    : await runBridge<GroupJoinResult>(path.join(GENAEBOT_CHECKOUT, "workspace/bin/console-group-join"), [], body);
+  if (result?.account !== account || result.requestId !== requestId ||
+      !["submitted", "already_member", "unconfirmed"].includes(result.state) ||
+      !(result.jid === null || typeof result.jid === "string" && /^\d+(?:-\d+)?@g\.us$/.test(result.jid))) {
+    throw new BotUnavailableError("The join result is unreadable. The request may have reached WhatsApp. Wait for normal discovery before trying again.");
+  }
+  return result;
 }
 
 export async function removeGroupDiscovery(jid: string, observedThrough: string): Promise<void> {

@@ -1842,6 +1842,14 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 
 .modal-title { font-size: 16px; font-weight: 650; margin: 0; }
 
+.join-group-control { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.join-group-dialog { margin: auto; max-height: calc(100dvh - 40px); overflow-y: auto; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; }
+.join-group-dialog::backdrop { background: var(--scrim); }
+.join-group-field { margin-top: 16px; }
+.join-group-dialog .join-group-result { display: flex; }
+.join-group-dialog .modal-input { display: block; margin-top: 6px; box-sizing: border-box; }
+.join-group-dialog p { font-size: 13px; line-height: 1.6; }
+
 .modal-body {
   color: var(--text-muted);
   font-size: 13px;
