@@ -399,7 +399,8 @@ describe('what a line that is not posting does to its groups', () => {
 
   it('claims nothing about deliveries for a connected line', async () => {
     const live = await card({});
-    expect(within(live).getByText('Counts show configured assignments.')).toBeDefined();
+    fireEvent.click(within(live).getByRole('button', { name: 'More about Line ads' }));
+    expect(within(screen.getByRole('dialog', { name: 'About Line ads' })).getByText(/Counts show configured assignments; deliveries depend/)).toBeDefined();
     expect(within(live).queryByText(/Not posting/)).toBeNull();
   });
 
@@ -407,13 +408,15 @@ describe('what a line that is not posting does to its groups', () => {
     // Honest exactly when nothing can be told, which is the one case where
     // naming a consequence would be a guess.
     const unknown = await card({ connected: null });
-    expect(within(unknown).getByText('Counts show configured assignments; deliveries depend on connection and account state.')).toBeDefined();
+    fireEvent.click(within(unknown).getByRole('button', { name: 'More about Line ads' }));
+    expect(within(screen.getByRole('dialog', { name: 'About Line ads' })).getByText(/Counts show configured assignments; deliveries depend/)).toBeDefined();
   });
 
   it('claims no count while the counts themselves are unavailable', async () => {
     const paused = await card({ enabled: false, running: false, connected: false }, null);
     expect(within(paused).queryByText(/Not posting/)).toBeNull();
-    expect(within(paused).getByText('Counts show configured assignments.')).toBeDefined();
+    fireEvent.click(within(paused).getByRole('button', { name: 'More about Line ads' }));
+    expect(within(screen.getByRole('dialog', { name: 'About Line ads' })).getByText(/Counts show configured assignments; deliveries depend/)).toBeDefined();
   });
 });
 
@@ -423,7 +426,8 @@ it("shows who linked a line and protects another member's pairing attempt", asyn
   render(createElement(AccountManager, { writesEnabled: true }));
   await settle();
   const card = screen.getByLabelText('Account ads');
-  expect(within(card).getByText('Linked by Bob')).toBeDefined();
+  fireEvent.click(within(card).getByRole('button', { name: 'More about Line ads' }));
+  expect(within(screen.getByRole('dialog', { name: 'About Line ads' })).getByText(/Linked by Bob/)).toBeDefined();
   expect(within(card).getByText('Alice is linking this line right now.')).toBeDefined();
   for (const name of ['Relink', 'Pause', 'Unlink']) {
     const button = within(card).getByRole('button', { name }) as HTMLButtonElement;

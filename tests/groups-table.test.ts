@@ -509,8 +509,8 @@ describe("a campaign held back by today's cap", () => {
     expect(waiting.className).toContain("tag-held");
     expect(waiting.className).not.toContain("tag-off");
     // The marker, so the three states do not rest on colour alone.
-    expect(waiting.textContent).toContain("⟳");
-    expect(chip("Pos").textContent).not.toContain("⟳");
+    expect(waiting.querySelector(".lucide-repeat-2")).toBeTruthy();
+    expect(chip("Pos").querySelector(".lucide-repeat-2")).toBeNull();
   });
 
   it("says the campaign keeps waiting when turns are switched off", () => {
@@ -576,7 +576,7 @@ describe("a group whose WhatsApp line is not posting", () => {
     mount({ ...assignable, lines: map("paused") });
     expect(names()).toEqual(["Harare Market", "Unnamed group", "Held Back"]);
     expect(screen.queryByText(/groups loaded are hidden/)).toBeNull();
-    expect(screen.getAllByText("Paused").every((pill) => pill.className.includes("line-pill"))).toBe(true);
+    expect(screen.getAllByText("Paused").every((pill) => pill.className.includes("line-state"))).toBe(true);
     expect(addButton("120363222").disabled).toBe(false);
     expect(screen.getByRole("checkbox", { name: /Select 120363222/ })).toBeDefined();
   });

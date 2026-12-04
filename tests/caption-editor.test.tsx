@@ -228,7 +228,9 @@ describe("OpenRouter AI chat", () => {
 
   it("labels the model and applies only on request, with undo and no automatic save", async () => {
     mount(); await chat();
-    expect(screen.getByText("DeepSeek V4.1 Flash")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "More about Caption assistant" }));
+    expect(within(screen.getByRole("dialog", { name: "About Caption assistant" })).getByText(/DeepSeek V4.1 Flash/)).toBeDefined();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(mocks.reply).toHaveBeenCalledWith({ prompt: "Make it shorter", caption: props.captions[0], history: [] });
     expect(text().value).toBe(props.captions[0]);
     fireEvent.click(screen.getByRole("button", { name: "Apply suggestion" }));
@@ -430,7 +432,9 @@ describe("tracked links in saved campaign captions", () => {
     const original = ["Tap {ref_link}\nOrder here on WhatsApp: https://wa.me/263783496308", "Other caption"];
     mount({ captions: original, tracking: { prefix: "KEEP" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add ref link (works without data)" })));
-    expect(screen.getByRole("form", { name: "Ref link" }).textContent).toContain("without data");
+    fireEvent.click(screen.getByRole("button", { name: "More about WhatsApp destination" }));
+    expect(within(screen.getByRole("dialog", { name: "About WhatsApp destination" })).getByText(/without data/)).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     fireEvent.change(screen.getByLabelText("Destination WhatsApp number"), { target: { value: "+263783496308" } });
     fireEvent.change(screen.getByLabelText("Existing WhatsApp links"), { target: { value: "https://wa.me/263783496308" } });
     fireEvent.click(screen.getByRole("button", { name: "Preview ref link" }));

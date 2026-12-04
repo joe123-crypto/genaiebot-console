@@ -1,8 +1,13 @@
 'use client';
+
+import { InfoPopover } from "@/app/_components/info-popover";
+
+import { IconButton } from "@/app/_components/icon-button";
+import { Plus, RefreshCw, X } from "lucide-react";
 import { AccountRequestError, message, request } from './account-request';
 
 import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
-import { MessageCircle, Plus, RefreshCw, X } from 'lucide-react';
+
 import { PageHead } from '@/app/_components/ui';
 import { ACCOUNT_ID, type AccountsPayload, type LineDeletionResult, type LinkSession, type WhatsAppAccount } from '@/src/lib/account-types';
 import type { LineSummary } from '@/src/domains/console';
@@ -314,7 +319,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
           </span>
           <button type="button" className="btn btn-icon" aria-label="Refresh" title="Check status now"
             disabled={!available || Boolean(busy)} onClick={() => { void refresh(); void refreshMembership(); }}><RefreshCw size={15} aria-hidden="true" /></button>
-          <button type="button" className="btn btn-primary" disabled={disabled} onClick={addLine}><Plus size={16} aria-hidden="true" /> Add line</button>
+          <IconButton type="button" label="Add line" tooltip="Add line" icon={Plus} variant="primary" disabled={disabled} onClick={addLine} />
         </div>} />
       <div className="lines-messages">
         {!writesEnabled && !memberReadOnly ? <p className="banner banner-slim banner-warning">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</p> : null}
@@ -353,11 +358,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
           })}
           {firstLine ? (
             <section className="card section settings-card lines-empty" aria-labelledby="lines-empty-title">
-              <span className="line-avatar is-large" aria-hidden="true"><MessageCircle size={22} /></span>
-              <h2 className="card-title" id="lines-empty-title">No WhatsApp lines yet</h2>
-              <p>A line is one WhatsApp number this bot posts from. Add your first line and scan the QR code
-                with the phone that holds the number. It is called <strong>default</strong>; you name the ones
-                you add after it.</p>
+              <div className="heading-with-info"><h2 className="card-title" id="lines-empty-title">No WhatsApp lines yet</h2><InfoPopover label="Your first WhatsApp line">Add your first line and scan the QR code with the phone that holds the number. The first line is called default; you name the ones you add after it.</InfoPopover></div>
               {blockedReason ? <p className="setting-callout is-warning">{blockedReason}</p> : null}
               {!blockedReason && !createGate.allowed
                 ? <p className="setting-callout">{createGate.reason} The line will link, but nothing can be assigned to it until then.</p>
@@ -401,9 +402,8 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
       ) : null}
       {adding ? <Modal title="Add another line" close={() => !busy && setAdding(false)}>
         <form onSubmit={add} className="account-form">
-          <label htmlFor="account-id">Line name</label>
+          <div className="heading-with-info"><label htmlFor="account-id">Line name</label><InfoPopover label="Line name">Use lowercase letters, digits, underscores or hyphens. Customers never see this name. New lines start with automated replies disabled and no group assignments.</InfoPopover></div>
           <input id="account-id" className="modal-input" autoFocus value={newId} disabled={Boolean(busy)} maxLength={64} required pattern="[a-z0-9][a-z0-9_-]{0,63}" onChange={(event) => setNewId(event.target.value)} placeholder="e.g. sales" />
-          <p className="card-note">Use lowercase letters, digits, underscores or hyphens. This names the line throughout the console; customers never see it. New lines have automated replies disabled and no group assignments.</p>
           {actionError ? <p role="alert">{actionError}</p> : null}
           <button className="btn btn-primary" disabled={disabled || !newId}>Generate QR code</button>
         </form>

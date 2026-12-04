@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { ArrowUpRight, Bot, CircleAlert } from "lucide-react";
 import { PRODUCT_NAME } from "@/src/config";
 // Type-only, so this drags none of that module's bot adapters in.
 import type { Attention } from "@/src/domains/console";
@@ -11,7 +12,7 @@ import { SignOut } from "./sign-out";
 import { AccountLink } from "./account-link";
 
 /**
- * The console frame: a fixed sidebar carrying the brand, an attention card that
+ * The console frame: a fixed sidebar carrying the brand, workspace notices that
  * only appears when the bot needs something, the section nav, and the operator;
  * everything else renders to the right. Narrow or short, the sidebar becomes a
  * bar across the top and the nav waits behind its Menu button.
@@ -58,16 +59,13 @@ export function ConsoleShell({
         </div>
 
         {attention.length > 0 ? (
-          <div className="attention-card">
-            <span className="attention-title">
-              <span className="attention-dot" aria-hidden />
-              Needs attention
-            </span>
+          <div className="workspace-notices" role="status" aria-label="Workspace status">
             {attention.map((item) => {
               const body = (
                 <>
-                  <span>{item.label}</span>
+                  <span className="workspace-notice-label">{item.label === "No bot yet" ? <Bot size={15} aria-hidden="true" /> : <CircleAlert size={15} aria-hidden="true" />}{item.label}</span>
                   {item.detail ? <strong>{item.detail}</strong> : null}
+                  {item.href ? <ArrowUpRight size={13} aria-hidden="true" /> : null}
                 </>
               );
               // An item with a view that isolates it becomes the way to reach

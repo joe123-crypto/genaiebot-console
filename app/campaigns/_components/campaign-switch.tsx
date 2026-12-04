@@ -1,5 +1,6 @@
 "use client";
 
+import { StatusLabel } from "@/app/_components/status-label";
 import { notifyLiveChange } from "@/app/_components/use-live";
 
 import { useEffect, useState, useTransition } from "react";
@@ -38,10 +39,10 @@ export function CampaignStatus({ storeEnabled, cronEnabled, offLabel }: {
   cronEnabled?: boolean;
   offLabel?: string | null;
 }) {
-  if (!storeEnabled) return <span className="pill pill-dot">Switched off</span>;
-  if (cronEnabled === false) return <span className="pill pill-warning pill-dot">Switched on, but not posting</span>;
-  if (offLabel) return <span className="pill pill-warning pill-dot">Not posting · {offLabel}</span>;
-  return <span className="pill pill-success pill-dot">Posting</span>;
+  if (!storeEnabled) return <StatusLabel className="">Switched off</StatusLabel>;
+  if (cronEnabled === false) return <StatusLabel className="pill-warning ">Switched on, but not posting</StatusLabel>;
+  if (offLabel) return <StatusLabel className="pill-warning ">Not posting · {offLabel}</StatusLabel>;
+  return <StatusLabel className="pill-success ">Posting</StatusLabel>;
 }
 
 /** Said under the heading of a campaign with no cron, whatever its switch says. */

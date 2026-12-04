@@ -1,5 +1,7 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import { useState, useTransition } from "react";
 import { setThemeAction } from "@/app/settings/actions";
 import { THEMES, isTheme, themeAttribute, type Theme } from "@/src/lib/theme";
@@ -47,8 +49,8 @@ export function AppearanceForm({ theme }: { theme: Theme }) {
   return (
     <div className="setting-row is-theme" aria-busy={pending || undefined}>
       <div className="setting-label">
-        <span className="setting-name" aria-hidden="true">Theme</span>
-        <span className="setting-hint">{APPEARANCE_EXPLAINER}</span>
+        <div className="heading-with-info"><span className="setting-name" aria-hidden="true">Theme</span><InfoPopover label="Theme">{APPEARANCE_EXPLAINER}</InfoPopover></div>
+
         {error ? <span className="caption-error" role="alert">{error}</span> : null}
         <span className="setting-status" role="status">{saved && !error ? `Saved. The console now shows ${label.toLowerCase()}.` : ""}</span>
       </div>

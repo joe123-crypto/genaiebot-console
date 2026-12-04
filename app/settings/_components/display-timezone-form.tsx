@@ -1,5 +1,7 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import { useState, useTransition } from "react";
 import { setDisplayTimezoneAction } from "@/app/settings/actions";
 import { DISPLAY_TIMEZONES } from "@/src/lib/timezone";
@@ -26,8 +28,8 @@ export function DisplayTimezoneForm({ zone }: { zone: string }) {
   return (
     <div className="setting-row" aria-busy={pending || undefined}>
       <div className="setting-label">
-        <label className="setting-name" htmlFor="display-timezone">Time zone</label>
-        <span className="setting-hint">{TIMEZONE_EXPLAINER}</span>
+        <div className="heading-with-info"><label className="setting-name" htmlFor="display-timezone">Time zone</label><InfoPopover label="Time zone">{TIMEZONE_EXPLAINER}</InfoPopover></div>
+
         {error ? <span className="caption-error" role="alert">{error}</span> : null}
         <span className="setting-status" role="status">{saved && !error ? `Saved. Every screen now shows ${zone}.` : ""}</span>
       </div>

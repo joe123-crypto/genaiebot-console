@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function ScheduleHomePage() {
   await requireOperator();
   const workspace = await requireWorkspace();
-  if (!hasBot(workspace)) return <Shell homeLayout><PageHead subtitle="The campaign day: what posts where, and when." />
+  if (!hasBot(workspace)) return <Shell homeLayout><PageHead title="Today" subtitle="The campaign day: what posts where, and when." />
     <NoBotYet title="Nothing scheduled yet">Your schedule appears here once you have a bot, a linked WhatsApp number and a campaign.
       Start with the bot.</NoBotYet></Shell>;
   let initial: LiveSchedule | null = null;
@@ -27,7 +27,7 @@ export default async function ScheduleHomePage() {
   const day = zone === BOT_TIMEZONE ? `The campaign day in ${BOT_TIMEZONE}.`
     : `The campaign day, planned in ${BOT_TIMEZONE} and shown in ${zone}.`;
   const writable = WRITES_ENABLED && await mayWrite("schedule", workspace);
-  return <Shell live homeLayout><PageHead subtitle={`${day} Live updates every 30 seconds.`} />
+  return <Shell live homeLayout><PageHead title="Today" subtitle="Schedule campaigns across your WhatsApp lines. Live updates every 30 seconds." meta={day} />
     <ReadOnlyNotice area="schedule" />
     <LiveScheduleView initial={initial} initialError={initialError} writable={writable} /></Shell>;
 }

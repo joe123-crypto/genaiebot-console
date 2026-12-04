@@ -2,13 +2,15 @@ import type { ReactNode, Ref } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
 import type { GroupStatus } from "@/src/lib/types";
+import { InfoPopover } from "./info-popover";
+import { StatusLabel } from "./status-label";
 
 /**
  * A screen's own heading.
  *
  * A screen about one thing -- a campaign, a caption, the customer bot -- also
  * says where it was reached from (`back`) and what state the thing is in
- * (`status`, a pill beside the title), and its actions wrap under the title
+ * (`status`, an inline state beside the title), and its actions wrap under the title
  * on a narrow window instead of squeezing it. That is opt-in: the list
  * screens tune their heads inside the clipped Home, Campaigns and Groups
  * shells, and are left exactly as they were.
@@ -22,12 +24,17 @@ export function PageHead({
   actions,
   back,
   status,
+  help,
+  meta,
 }: {
   title?: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
   back?: { href: string; label: string };
   status?: ReactNode;
+  help?: ReactNode;
+  /** Values and timestamps that must remain visible, separate from help. */
+  meta?: ReactNode;
 }) {
   const detail = Boolean(back || status);
   return (
@@ -40,13 +47,16 @@ export function PageHead({
         </div>
       ) : null}
       <div className="page-heading">
-        {title || status ? (
+        {title || status || subtitle || help ? (
           <div className="page-title-row">
-            {title ? <h1 className="page-title">{title}</h1> : null}
+            <div className="heading-with-info">
+              <h1 className={title ? "page-title" : "sr-only"}>{title ?? "Today"}</h1>
+              {help || subtitle ? <InfoPopover label={title ?? "Today’s schedule"}>{help ?? subtitle}</InfoPopover> : null}
+            </div>
             {status}
           </div>
         ) : null}
-        {subtitle ? <p className="page-sub">{subtitle}</p> : null}
+        {meta ? <div className="page-sub">{meta}</div> : null}
       </div>
       {detail && actions ? <div className="page-actions">{actions}</div> : actions}
     </header>
@@ -68,13 +78,14 @@ export function PageHead({
  * aria-label is not a region at all, so the id is what makes it findable.
  */
 export function Section({
-  id, title, description, actions, footer, flush, busy, className, titleRef, children,
+  id, title, description, helpLabel, actions, footer, flush, busy, className, titleRef, children,
 }: {
   id?: string;
   /** A node, not a string: a field's own <label> lives in its card's title. */
   title?: ReactNode;
-  /** The sentence about the title. It sits with it, never in its own strip. */
+  /** Supporting detail, opened by the info button beside the title. */
   description?: ReactNode;
+  helpLabel?: string;
   actions?: ReactNode;
   /** Status, counts, and the reasons a control above is off. */
   footer?: ReactNode;
@@ -93,9 +104,11 @@ export function Section({
       {title || description || actions ? (
         <div className="card-head section-head">
           <div className="section-heading">
-            {title ? <h2 className="card-title" id={titleId} ref={titleRef}
-              tabIndex={titleRef ? -1 : undefined}>{title}</h2> : null}
-            {description ? <p className="card-note section-description">{description}</p> : null}
+            <div className="heading-with-info">
+              {title ? <h2 className="card-title" id={titleId} ref={titleRef}
+                tabIndex={titleRef ? -1 : undefined}>{title}</h2> : null}
+              {description ? <InfoPopover label={helpLabel ?? (typeof title === "string" ? title : id ? id.replaceAll("-", " ") : "this section")}>{description}</InfoPopover> : null}
+            </div>
           </div>
           {actions ? <div className="section-actions">{actions}</div> : null}
         </div>
@@ -119,10 +132,9 @@ export function Stat({
   plain?: boolean;
 }) {
   return (
-    <div className={plain ? "stat" : "stat card card-pad"}>
-      <div className="stat-label">{label}</div>
+    <div className={plain ? "stat" : "stat stat-inline"}>
+      <div className="stat-label heading-with-info">{label}{note ? <InfoPopover label={label}>{note}</InfoPopover> : null}</div>
       <div className="stat-value">{value}</div>
-      {note ? <div className="stat-note">{note}</div> : null}
     </div>
   );
 }
@@ -131,10 +143,10 @@ const STATUS_TONE: Record<GroupStatus, string> = {
   active: "pill-success",
   "on-hold": "pill-warning",
   "admin-only": "pill-danger",
-  "not-a-member": "pill",
+  "not-a-member": "",
 };
 
-/** Exported so the Groups filter offers exactly the statuses the pills show. */
+/** Shared with the Groups filter so its labels match the displayed states. */
 export const STATUS_LABEL: Record<GroupStatus, string> = {
   active: "Active",
   "on-hold": "On hold",
@@ -143,7 +155,7 @@ export const STATUS_LABEL: Record<GroupStatus, string> = {
 };
 
 export function StatusPill({ status }: { status: GroupStatus }) {
-  return <span className={`pill ${STATUS_TONE[status] ?? ""}`}>{STATUS_LABEL[status] ?? status}</span>;
+  return <StatusLabel tone={STATUS_TONE[status]}>{STATUS_LABEL[status] ?? status}</StatusLabel>;
 }
 
 /** Shown instead of a screen's content when the bot's state is unreachable. */
@@ -152,9 +164,8 @@ export function BotError({ detail }: { detail: string }) {
     <div className="banner">
       <AlertTriangle size={17} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
       <span>
-        <strong>Could not read the bot&apos;s state.</strong> The console shows live data from
-        genaebot and has no copy of its own, so there is nothing to fall back to.
-        <pre>{detail}</pre>
+        <strong>Could not read the bot&apos;s state.</strong>{" "}
+        <InfoPopover label="Connection error"><p>Live data is unavailable. Try again when the bot reconnects.</p><pre>{detail}</pre></InfoPopover>
       </span>
     </div>
   );

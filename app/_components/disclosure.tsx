@@ -36,7 +36,7 @@ export function Disclosure({ className, label, children }: {
 
   return <div className={`disclosure ${className}`} data-open={open || undefined}
     onBlur={(event) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      if (!event.currentTarget.contains(event.relatedTarget) && !(event.relatedTarget instanceof HTMLElement && event.relatedTarget.closest(".info-popover"))) setOpen(false);
     }}
     onKeyDown={(event) => {
       if (event.key !== "Escape" || !open || !trigger.current?.getClientRects().length) return;

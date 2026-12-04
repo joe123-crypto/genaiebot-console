@@ -28,7 +28,8 @@ afterEach(cleanup);
 describe("what the card says about the bot", () => {
   it("lists a bot this console created among what goes, and says its storage outlives it briefly", () => {
     render(<DeleteAccountCard email={EMAIL} bot="removed" />);
-    expect(screen.getByText(/cannot be undone/)).toBeTruthy();
+    expect(screen.getByText("This cannot be undone.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "More about Deleting your account" }));
     expect(screen.getByText("Your bot, and the WhatsApp connection it holds")).toBeTruthy();
     expect(screen.getByText(/keeps its storage for a few days/)).toBeTruthy();
     expect(screen.queryByText(/not removed by this/)).toBeNull();

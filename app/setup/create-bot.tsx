@@ -1,5 +1,7 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -129,11 +131,11 @@ export function CreateBot({ workspace, enabled, next = { href: "/lines", label: 
   if (!enabled) {
     return (
       <section className="card card-pad">
-        <h2 className="card-title">No bot connected yet</h2>
-        <p className="card-note">
+        <div className="heading-with-info"><h2 className="card-title">No bot connected yet</h2><InfoPopover label="No bot connected yet">
           Each workspace runs its own WhatsApp bot, and only you can see this workspace&apos;s data.
           Once your bot is set up and connected, this console shows its groups, campaigns, schedule and lines.
-        </p>
+        </InfoPopover></div>
+
         <dl className="card-note">
           <dt>Workspace</dt><dd>{workspace.name}</dd>
           <dt>Workspace ID</dt><dd><code>{workspace.id}</code></dd>
@@ -187,20 +189,14 @@ export function CreateBot({ workspace, enabled, next = { href: "/lines", label: 
           </>
         ) : state?.status === "running" ? (
           <>
-            <h2 className="card-title">Creating your bot</h2>
-            <p className="card-note">This takes a few minutes. Keep this page open while it finishes.</p>
+            <div className="heading-with-info"><h2 className="card-title">Creating your bot</h2><InfoPopover label="Bot setup progress">This takes a few minutes. Keep this page open while it finishes.</InfoPopover></div>
             <div role="status" aria-live="polite">
               <Steps state={state} />
             </div>
           </>
         ) : (
           <>
-            <h2 className="card-title">Create your bot</h2>
-            <p className="card-note">
-              Each workspace runs its own WhatsApp bot, and only you can see this workspace&apos;s data.
-              Creating it sets up its config and connects it to your workspace; after that you link the
-              WhatsApp number it posts from, and this console shows its groups, campaigns and schedule.
-            </p>
+            <div className="heading-with-info"><h2 className="card-title">Create your bot</h2><InfoPopover label="Creating your bot">Each workspace has its own WhatsApp bot. After creating it, link the WhatsApp number it posts from, then add campaigns and groups.</InfoPopover></div>
             <div className="setup-actions">
               <button type="button" className="btn btn-primary" disabled={busy || (state === null && !error)} onClick={() => void create()}>
                 {busy ? "Creating…" : "Create my bot"}

@@ -1,5 +1,8 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+import { IconButton } from "@/app/_components/icon-button";
+import { RotateCcw, Save, Trash2, CalendarCheck, CalendarOff, CheckCircle2, ClipboardPaste, Copy, Pause, Play, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { activeSlot, allWithheld, postingSlots, nextUp, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
@@ -12,10 +15,9 @@ import { campaignTitle, clockLabel, plural, worstCaseRunSeconds } from "@/src/li
 import { botMinutes, displayClock, displayTimelineClock, zoneShiftMinutes } from "@/src/lib/timezone";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import { Disclosure } from "@/app/_components/disclosure";
-import { CardStack } from "@/app/_components/card-stack";
 import { SummaryWarningCard } from "@/app/_components/summary-warning";
 import type { StackCard } from "@/app/_components/card-stack";
-import { CalendarCheck, CalendarOff, CheckCircle2, ClipboardPaste, Copy, Pause, Play, Plus, Trash2, X } from "lucide-react";
+
 import { notifyLiveChange } from "@/app/_components/use-live";
 import { saveScheduleAction, saveScheduleEntriesAction } from "@/app/schedule/actions";
 import type { ScheduleEntriesRequest, ScheduleEntryChange } from "@/src/lib/types";
@@ -433,22 +435,21 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   return <>
     <Disclosure className="home-summary" label={`Summary · ${plural(warningCount, "warning")}`}>
       <div className="schedule-summary">
-        {cards.length > 0
-          ? <CardStack label="Warnings" cards={cards} />
-          : <div className="banner banner-ok" role="status"><CheckCircle2 size={17} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
-              <span><strong>The lines look safe.</strong> No line is scheduled past the volume or rate this console treats as safe, and no two runs share one.</span></div>}
+        {cards.length === 0 ? <div className="banner banner-ok" role="status"><CheckCircle2 size={17} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
+              <span className="heading-with-info"><strong>No scheduling warnings</strong><InfoPopover label="Schedule checks">No line exceeds the estimated volume or rate limits, and no runs overlap on a shared line. These checks use worst-case estimates.</InfoPopover></span></div> : null}
         {summary}
       </div>
     </Disclosure>
     {adding && <AddCampaignDialog timezone={timezone} close={() => setAdding(false)} add={addCampaign} />}
     <section className="card day-timeline" aria-labelledby="day-timeline-title">
-      <div className="card-head"><h2 className="card-title" id="day-timeline-title">Day timeline</h2>
-        <div className="timeline-actions">{draft && <button type="button" className="btn" onClick={reset} disabled={locked}>Reset</button>}
-          <button type="button" className="btn btn-primary" title={saveUnavailableReason} disabled={pending || Boolean(saveUnavailableReason) || !date || (!uncertain && (!dirty || stale))} onClick={save}>
-            {pending ? "Saving…" : uncertain ? "Retry original request" : "Save changes"}</button>
-          <button type="button" className="btn" aria-label="Add campaign" title={addUnavailableReason ?? entriesUnavailableReason ?? "Add campaign"}
-            disabled={locked || stale || !entriesEnabled || Boolean(addUnavailableReason)} onClick={event => { closeOptions(); event.currentTarget.focus(); setAdding(true); }}><Plus size={17} aria-hidden /></button></div>
+      <div className="card-head"><div className="heading-with-info"><h2 className="card-title" id="day-timeline-title">Day timeline</h2>
+          <InfoPopover label="Day timeline">Click a bar for options. Drag to change its start time, or use arrow keys for five-minute steps and Shift for one minute. Bar length shows the worst-case estimate. Purple uses the ads line; blue uses the default line. Edits take effect after saving. Pending runs retain their last-confirmed times; live updates pause while you edit.</InfoPopover></div>
+        <div className="timeline-actions">{draft && <IconButton type="button" label="Reset" tooltip="Reset" icon={RotateCcw} onClick={reset} disabled={locked} />}
+          <IconButton type="button" label={uncertain ? "Retry original request" : "Save changes"} tooltip={(saveUnavailableReason ?? (uncertain ? "Retry original request" : "Save changes")) ?? (uncertain ? "Retry original request" : "Save changes")} icon={Save} variant="primary" pending={pending} disabled={pending || Boolean(saveUnavailableReason) || !date || (!uncertain && (!dirty || stale))} onClick={save} />
+          <IconButton type="button" label="Add campaign" tooltip={addUnavailableReason ?? entriesUnavailableReason ?? "Add campaign"} icon={Plus}
+            disabled={locked || stale || !entriesEnabled || Boolean(addUnavailableReason)} onClick={event => { closeOptions(); event.currentTarget.focus(); setAdding(true); }} /></div>
       </div>
+      {cards.length > 0 ? <div className="schedule-warnings" role="group" aria-label="Warnings">{cards.map(card => <div key={card.key} className="schedule-warning-row">{card.render(null)}</div>)}</div> : null}
       <div className="timeline-feedback" tabIndex={0} role="group" aria-label="Schedule feedback">
         {saveUnavailableReason && <p className="card-note">{saveUnavailableReason}</p>}
         {!saveUnavailableReason && entriesUnavailableReason && <p className="card-note">{entriesUnavailableReason}</p>}
@@ -457,20 +458,18 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
         {stale && !uncertain && <p className="caption-error" role="alert">The schedule changed while you were editing. Reset to load the latest times.</p>}
         {heldBy && <p className="card-note" role="status">Kept clear of {label(heldBy.because)}, which is on {lineLabel(heldBy.line)} until {displayTimelineClock(runEndsAt(heldBy.because), shift)}. Two runs sharing a line double its send rate.</p>}
         {guardedNowhere && guarded && <p className="caption-error" role="alert">There is no time of day {label(guarded)} can run without overlapping another campaign on a line they share. Move it to a line of its own, or take groups off the campaigns it collides with.</p>}
-        {holdPoll && <p className="card-note" role="status">Live updates are paused while you have unsaved changes.</p>}
-        <p className="card-note" role="status">{dirty ? "Unsaved changes. The bot still runs the saved schedule until you save." : "Saved schedule. Pending updates retain their last-confirmed times."}</p>
+        <p className="timeline-save-state" role="status">{dirty ? "Unsaved changes" : "Saved schedule"}{pending ? " · Saving…" : ""}</p>
       </div>
       {offDayEntries.length > 0 && <div className="timeline-feedback" role="region" tabIndex={0} aria-label="Schedules outside this day">
         <strong>{dirty ? "Pending additions outside this day" : "Saved schedules outside this day"}</strong>
         {offDayEntries.map(slot => <div key={slotKey(slot)}>{label(slot)} · {slot.time} · {slot.recurrence?.weekdays.map(day => WEEKDAYS[day]).join(", ")} · {timezone}
           {slot.campaignEnabled === false && " · Campaign off"}
-          {!saved.has(slotKey(slot)) && <button type="button" className="btn" disabled={locked} onClick={() => remove(slot)}>Remove addition</button>}
+          {!saved.has(slotKey(slot)) && <IconButton type="button" label="Remove addition" tooltip="Remove addition" icon={Trash2} variant="danger" disabled={locked} onClick={() => remove(slot)} />}
         </div>)}
       </div>}
       <div className="card-pad timeline-body">
         <div className="timeline-scroll" role="region" aria-label="Campaign timeline" tabIndex={0} ref={scroller}>
           <div className="timeline-context">
-            <p className="card-note timeline-guide">Click a bar for options. Drag along its row to change the start time. Length shows the worst-case estimate. Purple uses the ads line and blue uses the default line.</p>
             <div className="timeline-status" role="status"><span className={`run-dot${running.length && !dirty ? " is-live" : ""}`} aria-hidden />
               <span className="cell-mono">{displayClock(nowMinutes, shift)} in {displayZone}</span>
               {shift !== 0 && <span className="card-note">Campaign day planned in {timezone}.</span>}

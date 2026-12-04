@@ -1,8 +1,10 @@
 "use client";
 
+import { IconButton } from "@/app/_components/icon-button";
+import { Plus, Pencil, RotateCcw, Save, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+
 import { Section } from "@/app/_components/ui";
 import { saveCaptionsAction } from "@/app/campaigns/actions";
 import { captionEditorHref } from "@/src/lib/caption-editor";
@@ -80,8 +82,7 @@ export function CaptionVariants({
         ? "Each group is sent one of these. Open a variant to edit it by hand or with AI."
         : "Captions as sent, with each group\u2019s reference and link filled in. Editing is off in read-only mode."}
       actions={writable ? (
-        navigationBlocked ? <button type="button" className="btn caption-add" disabled
-          title="Save or reset pending deletions before adding a variant."><Plus size={16} aria-hidden /> Add variant</button>
+        navigationBlocked ? <IconButton type="button" label="Add variant" tooltip="Save or reset pending deletions before adding a variant." icon={Plus} className=" caption-add" disabled />
           : <Link prefetch={false} className="btn caption-add" href={captionEditorHref(slug, "new")}><Plus size={16} aria-hidden /> Add variant</Link>
       ) : null}>
       <div className="card-pad grid caption-grid">
@@ -94,11 +95,8 @@ export function CaptionVariants({
                 <span className="caption-variant-label" id={`caption-${item.id}-label`}>{label}</span>
                 {writable ? (
                   <div className="caption-variant-actions">
-                    {navigationBlocked ? <button type="button" className="btn btn-sm caption-edit" disabled
-                      aria-label={`Edit variant ${index + 1}`} title="Save or reset pending deletions before editing a variant.">
-                      <Pencil size={14} aria-hidden /> Edit
-                    </button> : <Link prefetch={false} className="btn btn-sm caption-edit" aria-label={`Edit variant ${index + 1}`}
-                      href={captionEditorHref(slug, index + 1)}><Pencil size={14} aria-hidden /> Edit</Link>}
+                    {navigationBlocked ? <IconButton type="button" label={`Edit variant ${index + 1}`} tooltip="Save or reset pending deletions before editing a variant." icon={Pencil} className=" caption-edit" disabled /> : <Link prefetch={false} className="action-icon caption-edit" aria-label={`Edit variant ${index + 1}`}
+                      title={`Edit variant ${index + 1}`} href={captionEditorHref(slug, index + 1)}><Pencil size={16} aria-hidden /></Link>}
                     <button type="button" className="row-action row-action-danger" aria-label={`Delete variant ${index + 1}`}
                       title={items.length === 1 ? "Keep at least one caption variant" : `Delete variant ${index + 1}`}
                       disabled={pending || items.length === 1}
@@ -131,12 +129,8 @@ export function CaptionVariants({
           </div>
           {draft ? (
             <div className="caption-variants-bar-actions">
-              <button type="button" className="btn" disabled={pending} onClick={reset}>Reset</button>
-              <button type="button" className="btn btn-primary" onClick={save}
-                title={saveUnavailableReason}
-                disabled={pending || !dirty || !valid || stale || Boolean(saveUnavailableReason)}>
-                {pending ? "Saving\u2026" : "Save changes"}
-              </button>
+              <IconButton type="button" label="Reset" tooltip="Reset" icon={RotateCcw} disabled={pending} onClick={reset} />
+              <IconButton type="button" label="Save changes" tooltip={(saveUnavailableReason) ?? (pending ? "Saving\u2026" : "Save changes")} icon={Save} variant="primary" pending={pending} onClick={save} disabled={pending || !dirty || !valid || stale || Boolean(saveUnavailableReason)} />
             </div>
           ) : null}
         </div>

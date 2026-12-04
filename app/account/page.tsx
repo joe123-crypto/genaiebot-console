@@ -1,3 +1,5 @@
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import type { ReactNode } from "react";
 import { requireOperator } from "@/src/lib/auth";
 import { requireWorkspace } from "@/src/lib/workspace";
@@ -40,8 +42,8 @@ function Fact({ name, hint, children }: { name: string; hint?: ReactNode; childr
   return (
     <div className="setting-row">
       <div className="setting-label">
-        <h3 className="setting-name">{name}</h3>
-        {hint ? <span className="setting-hint">{hint}</span> : null}
+        <div className="heading-with-info"><h3 className="setting-name">{name}</h3>
+          {hint ? <InfoPopover label={name}>{hint}</InfoPopover> : null}</div>
       </div>
       <div className="setting-control"><span className="account-fact-value">{children}</span></div>
     </div>
@@ -86,7 +88,7 @@ export default async function AccountPage() {
             <h2 className="account-hero-name">{operator.name}</h2>
             <span className="account-hero-email">{operator.email}</span>
             <span className="account-hero-meta">
-              <span className="pill pill-info">Google</span>
+              <span className="inline-meta pill-info">Google</span>
               {signedUp ? <span>Member since <Day at={signedUp} zone={zone} /></span> : null}
             </span>
           </div>
@@ -126,11 +128,11 @@ export default async function AccountPage() {
           <Section className="settings-card">
             <div className="setting-row">
               <div className="setting-label">
-                <h3 className="setting-name">Signed in</h3>
-                <span className="setting-hint">
+                <div className="heading-with-info"><h3 className="setting-name">Signed in</h3><InfoPopover label="Signed in">
                   A sign-in lasts seven days in this browser. Signing out ends it now, and leaves your
                   workspace and everything in it exactly as they are.
-                </span>
+                </InfoPopover></div>
+
               </div>
               <SignOut className="setting-control account-sign-out" />
             </div>

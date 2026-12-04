@@ -35,7 +35,7 @@ describe("automatic group discovery", () => {
     expect(html).toContain("The Advertisement Hub (Buy &amp; Sell)");
     expect(html).toContain("ads, default");
     expect(html).toContain("2026-11-08 08:00 Africa/Harare");
-    expect(html).toContain("No campaigns are assigned automatically");
+    expect(html).toContain('aria-label="More about Unassigned groups"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("Add to bot");
     expect(html).not.toContain("Delete");
@@ -46,7 +46,7 @@ describe("automatic group discovery", () => {
       const html = renderToStaticMarkup(createElement(DiscoveredGroups, { groups: [group], discovery: health(status) }));
       expect(html).toContain(text);
       expect(html).toContain(group.jid);
-      expect(html).toContain("not a guarantee");
+      expect(html).toContain('aria-label="More about Unassigned groups"');
     }
   });
 
@@ -87,7 +87,9 @@ describe("a line that is not posting, in the unassigned panel", () => {
   it("marks the stopped line among a group's joined accounts", () => {
     const html = markup({ lines: lines("paused") });
     expect(html).toContain("ads");
-    expect(html).toContain('class="pill pill-warning line-pill">Paused<');
+    expect(html).toContain("line-state");
+    expect(html).toContain("lucide-pause");
+    expect(html).toContain(">Paused<");
     // `default` is not in the map, so nothing is claimed about it.
     expect(html).toContain("default");
   });

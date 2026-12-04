@@ -202,7 +202,9 @@ describe("campaign group drafts", () => {
     expect(within(row("Market One")).getByText("2/3")).toBeTruthy();
     expect(within(row("Market One")).getByText("mon, thu")).toBeTruthy();
     expect(screen.getByText("At cap")).toBeTruthy();
-    expect(screen.getByText("Changes are saved in this browser only and do not affect the bot.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "More about Where it goes" }));
+    expect(within(screen.getByRole("dialog", { name: "About Where it goes" })).getByText(/Changes are saved in this browser only/)).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect((screen.getByRole("button", { name: "Reset draft" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -367,7 +369,9 @@ describe("applying a campaign's group changes", () => {
     expect(button.disabled).toBe(true);
     expect(button.title).toMatch(/no write key/);
     expect(screen.getByText(/no write key/, { selector: "p" })).toBeTruthy();
-    expect(screen.getByText("Changes are saved in this browser only and do not affect the bot.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "More about Where it goes" }));
+    expect(within(screen.getByRole("dialog", { name: "About Where it goes" })).getByText(/Changes are saved in this browser only/)).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   });
 
   it("confirms, sends the draft, and empties it once applied", async () => {
@@ -472,7 +476,7 @@ describe("a campaign group whose WhatsApp line is not posting", () => {
   it("marks the line beside its id and counts the rows in the draft line", async () => {
     await serve(paused);
     expect(within(row("Market Two")).getAllByText("Paused").some(
-      (pill) => pill.className.includes("line-pill"))).toBe(true);
+      (pill) => pill.className.includes("line-state"))).toBe(true);
     expect(screen.getByText(/1 on a line that is not posting/)).toBeDefined();
     // Said once above the table, with the exact count from the lines view.
     expect(screen.getByText(/4 groups on it are not being posted to\./)).toBeDefined();

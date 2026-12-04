@@ -1,5 +1,7 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { Check, Image as ImageIcon, Link2, Send, Sparkles } from "lucide-react";
@@ -136,15 +138,14 @@ export function CaptionAssistant({ text, revision, disabled, unavailableReason, 
     <div className="card-head section-head caption-assistant-head">
       <div className="caption-assistant-heading">
         <span className="caption-ai-icon"><Image src="/logo.png" alt="" width={95} height={216} /></span>
-        <h2 className="card-title" id="caption-assistant-title">Caption assistant</h2>
+        <div className="heading-with-info"><h2 className="card-title" id="caption-assistant-title">Caption assistant</h2><InfoPopover label="Caption assistant" contentId="caption-chat-keyboard">Ask for a change, then review and apply the suggestion. Nothing is saved until you save the caption. Enter sends; Shift + Enter adds a new line. Powered by DeepSeek V4.1 Flash via OpenRouter.</InfoPopover></div>
       </div>
-      <span className="pill pill-info section-actions">DeepSeek V4.1 Flash</span>
+
     </div>
     {unavailableReason ? <p className="caption-ai-unavailable" role="status">{unavailableReason}</p> : null}
     <div ref={history} className="caption-chat-history" role="log" aria-label="Caption assistant conversation" aria-live="polite" aria-relevant="additions text">
       {messages.length === 0 ? <div className="caption-chat-empty"><Image src="/logo.png" alt="" width={95} height={216} />
-        <h3>A fresh perspective on your caption</h3>
-        <p>Ask for a change and review the suggestion before it touches your draft. Nothing is saved until you save the caption.</p>
+        <h3>What would you like to change?</h3>
       </div> : null}
       {messages.map((message) => <article className={`caption-message caption-message-${message.role}`} key={message.id}>
         <span className="caption-message-author">{message.role === "user" ? "You" : "Caption assistant"}</span>
@@ -152,7 +153,7 @@ export function CaptionAssistant({ text, revision, disabled, unavailableReason, 
         {message.error ? <button type="button" className="btn caption-ai-retry" disabled={disabled || pending || Boolean(unavailableReason)} onClick={() => void send(message.prompt!)}>Retry request</button> : null}
         {message.suggestion !== undefined && message.state !== "dismissed" ? <div className="caption-suggestion">
           <span className="caption-preview-eyebrow">Suggested caption</span>
-          {message.tracking ? <p className="card-note">Destination: <strong>{message.tracking.number}</strong>. This fixed number applies to every caption variant in this campaign.</p> : null}
+          {message.tracking ? <p className="card-note">Destination: <strong>{message.tracking.number}</strong><InfoPopover label="Link destination">This number applies to every caption variant in this campaign.</InfoPopover></p> : null}
           <pre className="caption-box">{message.suggestion}</pre>
           {shrinkPercent(message.basis ?? "", message.suggestion) >= SHRINK_NOTICE ? <p className="caption-shrink" role="status">
             {shrinkPercent(message.basis ?? "", message.suggestion)}% shorter than your caption
@@ -175,16 +176,14 @@ export function CaptionAssistant({ text, revision, disabled, unavailableReason, 
     </div>
     <div className="caption-chat-bottom">
       {linkFlow ? <form className="tracked-link-form" aria-label={linkFlow.kind === "direct" ? "Ref link" : "Tracked WhatsApp link"} onSubmit={(event) => { event.preventDefault(); prepareLink(); }}>
-        {linkFlow.kind === "direct" ? <p className="card-note">This link opens WhatsApp directly, so it works on WhatsApp-only bundles without data or wifi.
-          Taps on it are not counted; replies still carry the group&rsquo;s ref.</p> : null}
-        <p>Which WhatsApp number should the link open? One fixed number applies to every variant in this campaign.</p>
+        <div className="heading-with-info"><strong>WhatsApp destination</strong><InfoPopover label="WhatsApp destination">Include the country code; you can use the bot’s own number. One number applies to every caption variant in this campaign. {linkFlow.kind === "direct" ? "Ref links open WhatsApp directly and work on WhatsApp-only bundles without data or wifi. Taps are not counted; replies still carry the group’s ref." : "Tracked links count taps before opening WhatsApp."}</InfoPopover></div>
         {accountsLoading ? <p className="card-note" role="status">Loading bot numbers…</p> : accounts.length ? <div>
           <label className="modal-label" htmlFor="tracked-link-bot">Choose a bot number</label>
           <select className="modal-input" id="tracked-link-bot" disabled={disabled || pending} value={accounts.some((account) => account.number === linkFlow.number) ? linkFlow.number : ""}
             onChange={(event) => setLinkFlow({ ...linkFlow, number: event.target.value })}>
             <option value="">Enter a number below</option>
             {accounts.map((account) => <option key={account.id} value={account.number}>{account.id} · {account.number}</option>)}
-          </select></div> : <p className="card-note">Enter a destination number, including the country code. You can use the bot’s own number.</p>}
+          </select></div> : null}
         <label className="modal-label" htmlFor="tracked-link-number">Destination WhatsApp number</label>
         <input className="modal-input" type="tel" id="tracked-link-number" autoComplete="tel" value={linkFlow.number} disabled={disabled || pending}
           placeholder="+263…" onChange={(event) => { setLinkFlow({ ...linkFlow, number: event.target.value }); setLinkError(""); }} />
@@ -232,7 +231,7 @@ export function CaptionAssistant({ text, revision, disabled, unavailableReason, 
           <ImageIcon size={14} aria-hidden />
           <span>Show the assistant {images.length === 1 ? "this campaign’s picture" : `these ${images.length} campaign pictures`}</span>
         </label> : null}
-        <p className="card-note" id="caption-chat-keyboard">Enter to send · Shift + Enter for a new line · via OpenRouter</p>
+
       </div>
     </div>
   </section>;

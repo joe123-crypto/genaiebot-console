@@ -128,7 +128,10 @@ describe("a bot without entry support", () => {
     expect(onEditingChange).toHaveBeenLastCalledWith(false);
     fireEvent.keyDown(bar(), { key: "ArrowRight" });
     expect(onEditingChange).toHaveBeenLastCalledWith(true);
-    expect(screen.getByText("Live updates are paused while you have unsaved changes.")).toBeDefined();
+    expect(screen.getByText("Unsaved changes")).toBeDefined();
+    click("More about Day timeline");
+    expect(within(screen.getByRole("dialog", { name: "About Day timeline" })).getByText(/live updates pause while you edit/)).toBeDefined();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     click("Reset");
     expect(onEditingChange).toHaveBeenLastCalledWith(false);
   });
@@ -268,9 +271,9 @@ describe("a bot without entry support", () => {
 
   it("says so in the same place when the lines are clear", () => {
     const view = mount({ slots: [basic("alpha", 540), basic("beta", 780)] });
-    expect(screen.getByText("The lines look safe.")).toBeDefined();
+    expect(screen.getByText("No scheduling warnings")).toBeDefined();
     view.rerender(<EntryTimeline {...props} slots={[basic("alpha", 540), basic("beta", 550)]} />);
-    expect(screen.queryByText("The lines look safe.")).toBeNull();
+    expect(screen.queryByText("No scheduling warnings")).toBeNull();
     expect(within(document.querySelector<HTMLElement>(".summary-warning-preview")!).getByText(/can still be sending at/)).toBeDefined();
   });
 
@@ -281,22 +284,22 @@ describe("a bot without entry support", () => {
     expect(screen.getByText("Show all 5 warnings").closest("details")?.open).toBe(false);
   });
 
-  it("stacks the overlaps behind the page's other warnings and counts them all", () => {
+  it("shows line and overlap warnings together and counts them all", () => {
     const lines = { key: "lines:ads", name: "1 line not posting", count: 1,
       render: () => <div className="banner banner-warning">ads is paused.</div> };
     mount({ slots: overlappingSlots(3), warnings: [lines] });
     const stack = screen.getByRole("group", { name: "Warnings" });
-    const [front, back] = stack.querySelectorAll<HTMLElement>(".card-stack-item");
+    const [front, back] = stack.querySelectorAll<HTMLElement>(".schedule-warning-row");
     expect(front.textContent).toContain("ads is paused.");
     expect(back.textContent).toContain("This schedule puts a WhatsApp line at risk.");
-    expect(back.getAttribute("aria-hidden")).toBe("true");
+    expect(back.hasAttribute("aria-hidden")).toBe(false);
     expect(screen.getByRole("button", { name: "Summary · 3 warnings" })).toBeDefined();
-    expect(screen.queryByText("The lines look safe.")).toBeNull();
+    expect(screen.queryByText("No scheduling warnings")).toBeNull();
   });
 
   it("says there are no overlaps only when there is no warning at all", () => {
     mount();
-    expect(screen.getByText("The lines look safe.")).toBeDefined();
+    expect(screen.getByText("No scheduling warnings")).toBeDefined();
     expect(screen.queryByRole("group", { name: "Warnings" })).toBeNull();
   });
 

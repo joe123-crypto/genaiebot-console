@@ -1,9 +1,11 @@
 'use client';
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { usePolling } from '@/app/_components/use-polling';
 import { createLineAction } from '@/app/lines/actions';
 import { AccountRequestError, message, request } from '@/app/lines/account-request';
@@ -150,11 +152,11 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref }: {
   if (connected) {
     return (
       <section className="card card-pad">
-        <h2 className="card-title"><CheckCircle2 size={16} aria-hidden /> WhatsApp is connected</h2>
-        <p className="card-note">
-          {connected.number ? <>Your bot posts from <strong>{connected.number}</strong>. </> : null}
+        <div className="heading-with-info"><h2 className="card-title"><CheckCircle2 size={16} aria-hidden /> WhatsApp is connected</h2><InfoPopover label="WhatsApp is connected">
           You can add more numbers later on the WhatsApp lines page.
-        </p>
+        </InfoPopover></div>
+
+        {connected.number ? <p className="line-number">{connected.number}</p> : null}
         {config.state === 'saving' ? <p className="card-note" role="status">Adding the line to your bot&apos;s configuration…</p> : null}
         {proceed ? (
           <p className="card-note" role="status">
@@ -183,8 +185,8 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref }: {
       <section className="card card-pad">
         {pairing ? (
           <div className="account-pairing" role="status">
-            <h2 className="card-title">Scan this code with WhatsApp</h2>
-            <p className="card-note">On your phone, open WhatsApp → Linked devices → Link a device, then scan this code.</p>
+            <div className="heading-with-info"><h2 className="card-title">Scan this code with WhatsApp</h2><InfoPopover label="Scan this code with WhatsApp">On your phone, open WhatsApp → Linked devices → Link a device, then scan this code.</InfoPopover></div>
+
             {/* Gateway-provided PNG data only; never persist or optimize pairing QR codes. */}
             {session?.qrDataUrl
               ? <img src={session.qrDataUrl} width={280} height={280} alt="WhatsApp pairing QR code" />
@@ -193,11 +195,7 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref }: {
           </div>
         ) : (
           <>
-            <h2 className="card-title">Link your WhatsApp number</h2>
-            <p className="card-note">
-              Your bot posts campaigns from a WhatsApp number of yours. You link it by scanning a QR code with
-              the phone that holds the number, the same way WhatsApp links any other device.
-            </p>
+            <div className="heading-with-info"><h2 className="card-title">Link your WhatsApp number</h2><InfoPopover label="Linking WhatsApp">Scan the QR code with the phone that holds the number, just as you would link any other WhatsApp device.</InfoPopover></div>
             {session?.state === 'expired' ? <p className="card-note" role="status">That code expired before it was scanned.</p> : null}
             {session?.state === 'failed' ? <p className="card-note" role="status">Linking did not finish. Try a new code.</p> : null}
             {!writesEnabled ? <p className="card-note">This console cannot link WhatsApp numbers. Skip setup for now.</p> : null}

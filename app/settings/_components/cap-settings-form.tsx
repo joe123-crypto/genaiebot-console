@@ -1,5 +1,9 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
+import { IconButton } from "@/app/_components/icon-button";
+import { RotateCcw, Save } from "lucide-react";
 import { useState, useTransition } from "react";
 import { ConfirmDialog } from "@/app/_components/confirm-dialog";
 import { Section } from "@/app/_components/ui";
@@ -79,7 +83,7 @@ export function CapSettingsForm({ settings, gate, rotationGate }: {
   const number = (value: string) => Math.max(0, Number.isFinite(Number(value)) ? Number(value) : 0);
   const scale = Math.max(1, ...tiers.map((tier) => number(draft.bands[tier][1])));
   const bandInput = (tier: string, end: 0 | 1) => (
-    <input className="modal-input" inputMode="numeric" type="number" min={0} max={MAX_DAILY_CAP} step={1}
+    <input disabled={!editable} className="modal-input" inputMode="numeric" type="number" min={0} max={MAX_DAILY_CAP} step={1}
       aria-label={`${tier} ${end === 0 ? "at least" : "at most"}`}
       value={draft.bands[tier][end]}
       onChange={(event) => setBand(tier, end, event.target.value)} />
@@ -96,37 +100,33 @@ export function CapSettingsForm({ settings, gate, rotationGate }: {
         <p className="setting-status" role="status">{saved ? `Saved. ${NEXT_RUN_NOTE}` : ""}</p>
       </div>
       <div className="section-foot-end setting-foot-actions">
-        <button type="button" className="btn" disabled={!editable || changes.length === 0}
-          onClick={() => { setDraft(draftFromSettings(settings)); setError(null); }}>Reset</button>
-        <button type="button" className="btn btn-primary"
-          disabled={!editable || changes.length === 0 || problems.length > 0}
-          title={gate.allowed ? undefined : gate.reason}
-          onClick={() => setConfirming(true)}>Save changes</button>
+        <IconButton type="button" label="Reset" tooltip="Reset" icon={RotateCcw} disabled={!editable || changes.length === 0} onClick={() => { setDraft(draftFromSettings(settings)); setError(null); }} />
+        <IconButton type="button" label="Save changes" tooltip={(gate.allowed ? undefined : gate.reason) ?? ("Save changes")} icon={Save} variant="primary" disabled={!editable || changes.length === 0 || problems.length > 0} onClick={() => setConfirming(true)} />
       </div>
     </>
   );
 
   return (
     <Section className="settings-card cap-settings" busy={pending} footer={footer}>
-      <fieldset className="setting-fields" disabled={!editable}>
-        <label className="setting-row is-toggle">
-          <span className="setting-label">
-            <span className="setting-name">Cap how many adverts each group gets a day</span>
-            <span className="setting-hint">{draft.enabled
+      <fieldset className="setting-fields" data-read-only={!editable || undefined}>
+        <div className="setting-row is-toggle">
+          <div className="setting-label">
+            <div className="heading-with-info"><label className="setting-name" htmlFor="cap-enabled">Cap how many adverts each group gets a day</label><InfoPopover label="Cap how many adverts each group gets a day">{draft.enabled
               ? "Each group posts within its tier's range below."
-              : "With caps off, every campaign that targets a group posts there every day."}</span>
-          </span>
+              : "With caps off, every campaign that targets a group posts there every day."}</InfoPopover></div>
+
+          </div>
           <span className="setting-control">
-            <input type="checkbox" className="setting-switch" checked={draft.enabled}
+            <input id="cap-enabled" disabled={!editable} type="checkbox" className="setting-switch" checked={draft.enabled}
               onChange={(event) => update({ enabled: event.target.checked })} />
           </span>
-        </label>
+        </div>
 
         <div className={draft.enabled ? "cap-detail" : "cap-detail is-off"}>
           <div className="setting-row is-stacked">
             <div className="setting-label">
-              <span className="setting-name" id="cap-bands-title">Adverts a day, for each tier</span>
-              <span className="setting-hint">Replies to a group&apos;s adverts move its allowance within its range.</span>
+              <div className="heading-with-info"><span className="setting-name" id="cap-bands-title">Adverts a day, for each tier</span><InfoPopover label="Adverts a day, for each tier">Replies to a group&apos;s adverts move its allowance within its range.</InfoPopover></div>
+
             </div>
             <div className="cap-tiers" role="list" aria-labelledby="cap-bands-title">
               {tiers.map((tier) => {
@@ -155,11 +155,11 @@ export function CapSettingsForm({ settings, gate, rotationGate }: {
 
           <div className="setting-row">
             <div className="setting-label">
-              <label className="setting-name" htmlFor="cap-default-tier">Tier for groups without one</label>
-              <span className="setting-hint">Which range a group you haven&apos;t tiered falls in.</span>
+              <div className="heading-with-info"><label className="setting-name" htmlFor="cap-default-tier">Tier for groups without one</label><InfoPopover label="Tier for groups without one">Which range a group you haven&apos;t tiered falls in.</InfoPopover></div>
+
             </div>
             <div className="setting-control">
-              <select id="cap-default-tier" className="modal-input" value={draft.defaultActivity}
+              <select id="cap-default-tier" disabled={!editable} className="modal-input" value={draft.defaultActivity}
                 onChange={(event) => update({ defaultActivity: event.target.value })}>
                 {tiers.map((tier) => <option key={tier} value={tier}>{tier}</option>)}
               </select>
@@ -170,16 +170,16 @@ export function CapSettingsForm({ settings, gate, rotationGate }: {
               so there are no turns to take and the control would be inert. */}
           {draft.enabled ? (
             <>
-              <label className="setting-row is-toggle">
-                <span className="setting-label">
-                  <span className="setting-name">Let a capped group&apos;s campaigns take turns</span>
-                  <span className="setting-hint">So a full group still sees every campaign over a few days.</span>
-                </span>
+              <div className="setting-row is-toggle">
+                <div className="setting-label">
+                  <div className="heading-with-info"><label className="setting-name" htmlFor="cap-rotation">Let a capped group&apos;s campaigns take turns</label><InfoPopover label="Let a capped group&apos;s campaigns take turns">So a full group still sees every campaign over a few days.</InfoPopover></div>
+
+                </div>
                 <span className="setting-control">
-                  <input type="checkbox" className="setting-switch" checked={draft.rotation} disabled={!rotationEditable}
+                  <input id="cap-rotation" type="checkbox" className="setting-switch" checked={draft.rotation} disabled={!rotationEditable}
                     onChange={(event) => update({ rotation: event.target.checked })} />
                 </span>
-              </label>
+              </div>
               {/* Only when this one field is the thing standing in the way. A
                   form that is read-only altogether has already said so once, and
                   saying it again beside one checkbox suggests a second cause. */}

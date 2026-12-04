@@ -1,9 +1,13 @@
 "use client";
 
+import { IconButton } from "@/app/_components/icon-button";
+import { StatusLabel } from "@/app/_components/status-label";
+import { RotateCcw, Database } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import Link from "next/link";
-import { Database } from "lucide-react";
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import { PageHead, Section } from "@/app/_components/ui";
 import { checkCustomerBotAction, publishCustomerBotAction } from "../actions";
 import { ReplyModeCard, replyModePill } from "./reply-mode-card";
@@ -147,11 +151,11 @@ export function CustomerBotEditor({ initial, writable, draftKey }: {
   // header, where every console screen keeps what it does. They used to
   // float under the page with nothing around them saying what they acted on.
   const actions = ready ? <>
-    {!reviewing && dirty && !checking && <button type="button" className="btn" disabled={pending} onClick={() => {
+    {!reviewing && dirty && !checking && <IconButton type="button" label="Discard draft" tooltip="Discard draft" icon={RotateCcw} disabled={pending} onClick={() => {
       setDraft(freshDraft(live));
       setRestored(false);
       setFeedback(null);
-    }}>Discard draft</button>}
+    }} />}
     {reviewing && <button type="button" className="btn" disabled={pending} onClick={() => setReviewing(false)}>Continue editing</button>}
     {checking ? <button type="button" className="btn btn-primary" disabled={pending} onClick={checkLive}>{pending ? "Checking…" : "Check live version"}</button>
       : conflict ? <button type="button" className="btn btn-primary" disabled={locked} onClick={useLatestAsBase}>Use latest as base</button>
@@ -177,11 +181,12 @@ export function CustomerBotEditor({ initial, writable, draftKey }: {
       <PageHead title="Customer Bot"
         status={!ready ? null : <>
           {dirty
-            ? <span className="pill pill-warning pill-dot">Unpublished changes</span>
-            : <span className="pill pill-success pill-dot">Live</span>}
+            ? <StatusLabel className="pill-warning ">Unpublished changes</StatusLabel>
+            : <StatusLabel className="pill-success ">Live</StatusLabel>}
           {replyModePill(replies)}
         </>}
-        subtitle={<>How Genaie replies to customers on WhatsApp · {published}</>}
+        subtitle="How Genaie replies to customers on WhatsApp."
+        meta={published}
         actions={actions} />
 
       {/* What the page has to say about the draft as a whole, under its
@@ -211,7 +216,7 @@ export function CustomerBotEditor({ initial, writable, draftKey }: {
             ) : CUSTOMER_BOT_FIELDS.map((field, index) => (
               // The label stays inside the title: it is what names the textarea.
               <Section key={field} id={`customer-${field}`} flush className="customer-bot-editor"
-                title={<label htmlFor={`customer-${field}`}>{CUSTOMER_BOT_LABELS[field]}</label>}
+                title={<label htmlFor={`customer-${field}`}>{CUSTOMER_BOT_LABELS[field]}</label>} helpLabel={CUSTOMER_BOT_LABELS[field]}
                 description={<span id={`customer-${field}-help`}>{descriptions[field]}</span>}
                 actions={<span className="card-note">{size(draft.text[field])} of 16 KB</span>}
                 footer={problems[index] ? <p id={`customer-${field}-error`} className="customer-bot-error">{problems[index]}</p> : null}>
@@ -230,7 +235,7 @@ export function CustomerBotEditor({ initial, writable, draftKey }: {
             footer={<Link prefetch={false} className="link" href="/campaigns">Offers are edited in Campaigns</Link>}>
             <ul className="source-list">{live.sources.map((source) => <li key={source.id}>
               <span className="source-list-icon" aria-hidden><Database size={14} /></span>
-              <span><strong>{source.label}</strong><span className="card-note">{source.description}</span></span>
+              <span className="heading-with-info"><strong>{source.label}</strong><InfoPopover label={source.label}>{source.description}</InfoPopover></span>
             </li>)}</ul>
           </Section>
         </aside>

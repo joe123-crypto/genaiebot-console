@@ -1,5 +1,7 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+import { StatusLabel } from "@/app/_components/status-label";
 import { useRef, useState } from "react";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import { Section } from "@/app/_components/ui";
@@ -14,8 +16,8 @@ export const REPLY_MODE_OPTIONS: { mode: CustomerBotReplyMode; label: string; de
 
 /** The page heading's word for a mode that holds customers back. */
 export function replyModePill(replies: CustomerBotReplies | null | undefined) {
-  if (replies?.mode === "off") return <span className="pill pill-warning">Replies off</span>;
-  if (replies?.mode === "ref") return <span className="pill pill-warning">Ads only</span>;
+  if (replies?.mode === "off") return <StatusLabel className="pill-warning">Replies off</StatusLabel>;
+  if (replies?.mode === "ref") return <StatusLabel className="pill-warning">Ads only</StatusLabel>;
   return null;
 }
 
@@ -70,16 +72,15 @@ export function ReplyModeCard({ replies, writable, onSaved }: {
       description="Takes effect on the next customer message. Your own number always gets replies."
       footer={footer}>
       <fieldset className="reply-mode" aria-labelledby="customer-replies-title"
-        disabled={!writable || !supported || Boolean(pending)}>
+        data-read-only={!writable || !supported || Boolean(pending) || undefined}>
         {REPLY_MODE_OPTIONS.map((option) => (
-          <label className="reply-mode-option" key={option.mode}>
-            <input type="radio" name="customer-reply-mode" value={option.mode} checked={shown === option.mode}
+          <div className="reply-mode-option" key={option.mode}>
+            <input id={`reply-mode-${option.mode}`} disabled={!writable || !supported || Boolean(pending)} type="radio" name="customer-reply-mode" value={option.mode} checked={shown === option.mode}
               aria-describedby={`customer-replies-${option.mode}`} onChange={() => choose(option.mode)} />
             <span>
-              <strong>{option.label}</strong>
-              <span className="card-note" id={`customer-replies-${option.mode}`}>{option.description}</span>
+              <span className="heading-with-info"><label htmlFor={`reply-mode-${option.mode}`}><strong>{option.label}</strong></label><InfoPopover label={option.label} contentId={`customer-replies-${option.mode}`}>{option.description}</InfoPopover></span>
             </span>
-          </label>
+          </div>
         ))}
       </fieldset>
     </Section>
