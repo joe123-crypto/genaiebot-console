@@ -34,6 +34,59 @@ index 0551f7e..db54b9e 100644
                  deploy/railway/whatsapp-dm-policy.integration.test.mjs \
                  deploy/railway/whatsapp-cache-cleanup.test.mjs \
                  deploy/railway/campaign-sdk.integration.test.mjs \
+diff --git a/README.md b/README.md
+index 7d64d0e..55b9cb7 100644
+--- a/README.md
++++ b/README.md
+@@ -2322,3 +2322,18 @@ Validate with `workspace/lib/test_line_deletion.py`, the account-controller Node
+ suite, deployment account/API/write suites, operator config/writer suites,
+ `deploy/test_promo_account_connectivity.py` and the live-index suite
+ (with `deploy/railway/requirements-console.txt` installed).
++
++### Joining WhatsApp groups
++
++`POST /internal/console/groups/join` accepts `{account, inviteLink, requestId, actor}`
++behind the existing console bearer token. It requests membership through an active,
++connected line using a `https://chat.whatsapp.com/` invitation. The bot advertises
++`actions.joinGroup`; `GENAIE_GROUP_ACTIONS=0` disables joining. A Firestore write
++key is not required. JIDs alone cannot authorize membership.
++
++The response distinguishes submitted, already-member and unconfirmed requests.
++Only normal discovery adds a group to the roster after membership is granted;
++joining never creates group configuration or campaign assignments. Queued joins
++expire before execution, repeated request IDs reuse receipts, and uncertain
++provider outcomes are not retried automatically. Deploy this support before the
++console's Join group control; see the Railway deployment notes for validation.
+diff --git a/deploy/railway/README.md b/deploy/railway/README.md
+index eb77282..3ac024a 100644
+--- a/deploy/railway/README.md
++++ b/deploy/railway/README.md
+@@ -1718,3 +1718,25 @@ must exactly match that snapshot. Runtime flags, source provenance, campaign job
+ and exact rollback image checks remain required. A rollback to an older image
+ that cannot report paused readiness may restore the image but remain unverified;
+ the release reports that failure rather than treating an unhealthy report as success.
++
++### Group invitation joins
++
++Deploy the `console-group-join` bridge, API route and updated live-socket worker
++before enabling the console's Join group control. `actions.joinGroup` advertises
++support; the existing `GENAIE_GROUP_ACTIONS=0` switch disables it. No new secrets,
++Firestore write key or environment variables are needed. The API checks fresh
++line status, and the worker rechecks enabled configuration and its current socket.
++
++Keep `runtime/whatsapp-group-actions/` on the volume. Unstarted join requests
++expire after 20 seconds; receipts and request-ID locks prevent replay. The audit
++at `logs/group-joins.jsonl` records the actor, line and outcome without invite
++codes. Membership requests never write group rows or campaign assignments.
++Admin approval and normal discovery determine when a group appears. Rollback to
++an older bot removes the capability and disables the console control.
++
++Validate with `deploy/test_console_group_join.py`, the existing group-action/API
++and read-bridge Python suites, and the Node group-join, group-action and discovery
++suites. Installed-runtime CI now downloads the Baileys version declared by the
++pinned WhatsApp adapter and checks its invite APIs alongside monitor injection;
++the runtime compatibility run remains offline. Use an authorized test group for
++any live smoke test, and verify pending approval does not create a roster row.
 diff --git a/deploy/railway/console-api.py b/deploy/railway/console-api.py
 index e26b9ad..de00d8e 100755
 --- a/deploy/railway/console-api.py
@@ -247,59 +300,6 @@ index 066a316..eba24f5 100644
      let entries;
      try { entries = await fs.readdir(results); } catch { return; }
      for (const entry of entries) {
-diff --git a/deploy/railway/whatsapp-lid-loader.mjs b/deploy/railway/whatsapp-lid-loader.mjs
-index 586b8fa..c3974b2 100644
---- a/deploy/railway/whatsapp-lid-loader.mjs
-+++ b/deploy/railway/whatsapp-lid-loader.mjs
-@@ -64,7 +64,7 @@ export function patchWhatsAppGroupActions(source) {
-   if (source.includes(marker)) return source;
-   const changes = [
-     ['\tconst controller = new WhatsAppConnectionController({',
--      '\tconst genaieGroupActions = genaieCreateWhatsAppGroupActions({ accountId: account.accountId });\n', false],
-+      '\tconst genaieGroupActions = genaieCreateWhatsAppGroupActions({ accountId: account.accountId, canJoin: () => { const channel = loadCurrentMonitorConfig()?.channels?.whatsapp; const accounts = channel?.accounts ?? {}; const configured = Object.hasOwn(accounts, account.accountId) || account.accountId === "default" && (Object.keys(accounts).length === 0 || Boolean(channel?.authDir)); return Boolean(channel) && configured && channel.enabled !== false && accounts[account.accountId]?.enabled !== false; } });\n', false],
-     ['\t\t\tstatusController.noteConnected();',
-       '\n\t\t\tgenaieGroupActions.start(controller.getCurrentSock());', true],
-     ['\t\t\tconst reason = await controller.waitForClose().finally(() => {',
-diff --git a/deploy/test_console_read.py b/deploy/test_console_read.py
-index c2b8b10..1121096 100644
---- a/deploy/test_console_read.py
-+++ b/deploy/test_console_read.py
-@@ -460,12 +460,13 @@ class ConsoleReadTests(BridgeCase):
-         # no Firestore document, so they must not disappear when the write key
-         # is absent -- a console would then hide a working control.
-         payload = self.ok("overview", "--date", DAY)
--        self.assertEqual(set(payload["actions"]), {"leaveGroup", "clearRecords", "removeDiscovery"})
-+        self.assertEqual(set(payload["actions"]), {"leaveGroup", "clearRecords", "removeDiscovery", "joinGroup"})
-         without = json.loads(
-             self.run_bridge("overview", "--date", DAY, **{WRITE_KEY: ""}).stdout)
-         self.assertIs(without["writes"]["enabled"], False)
-         self.assertIs(without["actions"]["leaveGroup"], True)
-         self.assertIs(without["actions"]["removeDiscovery"], False)
-+        self.assertIs(without["actions"]["joinGroup"], True)
- 
-     def test_the_group_actions_switch_is_reported(self):
-         # GENAIE_GROUP_ACTIONS=0 is the gateway's way of turning the surface
-@@ -476,6 +477,7 @@ class ConsoleReadTests(BridgeCase):
-         self.assertIs(actions["leaveGroup"], False)
-         self.assertIs(actions["clearRecords"], False)
-         self.assertIs(actions["removeDiscovery"], False)
-+        self.assertIs(actions["joinGroup"], False)
- 
-     def test_the_write_key_is_reported_by_presence_never_by_value(self):
-         # A canary rather than anything key-shaped: the bridge checks presence
-diff --git a/workspace/bin/console-read b/workspace/bin/console-read
-index da457a2..a2a4a1c 100755
---- a/workspace/bin/console-read
-+++ b/workspace/bin/console-read
-@@ -616,6 +616,8 @@ def action_capabilities():
-         "leaveGroup": bool(present and not switched_off),
-         "clearRecords": bool(present and not switched_off),
-         "removeDiscovery": False,
-+        "joinGroup": bool(present and not switched_off and
-+                          os.path.isfile(str(Path(__file__).resolve().parent / "console-group-join"))),
-     }
- 
- 
 diff --git a/deploy/railway/whatsapp-group-join.test.mjs b/deploy/railway/whatsapp-group-join.test.mjs
 new file mode 100644
 index 0000000..f2ea776
@@ -454,6 +454,19 @@ index 0000000..f2ea776
 +  assert.equal(calls, 1);
 +  settle(jid);
 +});
+diff --git a/deploy/railway/whatsapp-lid-loader.mjs b/deploy/railway/whatsapp-lid-loader.mjs
+index 586b8fa..c3974b2 100644
+--- a/deploy/railway/whatsapp-lid-loader.mjs
++++ b/deploy/railway/whatsapp-lid-loader.mjs
+@@ -64,7 +64,7 @@ export function patchWhatsAppGroupActions(source) {
+   if (source.includes(marker)) return source;
+   const changes = [
+     ['\tconst controller = new WhatsAppConnectionController({',
+-      '\tconst genaieGroupActions = genaieCreateWhatsAppGroupActions({ accountId: account.accountId });\n', false],
++      '\tconst genaieGroupActions = genaieCreateWhatsAppGroupActions({ accountId: account.accountId, canJoin: () => { const channel = loadCurrentMonitorConfig()?.channels?.whatsapp; const accounts = channel?.accounts ?? {}; const configured = Object.hasOwn(accounts, account.accountId) || account.accountId === "default" && (Object.keys(accounts).length === 0 || Boolean(channel?.authDir)); return Boolean(channel) && configured && channel.enabled !== false && accounts[account.accountId]?.enabled !== false; } });\n', false],
+     ['\t\t\tstatusController.noteConnected();',
+       '\n\t\t\tgenaieGroupActions.start(controller.getCurrentSock());', true],
+     ['\t\t\tconst reason = await controller.waitForClose().finally(() => {',
 diff --git a/deploy/test_console_group_join.py b/deploy/test_console_group_join.py
 new file mode 100644
 index 0000000..be33c49
@@ -575,6 +588,33 @@ index 0000000..be33c49
 +
 +if __name__ == "__main__":
 +    unittest.main()
+diff --git a/deploy/test_console_read.py b/deploy/test_console_read.py
+index c2b8b10..1121096 100644
+--- a/deploy/test_console_read.py
++++ b/deploy/test_console_read.py
+@@ -460,12 +460,13 @@ class ConsoleReadTests(BridgeCase):
+         # no Firestore document, so they must not disappear when the write key
+         # is absent -- a console would then hide a working control.
+         payload = self.ok("overview", "--date", DAY)
+-        self.assertEqual(set(payload["actions"]), {"leaveGroup", "clearRecords", "removeDiscovery"})
++        self.assertEqual(set(payload["actions"]), {"leaveGroup", "clearRecords", "removeDiscovery", "joinGroup"})
+         without = json.loads(
+             self.run_bridge("overview", "--date", DAY, **{WRITE_KEY: ""}).stdout)
+         self.assertIs(without["writes"]["enabled"], False)
+         self.assertIs(without["actions"]["leaveGroup"], True)
+         self.assertIs(without["actions"]["removeDiscovery"], False)
++        self.assertIs(without["actions"]["joinGroup"], True)
+ 
+     def test_the_group_actions_switch_is_reported(self):
+         # GENAIE_GROUP_ACTIONS=0 is the gateway's way of turning the surface
+@@ -476,6 +477,7 @@ class ConsoleReadTests(BridgeCase):
+         self.assertIs(actions["leaveGroup"], False)
+         self.assertIs(actions["clearRecords"], False)
+         self.assertIs(actions["removeDiscovery"], False)
++        self.assertIs(actions["joinGroup"], False)
+ 
+     def test_the_write_key_is_reported_by_presence_never_by_value(self):
+         # A canary rather than anything key-shaped: the bridge checks presence
 diff --git a/workspace/bin/console-group-join b/workspace/bin/console-group-join
 new file mode 100755
 index 0000000..a0fb67c
@@ -732,3 +772,16 @@ index 0000000..a0fb67c
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/workspace/bin/console-read b/workspace/bin/console-read
+index da457a2..a2a4a1c 100755
+--- a/workspace/bin/console-read
++++ b/workspace/bin/console-read
+@@ -616,6 +616,8 @@ def action_capabilities():
+         "leaveGroup": bool(present and not switched_off),
+         "clearRecords": bool(present and not switched_off),
+         "removeDiscovery": False,
++        "joinGroup": bool(present and not switched_off and
++                          os.path.isfile(str(Path(__file__).resolve().parent / "console-group-join"))),
+     }
+ 
+ 
