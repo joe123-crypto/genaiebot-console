@@ -68,13 +68,15 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
     .join(" · ");
 
   return <div className="schedule-counts" role="status">
-    <div className="card card-pad schedule-count">
+    <div className="card card-pad schedule-count schedule-count-groups">
       <div className="stat-label">Groups</div>
       <div className="stat-value">{membership ? membership.groups : "—"}</div>
       <div className="stat-note">{membership ? `Across ${plural(membership.lines, "line")}` : "Counting…"}</div>
       {/* The number behind "I have no way of knowing", on the screen that gets
           opened first. Silent when nothing is stopped. */}
-      {stoppedGroups > 0 ? <div className="stat-note">{stoppedGroups} on lines that are not posting</div> : null}
+      <div className="stat-note" aria-hidden={stoppedGroups === 0 || undefined}>
+        {stoppedGroups > 0 ? `${stoppedGroups} on lines that are not posting` : null}
+      </div>
     </div>
     <div className="card card-pad schedule-count">
       <div className="stat-label">Campaigns</div>

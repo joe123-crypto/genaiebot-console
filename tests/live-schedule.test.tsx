@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveScheduleView } from "@/app/schedule/_components/live-schedule";
 import type { SummaryWarning } from "@/app/schedule/_components/entry-timeline";
@@ -141,8 +141,12 @@ it("hands the stopped lines to the timeline as a warning card", () => {
   expect(lines.name).toBe("2 lines not posting");
   expect(lines.count).toBe(2);
   card(lines);
-  expect(screen.getByText(/ads is paused\./)).toBeDefined();
-  expect(screen.getByText(/spare is disconnected\./)).toBeDefined();
+  expect(within(document.querySelector<HTMLElement>(".summary-warning-preview")!).getByText(/ads is paused\./)).toBeDefined();
+  expect(screen.getByText("Show all 2 warnings").closest("details")?.open).toBe(false);
+  fireEvent.click(screen.getByText("Show all 2 warnings").closest("summary")!);
+  const details = screen.getByRole("region", { name: "All warnings" });
+  expect(within(details).getByText(/ads is paused\./)).toBeDefined();
+  expect(within(details).getByText(/spare is disconnected\./)).toBeDefined();
   // `spare` has no row in the lines view, so no count is invented for it.
   expect(screen.getByText("Its groups are not being posted to.")).toBeDefined();
 });
@@ -153,7 +157,7 @@ it("puts a stale schedule above the stopped lines, and does not repeat it over t
   expect(warnings().map((warning) => warning.key)).toEqual(["sync", "lines:ads,spare"]);
   expect(screen.queryByText(/Configuration is out of date/)).toBeNull();
   card(warnings()[0]);
-  expect(screen.getByText(/Configuration is out of date/)).toBeDefined();
+  expect(within(document.querySelector<HTMLElement>(".summary-warning-preview")!).getByText(/Configuration is out of date/)).toBeDefined();
 });
 
 it("passes no warnings while every line posts and the data is fresh", () => {

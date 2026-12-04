@@ -259,7 +259,8 @@ describe("a bot without entry support", () => {
   it("names the line a schedule saved this way puts at risk", () => {
     mount({ slots: [basic("alpha", 540, { targetCount: 51, accounts: { default: 51 } }), basic("beta", 600)] });
     expect(screen.getByText("This schedule puts a WhatsApp line at risk.")).toBeDefined();
-    const overlap = screen.getByText(/can still be sending at/).textContent ?? "";
+    const preview = document.querySelector<HTMLElement>(".summary-warning-preview")!;
+    const overlap = within(preview).getByText(/can still be sending at/).textContent ?? "";
     expect(overlap).toContain("the default line");
     expect(overlap).toContain("10:15");
     expect(overlap).toMatch(/one message on the line about every \d+ s/);
@@ -270,14 +271,14 @@ describe("a bot without entry support", () => {
     expect(screen.getByText("The lines look safe.")).toBeDefined();
     view.rerender(<EntryTimeline {...props} slots={[basic("alpha", 540), basic("beta", 550)]} />);
     expect(screen.queryByText("The lines look safe.")).toBeNull();
-    expect(screen.getByText(/can still be sending at/)).toBeDefined();
+    expect(within(document.querySelector<HTMLElement>(".summary-warning-preview")!).getByText(/can still be sending at/)).toBeDefined();
   });
 
-  it("shows all five warnings when there is nothing to expand", () => {
+  it("keeps a single warning preview even when five warnings are present", () => {
     const view = mount({ slots: overlappingSlots(6) });
-
-    expect(screen.getAllByText(/can still be sending at/)).toHaveLength(5);
-    expect(view.container.querySelector("summary")).toBeNull();
+    const preview = view.container.querySelector<HTMLElement>(".summary-warning-preview")!;
+    expect(within(preview).getAllByText(/can still be sending at/)).toHaveLength(1);
+    expect(screen.getByText("Show all 5 warnings").closest("details")?.open).toBe(false);
   });
 
   it("stacks the overlaps behind the page's other warnings and counts them all", () => {
@@ -301,20 +302,20 @@ describe("a bot without entry support", () => {
 
   it("discloses the remaining warnings and closes with Escape", () => {
     mount({ slots: overlappingSlots(9) });
-    const preview = screen.getByText("This schedule puts a WhatsApp line at risk.").closest<HTMLElement>("[role=status]")!;
-    const toggle = screen.getByText("Show 4 more").closest("summary")!;
+    const preview = document.querySelector<HTMLElement>(".summary-warning-preview")!;
+    const toggle = screen.getByText("Show all 9 warnings").closest("summary")!;
     const disclosure = toggle.closest("details")!;
 
-    expect(within(preview).getAllByText(/can still be sending at/)).toHaveLength(5);
+    expect(within(preview).getAllByText(/can still be sending at/)).toHaveLength(1);
     expect(disclosure.open).toBe(false);
 
     fireEvent.click(toggle);
     expect(disclosure.open).toBe(true);
-    const extra = screen.getByRole("region", { name: "Additional warnings" });
+    const extra = screen.getByRole("region", { name: "All warnings" });
     const warnings = within(extra).getAllByText(/can still be sending at/);
-    expect(warnings).toHaveLength(3);
-    expect(warnings[0].textContent).toContain("Campaign 5");
-    expect(warnings[2].textContent).toContain("Campaign 7");
+    expect(warnings).toHaveLength(8);
+    expect(warnings[0].textContent).toContain("Campaign 0");
+    expect(warnings[7].textContent).toContain("Campaign 7");
 
     extra.focus();
     fireEvent.keyDown(extra, { key: "Escape" });
@@ -322,21 +323,21 @@ describe("a bot without entry support", () => {
     expect(document.activeElement).toBe(toggle);
   });
 
-  it("keeps the disclosure open through warning updates until five remain", () => {
+  it("keeps the disclosure open through warning updates and resets after the warnings clear", () => {
     const slots = overlappingSlots(9);
     const view = mount({ slots });
-    fireEvent.click(screen.getByText("Show 4 more").closest("summary")!);
+    fireEvent.click(screen.getByText("Show all 9 warnings").closest("summary")!);
 
     view.rerender(<EntryTimeline {...props} slots={slots.slice(0, 8)} />);
-    const extra = screen.getByRole("region", { name: "Additional warnings" });
+    const extra = screen.getByRole("region", { name: "All warnings" });
     expect(extra.closest("details")?.open).toBe(true);
-    expect(within(extra).getAllByText(/can still be sending at/)).toHaveLength(2);
+    expect(within(extra).getAllByText(/can still be sending at/)).toHaveLength(7);
 
-    view.rerender(<EntryTimeline {...props} slots={slots.slice(0, 6)} />);
+    view.rerender(<EntryTimeline {...props} slots={props.slots} />);
     expect(view.container.querySelector("summary")).toBeNull();
 
     view.rerender(<EntryTimeline {...props} slots={slots} />);
-    expect(screen.getByText("Show 4 more").closest("details")?.open).toBe(false);
+    expect(screen.getByText("Show all 9 warnings").closest("details")?.open).toBe(false);
   });
 
   it("keeps the counts beside the overlap card in both states", () => {

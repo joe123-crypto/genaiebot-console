@@ -65,11 +65,11 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
    *  where an overlap is only a risk. The timeline adds the overlaps last. */
   const warnings: SummaryWarning[] = [];
   if (rosterExpired || syncProblem(data?.sync, error)) warnings.push({ key: "sync", name: "The schedule may be out of date",
-    render: (pager) => <SyncNotice sync={data?.sync} error={rosterExpired ? "Group discovery could not be verified. Posting counts are unavailable; your draft is kept." : error} pager={pager} /> });
+    render: (pager) => <SyncNotice compact sync={data?.sync} error={rosterExpired ? "Group discovery could not be verified. Posting counts are unavailable; your draft is kept." : error} pager={pager} /> });
   // Keyed by the lines, so a line that stops while another card is in front still comes to the top.
   if (stopped.length) warnings.push({ key: `lines:${stopped.map(({ id }) => id).join(",")}`, count: stopped.length,
     name: `${plural(stopped.length, "line")} not posting`,
-    render: (pager) => <StoppedLinesNotice state={availability} pager={pager} /> });
+    render: (pager) => <StoppedLinesNotice compact state={availability} pager={pager} /> });
   const timeline = Boolean(data?.slots && data.date && data.timezone);
   return <>{!timeline && <SyncNotice sync={data?.sync} error={error} />}{data?.slots && data.date && data.timezone ?
     <EntryTimeline slots={rosterExpired ? data.slots.map(slot => ({ ...slot, targetCount: 0, accounts: {} })) : data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
