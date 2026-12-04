@@ -1,24 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import { usePolling } from '@/app/_components/use-polling';
 import { createLineAction } from '@/app/lines/actions';
 import { AccountRequestError, message, request } from '@/app/lines/account-request';
-import { FIRST_LINE_ID } from '@/src/domains/line-edit';
-import type { AccountsPayload, LinkSession, WhatsAppAccount } from '@/src/lib/account-types';
+import { ACCOUNT_ID, type AccountsPayload, type LinkSession, type WhatsAppAccount } from '@/src/lib/account-types';
 import type { WriteCapabilities } from '@/src/lib/types';
 import { canCreateLine } from '@/src/lib/write-capabilities';
 
 /**
- * The wizard's WhatsApp step: link the workspace's first line, and nothing
- * else. Every other line control -- more lines, relinking, pausing, the
- * contact line -- stays on the Lines page, which this uses the same API as.
+ * Link an available empty slot, or ask only for a name to make one. Invitees
+ * finish this step with their own connection, even on a bot with other lines.
  *
- * The QR code is asked for as soon as the step opens, so the first thing on
- * screen is the code to scan rather than a button that fetches it. Only once:
+ * An empty slot's QR code is asked for as soon as the step opens. Only once:
  * a code that expires or fails waits for a click before another is made, so an
  * unattended tab does not keep opening pairing sessions.
  *
@@ -36,12 +33,14 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Long enough to see that it worked before the next step replaces it. */
 const CONTINUE_AFTER_MS = 1500;
 
-export function FirstLineLink({ writesEnabled, configWrites, nextHref }: {
+export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAccountIds }: {
   /** The gateway's account controls (`ACCOUNT_WRITES_ENABLED`). */
   writesEnabled: boolean;
   /** The bot's config writer (`WRITES_ENABLED`), for the line's document. */
   configWrites: boolean;
   nextHref: string;
+  /** Invitees may proceed only with a line they linked, never a teammate's. */
+  linkedAccountIds?: readonly string[];
 }) {
   const router = useRouter();
   const [accounts, setAccounts] = useState<WhatsAppAccount[] | null>(null);
@@ -49,6 +48,7 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref }: {
   const [session, setSession] = useState<LinkSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [newId, setNewId] = useState('');
   const [config, setConfig] = useState<Config>({ state: 'idle' });
   /** The one QR code fetched without a click has been asked for. */
   const [autoTried, setAutoTried] = useState(false);
@@ -94,49 +94,74 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref }: {
       const next = await request<LinkSession>(`/api/accounts/link-sessions/${sessionId}`);
       setSession((current) => current?.id === next.id ? next : current);
       if (next.state !== 'waiting') await refresh();
-      if (next.state === 'connected') void configure(next.accountId);
     } catch (cause) {
       // Status and QR reads share one gateway bridge; a busy read just waits.
       if (cause instanceof AccountRequestError && cause.status === 409) return;
       setError(message(cause));
     }
-  }, [sessionId, refresh, configure]);
+  }, [sessionId, refresh]);
 
   const waiting = session?.state === 'waiting';
   usePolling(refresh, 5000, !waiting && !busy);
   usePolling(pollSession, 2000, Boolean(waiting && !error));
 
-  const first = accounts?.find((account) => account.id === FIRST_LINE_ID);
-  const connected = accounts?.find((account) => account.connected === true) ??
-    (session?.state === 'connected' ? first : undefined);
+  const existingConnection = accounts?.find((account) => account.connected === true &&
+    (linkedAccountIds === undefined || linkedAccountIds.includes(account.id) || session?.accountId === account.id));
+  const connected = session?.state === 'connected'
+    ? accounts?.find((account) => account.id === session.accountId) ?? { id: session.accountId, number: null }
+    : existingConnection;
+  // Resume this person's pairing first; otherwise pair only a known empty
+  // login. Never replace saved credentials or take over another person's QR.
+  const availableSlots = accounts?.filter((account) => account.configured !== false &&
+    account.connected !== true && !account.startBlockedReason && !account.deletionPending && !account.pairingBy);
+  const empty = availableSlots?.find((account) => account.pairingSessionId) ??
+    availableSlots?.find((account) => account.linked === false);
+  const connecting = !empty && !session && accounts?.some((account) => account.configured !== false &&
+    account.linked === true && account.connected !== true && !account.deletionPending &&
+    (linkedAccountIds === undefined || linkedAccountIds.includes(account.id)));
+  const placeholderBlocked = accounts?.find((account) => account.configured === false)?.startBlockedReason;
 
-  async function link() {
+  const link = useCallback(async (id: string, create = false, resumeSessionId?: string | null) => {
     if (starting.current || !writesEnabled) return;
     starting.current = true;
     setBusy(true); setError(null);
     try {
-      // The gateway reports an invented `default` until a line is made, so
-      // that one is created; a real one that lost its login is linked again.
-      const create = !first || first.configured === false;
-      setSession(await request<LinkSession>(create ? '/api/accounts' : `/api/accounts/${FIRST_LINE_ID}/link`,
-        create ? { id: FIRST_LINE_ID } : {}));
+      setSession(await (resumeSessionId
+        ? request<LinkSession>(`/api/accounts/link-sessions/${resumeSessionId}`)
+        : request<LinkSession>(create ? '/api/accounts' : `/api/accounts/${id}/link`, create ? { id } : {})));
     } catch (cause) { setError(message(cause)); }
     finally { starting.current = false; setBusy(false); }
-  }
+  }, [writesEnabled]);
 
-  const blocked = first?.startBlockedReason ?? null;
-  const connecting = first?.configured !== false && first?.linked === true;
+  const blocked = placeholderBlocked ?? null;
   /** Nothing stands between opening the step and its QR code. */
-  const canAutoStart = writesEnabled && !blocked && !connecting;
-  const autoStart = !autoTried && Boolean(accounts) && !connected && !session && canAutoStart;
+  const autoStart = !autoTried && Boolean(empty) && !connected && !session && !readError && writesEnabled;
   useEffect(() => {
-    if (!autoStart) return;
+    if (!autoStart || !empty) return;
     setAutoTried(true);
-    void link();
-  });
+    void link(empty.id, false, empty.pairingSessionId);
+  }, [autoStart, empty, link]);
   /** Still on the way to the first code: the read, or the request for it. */
   const preparing = !session && !error && !readError && (accounts === null ? writesEnabled : busy || autoStart);
   const pairing = preparing || session?.state === 'waiting';
+
+  // A status read can observe the scan before its pairing poll does. Either
+  // signal configures this same account exactly once before we move on.
+  const connectedId = connected?.id;
+  useEffect(() => {
+    if (connectedId && sessionId && config.state === 'idle') void configure(connectedId);
+  }, [connectedId, sessionId, config.state, configure]);
+
+  function add(event: FormEvent) {
+    event.preventDefault();
+    if (readError || !accounts || busy || blocked) return;
+    if (!ACCOUNT_ID.test(newId)) { setError('Use 1–64 lowercase letters, digits, underscores or hyphens.'); return; }
+    if (accounts.some((account) => account.id === newId && account.configured !== false)) {
+      setError('That line name is already in use. Choose another name.'); return;
+    }
+    setAutoTried(true);
+    void link(newId, true);
+  }
 
   // A line scanned here waits for its configuration; one that was already
   // connected when the step opened has nothing to wait for.
@@ -190,6 +215,7 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref }: {
               ? <img src={session.qrDataUrl} width={280} height={280} alt="WhatsApp pairing QR code" />
               : <div className="account-pairing-placeholder"><Loader2 size={20} aria-hidden className="setup-spinner" />Preparing your QR code…</div>}
             <p className="card-note">{session?.qrDataUrl ? 'Waiting for your scan.' : '\u00a0'}</p>
+            {error ? <button type="button" className="btn" onClick={() => setError(null)}>Check pairing status</button> : null}
           </div>
         ) : (
           <>
@@ -202,13 +228,30 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref }: {
             {session?.state === 'failed' ? <p className="card-note" role="status">Linking did not finish. Try a new code.</p> : null}
             {!writesEnabled ? <p className="card-note">This console cannot link WhatsApp numbers. Skip setup for now.</p> : null}
             {blocked ? <p className="card-note">{blocked}</p> : null}
-            {connecting && !session ? <p className="card-note" role="status">Your number is linked and connecting. If it has not connected in a minute or two, skip setup and relink it from the WhatsApp lines page.</p> : null}
-            <div className="setup-actions">
-              <button type="button" className="btn btn-primary" onClick={() => void link()}
-                disabled={!writesEnabled || busy || !accounts || Boolean(blocked) || (connecting && !session)}>
-                {busy ? 'Preparing QR code…' : session ? 'Generate new QR code' : 'Show QR code'}
-              </button>
-            </div>
+            {connecting ? (
+              <p className="card-note" role="status">Your number is linked and connecting. We’ll continue automatically once it connects.</p>
+            ) : session || empty ? (
+              <div className="setup-actions">
+                <button type="button" className="btn btn-primary"
+                  onClick={() => void link(session?.accountId ?? empty!.id)}
+                  disabled={!writesEnabled || busy || !accounts || Boolean(readError)}>
+                  {busy ? 'Preparing QR code…' : session ? 'Generate new QR code' : 'Generate QR code'}
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={add} className="account-form">
+                <label htmlFor="onboarding-line-name">Line name</label>
+                <input id="onboarding-line-name" className="modal-input" autoFocus required maxLength={64}
+                  pattern="[a-z0-9][a-z0-9_-]{0,63}" placeholder="e.g. sales" value={newId}
+                  disabled={!writesEnabled || busy || !accounts || Boolean(readError) || Boolean(blocked)}
+                  onChange={(event) => setNewId(event.target.value)} />
+                <p className="card-note">Use lowercase letters, digits, underscores or hyphens.</p>
+                <button type="submit" className="btn btn-primary"
+                  disabled={!writesEnabled || busy || !accounts || !newId || Boolean(readError) || Boolean(blocked)}>
+                  {busy ? 'Preparing QR code…' : 'Generate QR code'}
+                </button>
+              </form>
+            )}
           </>
         )}
       </section>

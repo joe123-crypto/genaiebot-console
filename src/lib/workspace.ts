@@ -60,6 +60,8 @@ export type Workspace = {
   ownerUid: string;
   bot: { baseUrl: string } | null;
   onboarding: OnboardingStatus;
+  /** This invitee's setup, independent of the workspace owner's wizard. */
+  memberOnboarding?: OnboardingStatus;
   /** When the workspace was made, which is when its owner signed up: the two
    *  are written in one transaction. Null on a workspace registered before
    *  this was recorded, and absent on a Workspace built from anything but the
@@ -325,7 +327,14 @@ export async function loadWorkspace(operator: Operator, { fresh = false } = {}):
       const snapshot = await db.collection("workspaces").doc(id).get();
       const joinedId = user.exists ? joinedWorkspaceOf(user) : null;
       const usable = snapshot.exists ? parseWorkspace(id, snapshot.data()) : null;
-      if (usable && canAccess(usable, operator.uid)) { workspace = usable; break; }
+      if (usable && canAccess(usable, operator.uid)) {
+        workspace = usable;
+        if (joinedId === id && usable.ownerUid !== operator.uid) {
+          const joined = user.get("joined") as { onboarding?: unknown };
+          workspace.memberOnboarding = onboardingOf(joined.onboarding, false);
+        }
+        break;
+      }
       // Someone who joined this workspace and is no longer in it (or it is
       // gone) goes home. Anyone else's pointer is refused, never followed.
       if (attempt > 0 || joinedId !== id || !await rehome(operator)) throw new WorkspaceUnavailableError();
@@ -370,14 +379,14 @@ export function hasBot(workspace: Pick<Workspace, "bot">): boolean {
  * the page's to render, which is how a user who skipped sets things up from
  * each page in its usual place.
  *
- * The wizard is for whoever runs the workspace. A member who joined one its
- * owner has not finished setting up sees the pages as they are instead: they
- * could neither make its bot nor end its onboarding.
+ * Invitees have their own setup status. Ending it never ends the owner's
+ * wizard, and an owner who has finished does not skip an invitee's setup.
  */
 export async function requireWorkspace(): Promise<Workspace> {
   const workspace = await getWorkspace();
   if (!workspace) redirect("/login");
-  if (workspace.onboarding === "pending" && runsWorkspace(workspace, (await getOperator())?.uid)) redirect("/onboarding");
+  if (workspace.memberOnboarding === "pending" ||
+      (workspace.memberOnboarding === undefined && workspace.onboarding === "pending" && runsWorkspace(workspace, (await getOperator())?.uid))) redirect("/onboarding");
   return workspace;
 }
 
@@ -403,8 +412,23 @@ export async function requireBot(): Promise<Workspace> {
  */
 export async function finishOnboarding(status: Exclude<OnboardingStatus, "pending">): Promise<void> {
   const operator = await getOperator();
-  const workspace = operator ? await loadWorkspace(operator) : null;
+  const workspace = operator ? await loadWorkspace(operator, { fresh: true }) : null;
   if (!operator || !workspace) throw new WorkspaceUnavailableError("Sign in to continue.");
+  if (workspace.memberOnboarding !== undefined) {
+    // Re-read the pointer inside the write: accepting a different invite in
+    // another tab must not finish that new workspace's setup by accident.
+    const db = firestoreAdmin();
+    const ref = db.collection(USERS_COLLECTION).doc(operator.uid);
+    await db.runTransaction(async (transaction) => {
+      const user = await transaction.get(ref);
+      const joined = user.get("joined") as { onboarding?: unknown } | undefined;
+      if (joinedWorkspaceOf(user) !== workspace.id) throw new WorkspaceUnavailableError("Your workspace changed. Reload and try again.");
+      if (onboardingOf(joined?.onboarding, false) !== "pending") return;
+      transaction.update(ref, { "joined.onboarding": { status, at: FieldValue.serverTimestamp() } });
+    });
+    cached.delete(operator.uid);
+    return;
+  }
   if (workspace.onboarding !== "pending" || !runsWorkspace(workspace, operator.uid)) return;
   await firestoreAdmin().collection("workspaces").doc(workspace.id)
     .update({ onboarding: { status, at: FieldValue.serverTimestamp() } });

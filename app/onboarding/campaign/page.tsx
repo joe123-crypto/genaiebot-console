@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 /** The same form as /campaigns/new, run under the wizard's own URLs. */
 export default async function OnboardingCampaignPage() {
-  const { operator, workspace } = await requireOnboarding("campaign");
+  const { operator, workspace, steps } = await requireOnboarding("campaign");
   let gate: WriteGate;
   let keyPrefix: string | undefined;
   let loadError: string | undefined;
@@ -28,7 +28,7 @@ export default async function OnboardingCampaignPage() {
     loadError = error.detail;
   }
   return (
-    <OnboardingFrame operator={operator} step="campaign" title="Create your first campaign" width="wide"
+    <OnboardingFrame operator={operator} step="campaign" steps={steps} title="Create your first campaign" width="wide"
       subtitle="An advert your bot posts to your WhatsApp groups on a schedule.">
       <NewCampaignForm groups={[]} paginated gate={gate} keyPrefix={keyPrefix} loadError={loadError} requirements={requirements}
         nextHref="/onboarding/campaign/caption" cancelHref="/onboarding/campaign" />

@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export default async function OnboardingCampaignCaptionPage() {
-  const { operator, workspace } = await requireOnboarding("campaign");
+  const { operator, workspace, steps } = await requireOnboarding("campaign");
   let gate: WriteGate;
   let loadError: string | undefined;
   let requirements: CampaignRequirements = CAMPAIGN_REQUIRES_ALL;
@@ -25,7 +25,7 @@ export default async function OnboardingCampaignCaptionPage() {
     loadError = error.detail;
   }
   return (
-    <OnboardingFrame operator={operator} step="campaign" width="wide">
+    <OnboardingFrame operator={operator} step="campaign" steps={steps} width="wide">
       <OnboardingCaptionStep gate={gate} loadError={loadError} requirements={requirements} aiUnavailableReason={captionAIUnavailableReason()} />
     </OnboardingFrame>
   );
