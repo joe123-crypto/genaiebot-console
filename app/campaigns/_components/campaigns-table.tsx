@@ -1,8 +1,11 @@
 "use client";
 
+import { IconButton } from "@/app/_components/icon-button";
+import { StatusLabel } from "@/app/_components/status-label";
+import { RotateCcw, Repeat2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, type RefObject } from "react";
-import { Repeat2 } from "lucide-react";
+
 import {
   Facet, FilterActions, FilterBar, FilterField, FilterSearch, FilterSummary, useUrlFilter,
 } from "@/app/_components/filter-bar";
@@ -133,9 +136,7 @@ export function CampaignsTable({
         />
 
         <FilterActions>
-          <button type="button" className="btn" onClick={clear} disabled={unfiltered}>
-            Clear filters
-          </button>
+          <IconButton type="button" label="Clear filters" tooltip="Clear filters" icon={RotateCcw} onClick={clear} disabled={unfiltered} />
         </FilterActions>
       </FilterBar>
 
@@ -190,23 +191,23 @@ export function CampaignsTable({
                   </div>
                   <div className="cell-mono">{campaign.source === "console" ? campaign.slug : campaign.name}</div>
                   {campaign.enabled ? null : (
-                    <div className="pill pill-warning" style={{ marginTop: 4 }}>
+                    <StatusLabel className="pill-warning" style={{ marginTop: 4 }}>
                       {campaignOffLabel(campaign)}
-                    </div>
+                    </StatusLabel>
                   )}
                   {campaign.error ? (
-                    <div className="pill pill-danger" style={{ marginTop: 4 }}>
+                    <StatusLabel className="pill-danger" style={{ marginTop: 4 }}>
                       {campaign.error}
-                    </div>
+                    </StatusLabel>
                   ) : null}
                 </td>
                 <td>
                   <span className="cell-strong">{rosterAvailable ? campaign.targetCount : "—"}</span>{" "}
                   <span className="cell-muted">groups</span>
                   {rosterAvailable && campaign.weeklyCount > 0 ? (
-                    <div className="pill" style={{ marginTop: 4 }}>
+                    <StatusLabel className="" style={{ marginTop: 4 }}>
                       {campaign.weeklyCount} weekly only
-                    </div>
+                    </StatusLabel>
                   ) : null}
                 </td>
                 <td>
@@ -220,7 +221,7 @@ export function CampaignsTable({
                 </td>
                 <td>
                   {campaign.tracking.prefix ? (
-                    <span className="pill pill-info">{campaign.tracking.prefix}</span>
+                    <span className="inline-meta pill-info">{campaign.tracking.prefix}</span>
                   ) : (
                     <span className="cell-muted">none</span>
                   )}

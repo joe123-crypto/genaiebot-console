@@ -1,10 +1,15 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
+import { IconButton } from "@/app/_components/icon-button";
+import { StatusLabel } from "@/app/_components/status-label";
+import { RotateCcw, Plus, Pause, Play, Trash2, X } from "lucide-react";
 import { PaginatedPicker } from "@/app/_components/paginated-picker";
 import { notifyLiveChange } from "@/app/_components/use-live";
 
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
-import { Pause, Play, Plus, Trash2, X } from "lucide-react";
+
 import { applyCampaignGroupsAction, type ApplyGroupsOutcome } from "@/app/campaigns/actions";
 import { botDayLabel, groupLabel, plural, shortJid } from "@/src/lib/format";
 import {
@@ -435,18 +440,15 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
     <section className="card campaign-groups" aria-labelledby={`${id}-title`}>
       <div className="card-head">
         <div>
-          <h2 className="card-title" id={`${id}-title`}>Where it goes</h2>
-          <p className="card-note campaign-group-help">{gate?.allowed
+          <div className="heading-with-info"><h2 className="card-title" id={`${id}-title`}>Where it goes</h2><InfoPopover label="Where it goes">{gate?.allowed
             ? "Stage changes here, then apply them to the bot."
-            : "Changes are saved in this browser only and do not affect the bot."}</p>
+            : "Changes are saved in this browser only and do not affect the bot."} Pause affects this campaign only.</InfoPopover></div>
+
           {gate && !gate.allowed ? <p className="card-note">{gate.reason}</p> : null}
         </div>
         <div className="campaign-group-actions">
-          <button type="button" className="btn" disabled={busy || !hasGroupDraft(current)}
-            onClick={() => change(emptyGroupDraft())}>Reset draft</button>
-          <button ref={addButton} type="button" className="btn campaign-group-add" disabled={busy || !membershipLoaded || choicesLoading} onClick={() => { void openChoices(); }}>
-            <Plus size={16} aria-hidden /> Add groups
-          </button>
+          <IconButton type="button" label="Reset draft" tooltip="Reset draft" icon={RotateCcw} disabled={busy || !hasGroupDraft(current)} onClick={() => change(emptyGroupDraft())} />
+          <IconButton type="button" label="Add groups" tooltip="Add groups" icon={Plus} className=" campaign-group-add" ref={addButton} disabled={busy || !membershipLoaded || choicesLoading} onClick={() => { void openChoices(); }} />
           {gate ? (
             <button type="button" className="btn btn-primary"
               disabled={busy || !gate.allowed || staged === 0}
@@ -464,7 +466,7 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
         </p>
         <p className="card-note" role="status">{draft === null ? "Loading browser draft…" : storageFailed
           ? "Browser storage is unavailable. Edits are kept on this page only; reloading may restore an older draft."
-          : hasGroupDraft(current) ? "Draft saved in this browser. Pause applies only to this campaign." : "No local changes. Pause applies only to this campaign."}</p>
+          : hasGroupDraft(current) ? "Draft saved in this browser." : "No local changes."}</p>
         {notice ? <p className="card-note" role="status">{notice}</p> : null}
         {failure ? (
           <div className="modal-error" role="alert">
@@ -496,36 +498,36 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
                 <td>
                   <div className="cell-strong">{groupLabel(group)}</div>
                   <div className="cell-mono">{shortJid(group.jid)}</div>
-                  {!live ? <span className="pill pill-info campaign-group-draft-badge">Draft addition</span> : null}
+                  {!live ? <StatusLabel className="pill-info campaign-group-draft-badge">Draft addition</StatusLabel> : null}
                 </td>
                 {/* The campaign's own pause stays first: it is the more specific
                     fact and the thing this screen edits. Below it, a stopped line
                     replaces whatever the cap worked out, carrying that answer in
                     its title so nothing is lost. */}
                 <td>{pausedHere ? <>
-                    <span className="pill pill-warning">{stagedPause ? "Paused · draft" : "Paused"}</span>
+                    <StatusLabel className="pill-warning">{stagedPause ? "Paused · draft" : "Paused"}</StatusLabel>
                     {stopped ? <div className="cell-muted">{lineNote(line)}</div> : null}
                   </>
-                  : live?.paused ? <span className="pill pill-info">Resumes · draft</span>
+                  : live?.paused ? <StatusLabel className="pill-info">Resumes · draft</StatusLabel>
                   : !live ? <span className="cell-muted">—</span>
-                    : stopped ? <span className={`pill ${line.tone}`}
+                    : stopped ? <StatusLabel className={` ${line.tone}`}
                         title={[lineReason(group.account, line),
                           `Otherwise: ${live.sendsToday ? "posts today" : live.capRemaining === 0 ? "the group is full" : atCapTitle(live)}`]
                           .filter(Boolean).join(" ")}>
                         Not posting · {lineNote(line)}
-                      </span>
-                    : live.sendsToday ? <span className="pill pill-success">Posts</span>
-                      : <span className="pill pill-warning" title={atCapTitle(live)}>
+                      </StatusLabel>
+                    : live.sendsToday ? <StatusLabel className="pill-success">Posts</StatusLabel>
+                      : <StatusLabel className="pill-warning" title={atCapTitle(live)}>
                           {live.capRemaining === 0
                             ? "Group full"
                             : `At cap${live.nextDay ? ` · ${botDayLabel(live.nextDay)}` : ""}`}
-                        </span>}</td>
+                        </StatusLabel>}</td>
                 <td className="cell-mono">{live?.ref ?? "—"}</td>
                 <td className="cell-muted">{live?.variant == null ? "—" : `${live.variant + 1}/${variantCount}`}</td>
                 <td className="cell-muted">
                   {group.account}{stopped ? " " : null}
-                  {stopped ? <span className={`pill ${line.tone} line-pill`}
-                    title={lineReason(group.account, line) ?? undefined}>{line.label}</span> : null}
+                  {stopped ? <StatusLabel className={` ${line.tone} line-state`}
+                    title={lineReason(group.account, line) ?? undefined}>{line.label}</StatusLabel> : null}
                 </td>
                 <td className="cell-mono">{live?.contactNumber ?? "—"}</td>
                 <td className="cell-muted">{!live ? "daily (draft)" : live.weekly.length > 0 ? live.weekly.join(", ") : "daily"}</td>

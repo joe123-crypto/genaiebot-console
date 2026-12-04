@@ -1,3 +1,5 @@
+import { InfoPopover } from "@/app/_components/info-popover";
+import { StatusLabel } from "@/app/_components/status-label";
 import type { GroupMetrics } from "@/src/lib/types";
 import { displayStamp } from "@/src/lib/timezone";
 
@@ -15,7 +17,7 @@ export function observedAt(value: string | null | undefined, zone: string) {
 }
 
 export function DmcHeading() {
-  return <th scope="col"><abbr title={`Daily Message Count. ${DMC_DESCRIPTION}`} aria-label="Daily Message Count">DMC</abbr></th>;
+  return <th scope="col"><span className="heading-with-info"><abbr aria-label="Daily Message Count">DMC</abbr><InfoPopover label="Daily Message Count">{DMC_DESCRIPTION} Partial means some of the last 24 hours were not observed.</InfoPopover></span></th>;
 }
 
 export function DmcValue({ metrics }: { metrics?: GroupMetrics }) {
@@ -26,7 +28,7 @@ export function DmcValue({ metrics }: { metrics?: GroupMetrics }) {
         {count(available ? metrics.dailyMessageCount : null)}
       </span>
       {metrics?.coverage === "partial" ? (
-        <span className="pill" title="Some of the last 24 hours were not observed. This is the count collected so far.">Partial</span>
+        <StatusLabel className="" title="Some of the last 24 hours were not observed. This is the count collected so far.">Partial</StatusLabel>
       ) : null}
     </span>
   );
@@ -39,7 +41,7 @@ export function MemberValue({ metrics, zone }: { metrics?: GroupMetrics; zone: s
   return (
     <span className="group-metric" title={`Members last observed: ${observedAt(metrics?.memberCountObservedAt, zone)}`}>
       <span className={metrics?.memberCount == null ? "cell-muted" : "cell-strong"}>{count(metrics?.memberCount)}</span>
-      {stale && metrics?.memberCount != null ? <span className="pill">Stale</span> : null}
+      {stale && metrics?.memberCount != null ? <StatusLabel className="">Stale</StatusLabel> : null}
     </span>
   );
 }

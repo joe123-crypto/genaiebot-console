@@ -1,3 +1,4 @@
+import { InfoPopover } from "@/app/_components/info-popover";
 import { getOperator } from "@/src/lib/auth";
 import { safeReturnTo } from "@/src/lib/auth-types";
 import { previewInvite, validToken } from "@/src/lib/workspace-members";
@@ -38,8 +39,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <h1 id="login-title">Sign in to join {invite.workspaceName}</h1>
       <p>{invite.inviterName} invited you. Sign in with Google to accept.</p>
     </> : <>
-      <h1 id="login-title">Sign in to your console</h1>
-      <p>Manage your groups, campaigns and WhatsApp lines.</p>
+      <div className="heading-with-info"><h1 id="login-title">Sign in to your console</h1><InfoPopover label="Your console">Manage your WhatsApp groups, campaigns and lines.</InfoPopover></div>
     </>}
     <LoginForm returnTo={returnTo} unavailable={unavailable} />
   </section></main>;

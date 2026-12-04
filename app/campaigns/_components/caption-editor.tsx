@@ -1,9 +1,13 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
+import { IconButton } from "@/app/_components/icon-button";
+import { RefreshCw, Save, RotateCcw, Eye, Pencil } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from "react";
-import { Eye, Pencil, RotateCcw, Save } from "lucide-react";
+
 import { PageHead } from "@/app/_components/ui";
 import { ConfirmDialog } from "@/app/_components/confirm-dialog";
 import { SyncNotice } from "@/app/_components/live-page";
@@ -41,7 +45,7 @@ export function CaptionEditorScreen({ slug, variant, detail, writable, saveUnava
     {!detail.preview.ok || !detail.campaign.ok || !detail.writes.ok ? <div className="campaign-read-notice" role="status">
       <div><strong>Could not refresh caption editor.</strong> {preview && campaign ? "Showing the last loaded data. " : "Required campaign data is unavailable. "}
         {!detail.campaign.ok ? detail.campaign.error.detail : !detail.preview.ok ? detail.preview.error.detail : !detail.writes.ok ? detail.writes.error.detail : ""}</div>
-      <button type="button" className="btn" onClick={() => router.refresh()}>Retry</button>
+      <IconButton type="button" label="Retry" tooltip="Retry" icon={RefreshCw} onClick={() => router.refresh()} />
     </div> : null}
     {preview && campaign?.data ? <CaptionEditor key={`${slug}:${variant}`} slug={slug} variant={variant}
       name={campaign.data.source === "console" ? campaign.data.name : campaignTitle(slug)} captions={preview.data.captions} tracking={preview.data.tracking} trackingUnavailableReason={trackingReason}
@@ -102,7 +106,9 @@ export function CaptionWorkspace({ name, variantLabel, text, disabled, autoFocus
               <Icon size={15} aria-hidden /> {label}
             </button>)}
         </div>
-        <span className="card-note section-actions">{Array.from(text).length.toLocaleString()} characters</span>
+        <span className="card-note section-actions heading-with-info">{Array.from(text).length.toLocaleString()} characters
+          <InfoPopover label="Caption placeholders" contentId="caption-template-help">Keep placeholders such as <code>{"{bot_number}"}</code>, <code>{"{ref_link}"}</code> and <code>{"{direct_ref_link}"}</code>. Each group’s reference and WhatsApp links are filled in when sent.</InfoPopover>
+        </span>
       </div>
       {/* Both panels stay mounted: toggling the view must not cost the
           caret, the scroll position or an in-progress selection. */}
@@ -121,8 +127,6 @@ export function CaptionWorkspace({ name, variantLabel, text, disabled, autoFocus
         </div>
       </section>
       <div className="section-foot caption-surface-foot">
-        <span className="caption-template-help" id="caption-template-help">Keep placeholders such as <code>{"{bot_number}"}</code>, <code>{"{ref_link}"}</code> and <code>{"{direct_ref_link}"}</code>.
-          Each group&rsquo;s reference and WhatsApp links are filled in when sent.</span>
         {undo !== null || footer ? <span className="caption-surface-foot-actions">
           {undo !== null ? <button type="button" className="btn btn-sm caption-undo" disabled={disabled} onClick={() => { onTracking?.(undo.tracking); change(undo.text); }}><RotateCcw size={14} aria-hidden /> Undo AI edit</button> : null}
           {footer}
@@ -247,14 +251,11 @@ export function CaptionEditor({ slug, variant, name, captions, writable, saveUna
   return <div className="caption-editor-page page-stack" aria-busy={pending}>
     <PageHead back={{ href: back, label: "Back to campaign" }}
       title={variant === "new" ? "Create a caption" : `Edit caption · Variant ${variant}`}
-      subtitle={`${name} · Saved changes apply to future posts`}
+      meta={name} subtitle="Saved changes apply to future posts."
       actions={<>
         <span className="page-action-note" role="status">{pending ? "Saving caption…" : dirty ? "Unsaved changes" : ""}</span>
         <button type="button" className="btn" disabled={pending} onClick={() => dirty ? setCancelOpen(true) : clearAndLeave()}>Cancel</button>
-        <button type="button" className="btn btn-primary caption-save" onClick={save}
-          disabled={locked || !dirty || !draft.text.trim() || stale || tooLarge || Boolean(saveUnavailableReason) || (trackingDirty && Boolean(trackingUnavailableReason))}>
-          <Save size={16} aria-hidden />{pending ? "Saving…" : "Save caption"}
-        </button></>} />
+        <IconButton type="button" label="Save caption" tooltip={pending ? "Saving…" : "Save caption"} icon={Save} variant="primary" className=" caption-save" pending={pending} onClick={save} disabled={locked || !dirty || !draft.text.trim() || stale || tooLarge || Boolean(saveUnavailableReason) || (trackingDirty && Boolean(trackingUnavailableReason))} /></>} />
     <div className="page-notices">
       {saveUnavailableReason ? <p className="card-note">{saveUnavailableReason}</p> : null}
       {error || stale ? <p className="caption-error" role="alert">{error ?? (trackingStale ? "Campaign tracking changed since this draft was started. Your draft is kept. Reset to latest before saving." : "Captions changed since this draft was started. Your draft is kept. Reset to latest before saving.")}</p> : null}
@@ -266,7 +267,7 @@ export function CaptionEditor({ slug, variant, name, captions, writable, saveUna
       {tooLarge ? <p className="caption-error" role="alert">The captions are too large to save. Shorten them and try again.</p> : null}
     </div>
     <CaptionWorkspace key={resetCount} name={name} variantLabel={variant === "new" ? String(draft.base.length + 1) : variant}
-      footer={dirty || stale ? <button type="button" className="caption-reset link" disabled={locked} onClick={reset}><RotateCcw size={14} aria-hidden /> Reset to latest</button> : null}
+      footer={dirty || stale ? <IconButton type="button" label="Reset to latest" tooltip="Reset to latest" icon={RotateCcw} className="caption-reset link" disabled={locked} onClick={reset} /> : null}
       slug={slug} tracking={draft.tracking} trackingUnavailableReason={trackingUnavailableReason}
       onTracking={(next) => setDraft((previous) => ({ ...previous, tracking: next }))}
       text={draft.text} disabled={locked} autoFocus={variant === "new"} aiUnavailableReason={aiUnavailableReason} images={images} onText={updateText} />

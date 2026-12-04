@@ -1,5 +1,8 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
+import { StatusLabel } from "@/app/_components/status-label";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDown } from "lucide-react";
 import { Empty } from "@/app/_components/ui";
@@ -37,14 +40,14 @@ export function DiscoveredGroups({ groups, discovery, addGate, removeGate, total
     };
     const outside = (event: PointerEvent) => {
       // Action dialogs may be portalled outside this panel. Keep their owner mounted.
-      if (document.querySelector("dialog[open], [aria-modal='true']")) return;
+      if (document.querySelector("dialog[open], [aria-modal='true'], .info-popover:not([hidden])")) return;
       if (!container.current?.contains(event.target as Node)) setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
       // React may remove a confirmation before this native document listener runs.
       // Its original event target still identifies the dialog that owned Escape.
       const fromDialog = event.target instanceof Element && event.target.closest("dialog, [aria-modal='true']");
-      if (event.key !== "Escape" || event.defaultPrevented || fromDialog || document.querySelector("dialog[open], [aria-modal='true']")) return;
+      if (event.key !== "Escape" || event.defaultPrevented || fromDialog || document.querySelector("dialog[open], [aria-modal='true'], .info-popover:not([hidden])")) return;
       setOpen(false);
       trigger.current?.focus({ preventScroll: true });
     };
@@ -69,17 +72,17 @@ export function DiscoveredGroups({ groups, discovery, addGate, removeGate, total
     <section ref={container} className="card unassigned-groups" aria-labelledby="unassigned-groups-title"
       onBlur={event => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) &&
-          !document.querySelector("dialog[open], [aria-modal='true']")) setOpen(false);
+          !document.querySelector("dialog[open], [aria-modal='true'], .info-popover:not([hidden])")) setOpen(false);
       }}>
       <div className="card-head">
-        <h2 className="card-title" id="unassigned-groups-title">
+        <div className="heading-with-info"><h2 className="card-title" id="unassigned-groups-title">
           <button ref={trigger} type="button" className="unassigned-toggle" aria-expanded={open}
             aria-controls={panelId} onClick={() => setOpen(value => !value)}>
             <ChevronDown size={16} aria-hidden="true" className={open ? "is-open" : undefined} />
-            Unassigned <span className="pill">{total ?? rows.length}</span>
+            Unassigned <span className="inline-meta">{total ?? rows.length}</span>
           </button>
-        </h2>
-        <span className="card-note">Saved automatically. No campaigns are assigned automatically.</span>
+        </h2><InfoPopover label="Unassigned groups">Saved automatically; campaigns are assigned only when you choose them. Last seen records an observation, not a guarantee that the bot is still a member. {addGate ? ADD_EXPLAINER : null}</InfoPopover></div>
+
       </div>
       <div id={panelId} ref={element => { panel.current = element; if (scrollRef) scrollRef.current = element; }}
         className="unassigned-panel" hidden={!open} role="region" aria-label="Unassigned groups" tabIndex={0}>
@@ -101,12 +104,12 @@ export function DiscoveredGroups({ groups, discovery, addGate, removeGate, total
                 ? <> {lineReason(account.accountId, groupLine(lines, account.accountId))}</> : null}
             </p>
           ))}
-          <p>Last seen records an observation, not a guarantee that the bot is still a member.</p>
+
         </div>
       ) : null}
       {rows.length > 0 ? (
         <div className="table-wrap" role="region" aria-label="Unassigned groups, scroll horizontally for counts and actions" tabIndex={0}>
-          {addGate ? <p className="card-note" style={{ padding: "0 20px 12px" }}>{ADD_EXPLAINER}</p> : null}
+
           <table className="data">
             <thead>
               <tr>
@@ -130,7 +133,7 @@ export function DiscoveredGroups({ groups, discovery, addGate, removeGate, total
                       ? group.accounts.map((account, index) => {
                         const line = groupLine(lines, account.accountId);
                         return <span key={account.accountId}>{index > 0 ? ", " : ""}{account.accountId}{lineStopped(line) ? " " : ""}
-                          {lineStopped(line) ? <span className={`pill ${line.tone} line-pill`}>{line.label}</span> : null}</span>;
+                          {lineStopped(line) ? <StatusLabel className={` ${line.tone} line-state`}>{line.label}</StatusLabel> : null}</span>;
                       })
                       : group.accounts.map((account) => account.accountId).join(", ")}
                   </td>

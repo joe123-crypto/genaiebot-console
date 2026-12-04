@@ -1,5 +1,7 @@
 'use client';
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import type { LineSummary } from '@/src/domains/console';
 import type { WriteGate } from '@/src/lib/write-capabilities';
 
@@ -24,12 +26,9 @@ export function ContactLineSetting({ lines, gate, pending, onChoose }: {
       <div className="section-body">
         <div className="setting-row">
           <div className="setting-label">
-            <label className="setting-name" htmlFor="contact-line">{CONTACT_LINE_LABEL}</label>
-            <span className="setting-hint">{gate.allowed
-              ? current
-                ? `Every advert gives ${current.number}, whichever line posts it.`
-                : 'Each advert gives the number of the line that posts it.'
-              : gate.reason}</span>
+            <div className="heading-with-info"><label className="setting-name" htmlFor="contact-line">{CONTACT_LINE_LABEL}</label>
+              <InfoPopover label="Advert contact number">{current ? `Every advert gives ${current.number}, whichever line posts it.` : 'Each advert gives the number of the line that posts it.'}</InfoPopover></div>
+            {!gate.allowed ? <span className="setting-hint">{gate.reason}</span> : null}
           </div>
           <div className="setting-control">
             <select id="contact-line" className="modal-input" value={current?.id ?? ''}

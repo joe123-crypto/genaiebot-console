@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Image from "next/image";
+import { InfoPopover } from "@/app/_components/info-popover";
 import { Check } from "lucide-react";
 import { PRODUCT_NAME } from "@/src/config";
 import { SessionBoundary } from "@/app/_components/session-boundary";
@@ -78,17 +79,17 @@ export function OnboardingLayout({ operator, step, steps = ONBOARDING_STEPS, tit
 
         {title ? (
           <header className="onboarding-head">
-            <h1>{title}</h1>
-            {subtitle ? <p>{subtitle}</p> : null}
+            <div className="heading-with-info"><h1>{title}</h1>
+              {subtitle ? <InfoPopover label={title}>{subtitle}</InfoPopover> : null}
+            </div>
           </header>
         ) : null}
 
         <div className={`onboarding-main is-${width}`}>{children}</div>
 
         <form action={skipOnboardingAction} className="onboarding-skip">
-          <span>Not ready yet?</span>
           <button type="submit" className="onboarding-skip-button">Skip setup</button>
-          <span>and set things up yourself from the console.</span>
+          <InfoPopover label="Skipping setup">You can finish setup later from the console.</InfoPopover>
         </form>
       </main>
     </div>

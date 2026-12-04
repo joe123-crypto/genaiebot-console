@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { InfoPopover } from "./info-popover";
 
 /**
  * One band of a settings-style page (Settings, WhatsApp lines): what it is
@@ -16,8 +17,10 @@ export function SettingsGroup({ id, title, description, meta, children }: {
   return (
     <section className="settings-group" id={id} aria-labelledby={`${id}-title`}>
       <header className="settings-group-head">
-        <h2 className="settings-group-title" id={`${id}-title`}>{title}</h2>
-        {description ? <p className="settings-group-description">{description}</p> : null}
+        <div className="heading-with-info">
+          <h2 className="settings-group-title" id={`${id}-title`}>{title}</h2>
+          {description ? <InfoPopover label={title}>{description}</InfoPopover> : null}
+        </div>
         {meta ? <div className="settings-group-meta">{meta}</div> : null}
       </header>
       <div className="settings-group-body">{children}</div>

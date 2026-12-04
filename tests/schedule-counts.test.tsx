@@ -41,7 +41,7 @@ describe("the counts beside the overlap card", () => {
     expect(value("Campaigns")).toBe("11");
     expect(screen.getByText("10 on today's timeline")).toBeDefined();
     expect(value("Lines connected")).toBe("2 of 3");
-    expect(value("Total link clicks")).toBe("120");
+    expect(value("Link clicks")).toBe("120");
     expect(screen.getByText("All time")).toBeDefined();
     expect(screen.getByText("3 today")).toBeDefined();
   });
@@ -66,7 +66,7 @@ describe("the counts beside the overlap card", () => {
     expect(value("Campaigns")).toBe("—");
     expect(value("Lines connected")).toBe("—");
     expect(screen.getByText("Status unavailable")).toBeDefined();
-    expect(value("Total link clicks")).toBe("—");
+    expect(value("Link clicks")).toBe("—");
     expect(screen.getByText("All time · unavailable")).toBeDefined();
   });
 
@@ -115,18 +115,18 @@ describe("the counts beside the overlap card", () => {
       return clicks ? Promise.resolve(clicks) : Promise.reject(new Error("Unavailable"));
     });
     render(<ScheduleCounts campaignsToday={10} />);
-    await waitFor(() => expect(value("Total link clicks")).toBe("0"));
+    await waitFor(() => expect(value("Link clicks")).toBe("0"));
     expect(screen.getByText("0 today (since update)")).toBeDefined();
 
     const refresh = () => act(async () => { await mock.poll.mock.lastCall?.[0](new AbortController().signal); });
     clicks = { totalClicks: 5, todayClicks: 2, todayPartial: false };
     await refresh();
-    expect(value("Total link clicks")).toBe("5");
+    expect(value("Link clicks")).toBe("5");
     expect(screen.getByText("2 today")).toBeDefined();
 
     clicks = null;
     await refresh();
-    expect(value("Total link clicks")).toBe("5");
+    expect(value("Link clicks")).toBe("5");
     expect(screen.getByText("Last daily count · 2")).toBeDefined();
     expect(screen.getByText("All time · last available")).toBeDefined();
   });

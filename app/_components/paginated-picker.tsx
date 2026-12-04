@@ -1,4 +1,5 @@
 "use client";
+
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SyncNotice, useLivePage } from "./live-page";
 import { LoadMore, useDebounced } from "./use-live";
@@ -138,7 +139,7 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, l
                 });
               }} />
               <span>{row.name} {row.account ? `· ${row.account}` : ""}{note ? ` · ${note}` : ""}</span>
-              {campaignCountLabel ? <span className="pill picker-campaign-count">{campaignCountLabel}</span> : null}
+              {campaignCountLabel ? <span className="inline-meta picker-campaign-count">{campaignCountLabel}</span> : null}
             </label>
             {offerDays && chosen ? <div className="campaign-group-option-schedule">
               <label className="campaign-check">

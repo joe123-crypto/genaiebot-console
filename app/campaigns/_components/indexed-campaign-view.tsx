@@ -1,4 +1,7 @@
 "use client";
+
+import { IconButton } from "@/app/_components/icon-button";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageHead, Section } from "@/app/_components/ui";
 import { SyncNotice, useLivePage, useRosterFreshness } from "@/app/_components/live-page";
@@ -82,7 +85,7 @@ export function IndexedCampaignView({ slug, initial, initialError, writable }: {
   // only looked at -- the counts, the pictures -- takes the rail beside it.
   return <div ref={root} className="campaign-detail page-stack">
     <PageHead back={{ href: "/campaigns", label: "All campaigns" }}
-      title={campaign?.name || slug} subtitle={campaignSummary(campaign, zone, !rosterExpired)}
+      title={campaign?.name || slug} meta={campaignSummary(campaign, zone, !rosterExpired)}
       status={campaign ? <CampaignStatus storeEnabled={campaign.storeEnabled ?? campaign.enabled}
         cronEnabled={campaign.cronEnabled} offLabel={campaignOffLabel(campaign)} /> : null}
       actions={campaign ? <CampaignSwitch slug={slug} title={campaign.name} storeEnabled={campaign.storeEnabled ?? campaign.enabled}
@@ -96,7 +99,7 @@ export function IndexedCampaignView({ slug, initial, initialError, writable }: {
         {!detailResult ? <Section id="campaign-content" title="Caption variants">
           <p className="card-note" role="status">Loading captions and pictures…</p>
         </Section> : "error" in detailResult ? <Section id="campaign-content" title="Caption variants"
-          actions={<button type="button" className="btn" onClick={retryDetails}>Retry</button>}>
+          actions={<IconButton type="button" label="Retry" tooltip="Retry" icon={RefreshCw} onClick={retryDetails} />}>
           <p className="caption-error" role="alert">{detailResult.error}</p>
         </Section> : <CaptionVariants slug={slug} captions={detailResult.data.campaign.captions} writable={writable} samples={[]}
           saveUnavailableReason={canWrite(writable, writes, "campaigns", "captions").allowed ? undefined : "Caption saving is unavailable."} />}
