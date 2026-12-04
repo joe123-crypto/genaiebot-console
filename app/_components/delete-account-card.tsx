@@ -1,5 +1,7 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import { useState, useId } from "react";
 import { ConfirmDialog } from "@/app/_components/confirm-dialog";
 import { Section } from "@/app/_components/ui";
@@ -71,7 +73,7 @@ export function DeleteAccountCard({ email, bot, shared }: { email: string; bot: 
     <Section className="settings-card settings-danger">
       <div className="setting-row">
         <div className="setting-label">
-          <h3 className="setting-name" id="delete-account-title">Delete account</h3>
+          <div className="heading-with-info"><h3 className="setting-name" id="delete-account-title">Delete account</h3><InfoPopover label="Deleting your account">
           {member ? <>
             <span className="setting-hint">Deleting your account takes you out of {member.workspaceName}, which stays as it is for the
               people in it. This cannot be undone.</span>
@@ -91,6 +93,8 @@ export function DeleteAccountCard({ email, bot, shared }: { email: string; bot: 
               <li>Your sign-in to this console</li>
             </ul>
           </>}
+          </InfoPopover></div>
+          <span className="setting-hint">This cannot be undone.</span>
           {othersLose ? <span className="setting-hint">{othersLose}</span> : null}
           {note ? <span className="setting-hint">{note}</span> : null}
         </div>

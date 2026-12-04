@@ -174,7 +174,10 @@ describe("CapSettingsForm", () => {
 
   it("is read-only, saying why, when the bot will not take the change", () => {
     mount({ allowed: false, reason: "The bot has no write key installed, so it cannot save changes yet." });
-    expect((screen.getByLabelText("quiet at most") as HTMLInputElement).closest("fieldset")?.disabled).toBe(true);
+    expect((screen.getByLabelText("quiet at most") as HTMLInputElement).disabled).toBe(true);
+    const help = screen.getByRole("button", { name: /More about Cap how many adverts/ }) as HTMLButtonElement;
+    expect(help.disabled).toBe(false);
+    expect(help.closest('[aria-disabled="true"]')).toBeNull();
     expect(screen.getByText(/no write key installed/)).toBeTruthy();
   });
 });

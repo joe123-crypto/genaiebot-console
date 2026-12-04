@@ -1,10 +1,15 @@
 "use client";
+
+import { InfoPopover } from "@/app/_components/info-popover";
+
+import { IconButton } from "@/app/_components/icon-button";
+import { Save, Plus, Pencil, Trash2 } from "lucide-react";
 import { authFetch } from "@/src/lib/auth-browser";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+
 import { PageHead } from "@/app/_components/ui";
 import { CaptionWorkspace } from "@/app/campaigns/_components/caption-editor";
 import { CaptionText } from "@/app/campaigns/_components/caption-variants";
@@ -173,7 +178,7 @@ export function CampaignCaptionStep({ gate, loadError, aiUnavailableReason, deta
   const locked = busy || Boolean(saved) || Boolean(recovery);
   return <div className="caption-editor-page page-stack" aria-busy={busy}>
     <PageHead back={{ href: DETAILS, label: "Back to campaign details" }}
-      title="Captions" subtitle={`${draft.name} · Write at least one caption to create this campaign.`}
+      title="Captions" meta={draft.name} subtitle="Write at least one caption to create this campaign."
       actions={<div className="caption-actions">
         <button type="button" className="btn" disabled={busy} onClick={() => router.push(cancelHref)}>Cancel</button>
         <button type="button" className="btn btn-primary" onClick={create}
@@ -202,22 +207,20 @@ export function CampaignCaptionStep({ gate, loadError, aiUnavailableReason, deta
         onText={(text) => setEditing((current) => current && { ...current, text })} />
       <div className="campaign-create-submit">
         <button type="button" className="btn" disabled={locked} onClick={() => setEditing(null)}>Cancel caption</button>
-        <button type="button" className="btn btn-primary" disabled={locked || !editing.text.trim()} onClick={keep}>Save caption</button>
+        <IconButton type="button" label="Save caption" tooltip="Save caption" icon={Save} variant="primary" disabled={locked || !editing.text.trim()} onClick={keep} />
       </div>
     </> : <section className="card caption-variants" aria-labelledby="campaign-caption-variants-title">
       <div className="card-head">
-        <div><h2 className="card-title" id="campaign-caption-variants-title">Caption variants</h2>
-          <p className="card-note caption-help">Open a variant to edit it manually or with AI. Group references and WhatsApp links are filled in when sent.</p></div>
-        <button type="button" className="btn caption-add" disabled={locked}
-          onClick={() => setEditing({ id: "new", text: "" })}><Plus size={16} aria-hidden /> Add variant</button>
+        <div><div className="heading-with-info"><h2 className="card-title" id="campaign-caption-variants-title">Caption variants</h2><InfoPopover label="Caption variants">Open a variant to edit it manually or with AI. Group references and WhatsApp links are filled in when sent.</InfoPopover></div>
+          </div>
+        <IconButton type="button" label="Add variant" tooltip="Add variant" icon={Plus} className=" caption-add" disabled={locked} onClick={() => setEditing({ id: "new", text: "" })} />
       </div>
       <div className="card-pad grid caption-grid">
         {variants.map((item, index) => <div className="caption-variant" key={item.id}>
           <div className="caption-variant-head">
             <span className="caption-variant-label" id={`campaign-caption-${item.id}-label`}>Variant {index + 1}</span>
             <div className="caption-variant-actions">
-              <button type="button" className="btn btn-sm caption-edit" aria-label={`Edit variant ${index + 1}`}
-                disabled={locked} onClick={() => setEditing({ id: item.id, text: item.text })}><Pencil size={14} aria-hidden /> Edit</button>
+              <IconButton type="button" label={`Edit variant ${index + 1}`} tooltip={`Edit variant ${index + 1}`} icon={Pencil} className=" caption-edit" disabled={locked} onClick={() => setEditing({ id: item.id, text: item.text })} />
               <button type="button" className="row-action row-action-danger" aria-label={`Delete variant ${index + 1}`} title={`Delete variant ${index + 1}`}
                 disabled={locked} onClick={() => setVariants((current) => current.filter((entry) => entry.id !== item.id))}><Trash2 size={16} aria-hidden /></button>
             </div>

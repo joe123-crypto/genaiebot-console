@@ -1,8 +1,13 @@
 "use client";
+
+import { InfoPopover } from "@/app/_components/info-popover";
+
+import { IconButton } from "@/app/_components/icon-button";
+import { Plus, Trash2, ArrowDown, ArrowUp } from "lucide-react";
 import { PaginatedPicker } from "@/app/_components/paginated-picker";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
+
 import { CAMPAIGN_IMAGE_ACCEPT, CAMPAIGN_IMAGE_BYTES, CAMPAIGN_REQUIRES_ALL, campaignImageFilename, campaignSlug, campaignDraftError,
   type CampaignDraft, type CampaignImageUpload, type CampaignRequirements } from "@/src/domains/campaign-create";
 import { CAMPAIGN_DRAFT_KEY, parseCampaignDraft } from "@/src/lib/campaign-draft";
@@ -155,11 +160,11 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
       <section className="card card-pad"><h2 className="card-title">Campaign</h2>
         <label className="modal-label" htmlFor="campaign-name">Name</label><input className="modal-input" id="campaign-name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
         {slug ? <p className="card-note">Campaign ID: {slug}</p> : null}
-        <label className="campaign-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />Enabled</label>
-        <p className="card-note">Starts switched off. After creating it, add a schedule from the Home timeline. Enabling alone does not schedule a run.</p>
+        <div className="heading-with-info"><label className="campaign-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />Enabled</label><InfoPopover label="Enabled">Starts switched off. After creating it, add a schedule from the Home timeline. Enabling alone does not schedule a run.</InfoPopover></div>
+
       </section>
-      <section className="card card-pad"><h2 className="card-title">Pictures</h2>
-        <p className="card-note">{requirements.pictures ? null : "Optional. Without a picture, each post is the caption as a text message. "}JPEG or PNG, up to 6 MiB each. Multiple pictures rotate one per scheduled run in this order.</p>
+      <section className="card card-pad"><div className="heading-with-info"><h2 className="card-title">Pictures</h2><InfoPopover label="Pictures">{requirements.pictures ? null : "Optional. Without a picture, each post is the caption as a text message. "}JPEG or PNG, up to 6 MiB each. Multiple pictures rotate one per scheduled run in this order.</InfoPopover></div>
+
         <label className="modal-label" htmlFor="campaign-pictures">Add pictures</label><input id="campaign-pictures" type="file" accept={CAMPAIGN_IMAGE_ACCEPT} multiple onChange={(event) => { pick(event.target.files); event.target.value = ""; }} />
         <div className="campaign-create-pictures">{pictures.map((picture, index) => <figure key={picture.id}>
           {/* Local object URLs are previews of files that have not been uploaded. */}
@@ -171,15 +176,16 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
             <button className="btn" type="button" aria-label={`Remove picture ${index + 1}`} onClick={() => remove(picture.id)}><Trash2 size={14} /></button>
           </div></figure>)}</div>
       </section>
-      <section className="card card-pad"><h2 className="card-title">Groups</h2><p className="card-note">{requirements.groups ? null : "Optional. You can add groups later from the campaign's page. "}Each group uses its existing sending line. {Object.keys(selected).length} selected.
-        {sending ? ` Each run takes up to about ${Math.round(worstCaseRunSeconds(sending) / 60)} min; the bot gives it as long as its groups need.` : ""}</p>
-        {paginated ? <><button type="button" className="btn" onClick={() => setPickerOpen(true)}>Add groups</button>
+      <section className="card card-pad"><div className="heading-with-info"><h2 className="card-title">Groups</h2><InfoPopover label="Groups">{requirements.groups ? null : "Optional. You can add groups later from the campaign's page. "}Each group uses its existing sending line.
+        {sending ? ` Each run takes up to about ${Math.round(worstCaseRunSeconds(sending) / 60)} min; the bot gives it as long as its groups need.` : ""}</InfoPopover></div>
+        <p className="card-note" role="status">{Object.keys(selected).length} selected</p>
+        {paginated ? <><IconButton type="button" label="Add groups" tooltip="Add groups" icon={Plus} onClick={() => setPickerOpen(true)} />
           {pickerOpen ? <PaginatedPicker kind="groups" exclude={Object.keys(selected)} lines={availability.map} close={() => setPickerOpen(false)} choose={rows => {
             setPickedGroups(previous => [...previous, ...rows.map(row => ({ jid: row.id, name: row.name, account: row.account ?? "", status: row.status ?? "active" }))]);
             setSelected(previous => ({ ...previous, ...Object.fromEntries(rows.map(row => [row.id, {}])) })); setPickerOpen(false);
           }} /> : null}
           <div className="campaign-create-groups">{groups.filter(group => selected[group.jid]).map(group => <div key={group.jid}>{group.name || group.jid}
-            <button type="button" className="row-action" aria-label={`Remove ${group.name || group.jid}`} onClick={() => setSelected(previous => { const next = { ...previous }; delete next[group.jid]; return next; })}>Remove</button></div>)}</div>
+            <IconButton type="button" label={`Remove ${group.name || group.jid}`} tooltip={`Remove ${group.name || group.jid}`} icon={Trash2} variant="danger" className="row-action" onClick={() => setSelected(previous => { const next = { ...previous }; delete next[group.jid]; return next; })} /></div>)}</div>
         </> : <>
         <label className="modal-label" htmlFor="campaign-group-search">Search groups</label><input id="campaign-group-search" className="modal-input" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, group ID or line…" />
         <div className="campaign-create-group-actions"><button className="btn" type="button" onClick={() => setSelected((current) => ({ ...current, ...Object.fromEntries(matching.filter(pickable).map((group) => [group.jid, current[group.jid] ?? {}])) }))}>Select matching active groups</button>
@@ -192,10 +198,10 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
         {unavailable.length ? <p role="alert">Selected groups are unavailable: {unavailable.join(", ")} <button type="button" className="btn" onClick={() => setSelected((current) => Object.fromEntries(Object.entries(current).filter(([jid]) => !unavailable.includes(jid))))}>Remove unavailable groups</button></p> : null}
       </section>
       <details className="card card-pad campaign-create-advanced"><summary>Advanced settings <span className="card-note">Optional</span></summary>
-        <p className="card-note">Leave these fields blank to use the existing defaults.</p>
-        <h3>Tracking and contact</h3>{([ ["prefix", "Ref prefix"], ["label", "Tracking label"], ["number", "Contact number override"], ["prefill", "WhatsApp message template"], ["link_line", "Link line template"] ] as const).map(([key, label]) => <div key={key}><label className="modal-label" htmlFor={`tracking-${key}`}>{label}</label><input className="modal-input" id={`tracking-${key}`} value={tracking[key] ?? ""} onChange={(event) => setTracking((current) => ({ ...current, [key]: event.target.value }))} /></div>)}
-        <p className="card-note">Tracking is off when blank. Set a ref prefix to enable it. Without a contact override, the existing shared contact or posting number is used.</p>
-        <h3>Group restrictions</h3><p className="card-note">Pausing affects this campaign only.</p>
+        <div className="heading-with-info"><h3>Tracking and contact</h3><InfoPopover label="Tracking and contact">Leave fields blank to use the defaults. A ref prefix enables tracking. Without a contact override, the shared contact or posting number is used.</InfoPopover></div>
+        {([ ["prefix", "Ref prefix"], ["label", "Tracking label"], ["number", "Contact number override"], ["prefill", "WhatsApp message template"], ["link_line", "Link line template"] ] as const).map(([key, label]) => <div key={key}><label className="modal-label" htmlFor={`tracking-${key}`}>{label}</label><input className="modal-input" id={`tracking-${key}`} value={tracking[key] ?? ""} onChange={(event) => setTracking((current) => ({ ...current, [key]: event.target.value }))} /></div>)}
+
+        <div className="heading-with-info"><h3>Group restrictions</h3><InfoPopover label="Group restrictions">Pausing affects this campaign only.</InfoPopover></div>
         {Object.entries(selected).map(([jid, settings]) => <div className="campaign-create-restriction" key={jid}><strong>{groups.find((group) => group.jid === jid)?.name ?? jid}</strong>
           <label className="campaign-check"><input type="checkbox" checked={settings.paused ?? false} onChange={(event) => setSelected((current) => ({ ...current, [jid]: { ...current[jid], paused: event.target.checked } }))} />Pause for this campaign</label></div>)}
         <h3>Operational settings</h3>
@@ -206,7 +212,7 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
     </fieldset>
     {error ? <div className="modal-error" role="alert">{error}</div> : null}
     <div className="campaign-create-submit"><button className="btn" type="button" disabled={busy} onClick={() => router.push(cancelHref)}>Cancel</button><button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Preparing…" : "Next"}</button></div>
-    <p className="card-note">Captions come next. The campaign is created once at least one caption is written.</p>
+    <span className="heading-with-info">Captions next<InfoPopover label="Creating a campaign">The campaign is created after you write at least one caption.</InfoPopover></span>
     {progress ? <p role="status">{progress}</p> : null}
   </form>;
 }

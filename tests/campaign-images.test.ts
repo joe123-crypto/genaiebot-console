@@ -67,9 +67,11 @@ describe("campaign pictures", () => {
 
   it("explains daily rotation only when there is more than one picture", () => {
     mount();
+    fireEvent.click(screen.getByRole("button", { name: "More about Pictures" }));
     expect(screen.getByText(/2 pictures/).textContent).toContain("one posted per day");
     cleanup();
     mount({ images: ["only.png"], assets: [] });
+    fireEvent.click(screen.getByRole("button", { name: "More about Pictures" }));
     expect(screen.getByText(/1 picture/).textContent).toContain("sent with every caption");
   });
 

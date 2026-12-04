@@ -1,6 +1,10 @@
 'use client';
 
-import { Link2, MessageCircle, Pause, Play, Trash2, Unplug } from 'lucide-react';
+import { StatusLabel } from "@/app/_components/status-label";
+import { IconButton } from "@/app/_components/icon-button";
+import { Trash2, Link2, MessageCircle, Pause, Play, Smartphone, Unplug } from "lucide-react";
+
+import { InfoPopover } from '@/app/_components/info-popover';
 import type { WhatsAppAccount } from '@/src/lib/account-types';
 import type { LineSummary } from '@/src/domains/console';
 import type { WriteGate } from '@/src/lib/write-capabilities';
@@ -69,25 +73,27 @@ export function LineCard({
   return (
     <article className="card section settings-card line-card" aria-label={`Account ${id}`} aria-busy={busy || undefined}>
       <div className="card-head section-head line-card-head">
-        <span className="line-avatar" aria-hidden="true"><MessageCircle size={18} /></span>
         <div className="section-heading">
           <h2 className="card-title line-name">
-            {id}
-            {line?.isContact ? <span className="pill pill-info">Contact line</span> : null}
+            <Smartphone size={19} aria-hidden="true" />
+            {number ?? id}
+            {line?.isContact ? <span className="line-contact"><MessageCircle size={13} aria-hidden="true" />Contact line</span> : null}
+            <InfoPopover label={`Line ${id}`}>A WhatsApp number your bot posts from. Counts show configured assignments; deliveries depend on connection and sending state.
+              {account?.linkedBy ? ` Linked by ${account.linkedBy}.` : null}
+            </InfoPopover>
           </h2>
           <p className="line-meta">
-            {number ? <span className="line-number">{number}</span> : <span>Number available after linking</span>}
-            {account ? <span>Auto-replies {account.repliesEnabled ? 'on' : 'off'}</span> : null}
+            {number ? <span>{id}</span> : <span>Number available after linking</span>}
+            {account ? <span className="line-replies"><MessageCircle size={13} aria-hidden="true" />Auto-replies {account.repliesEnabled ? 'on' : 'off'}</span> : null}
           </p>
         </div>
         <div className="section-actions">
           {busy ? <span className="line-busy" role="status">Working…</span> : null}
-          <span className={`pill pill-dot ${state.tone}`}>{state.label}</span>
+          <StatusLabel className={`  ${state.tone}`}>{state.label}</StatusLabel>
         </div>
       </div>
 
       <div className="section-body">
-        {account?.linkedBy ? <p className="card-note account-linked-by">Linked by {account.linkedBy}</p> : null}
         {account?.pairingBy ? <p className="card-note" role="status">{account.pairingBy} is linking this line right now.</p> : null}
         <dl className="line-stats">
           <div><dt>Groups</dt><dd>{count(line?.groupCount)}</dd></div>
@@ -105,13 +111,11 @@ export function LineCard({
         {lineStopped(state) && countsKnown && line?.groupCount ? <p className="card-note line-off-note">
           Not posting: {plural(line.groupCount, 'group')} on this line {line.groupCount === 1 ? 'gets' : 'get'} nothing
           until it is {state.standing === 'unlinked' ? 'linked' : 'started'}.
-        </p> : state.standing === 'unknown' ? <p className="card-note">Counts show configured assignments; deliveries depend on connection and account state.</p>
-          : <p className="card-note">Counts show configured assignments.</p>}
+        </p> : null}
 
         <div className="setting-row">
           <div className="setting-label">
-            <span className="setting-name">WhatsApp login</span>
-            <span className="setting-hint">{loginHint}</span>
+            <span className="setting-name heading-with-info">WhatsApp login<InfoPopover label="WhatsApp login">{loginHint}</InfoPopover></span>
           </div>
           <div className="setting-control line-controls">
             {canLink ? (
@@ -131,8 +135,7 @@ export function LineCard({
 
         <div className="setting-row">
           <div className="setting-label">
-            <span className="setting-name">Sending</span>
-            <span className="setting-hint">{sendingHint}</span>
+            <span className="setting-name heading-with-info">Sending<InfoPopover label="Sending">{sendingHint}</InfoPopover></span>
           </div>
           <div className="setting-control line-controls">
             {account?.enabled
@@ -144,15 +147,11 @@ export function LineCard({
 
         <div className="setting-row">
           <div className="setting-label">
-            <span className="setting-name">Delete line</span>
-            <span className="setting-hint">Permanently remove this line, its login and its bot assignments.</span>
+            <span className="setting-name heading-with-info">Delete line<InfoPopover label="Deleting a line">Permanently remove this line, its login and its bot assignments. You will review the consequences before deleting.</InfoPopover></span>
             {!deleteGate.allowed ? <span className="setting-hint">{deleteGate.reason}</span> : null}
           </div>
           <div className="setting-control line-controls">
-            <button type="button" className="btn btn-danger-quiet"
-              disabled={disabled || linePending || !deleteGate.allowed || Boolean(account?.pairingBy || account?.pairingSessionId)}
-              title={!deleteGate.allowed ? deleteGate.reason : account?.pairingBy || account?.pairingSessionId ? 'Wait for linking to finish or expire.' : undefined}
-              onClick={onDelete}><Trash2 size={15} aria-hidden="true" /> Delete line</button>
+            <IconButton type="button" label="Delete line" tooltip={(!deleteGate.allowed ? deleteGate.reason : account?.pairingBy || account?.pairingSessionId ? 'Wait for linking to finish or expire.' : undefined) ?? ("Delete line")} icon={Trash2} variant="danger" disabled={disabled || linePending || !deleteGate.allowed || Boolean(account?.pairingBy || account?.pairingSessionId)} onClick={onDelete} />
           </div>
         </div>
 

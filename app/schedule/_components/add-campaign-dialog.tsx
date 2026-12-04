@@ -1,5 +1,7 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SyncNotice, useLivePage } from "@/app/_components/live-page";
 import { LoadMore, useDebounced } from "@/app/_components/use-live";
@@ -44,8 +46,8 @@ export function AddCampaignDialog({ timezone, close, add }: {
   return <dialog ref={dialog} className="campaign-group-dialog" aria-labelledby="add-campaign-title"
     onCancel={event => { event.preventDefault(); close(); }}>
     <form onSubmit={submit}><div ref={root}>
-      <h2 id="add-campaign-title" className="modal-title">Add campaign to timeline</h2>
-      <p className="card-note">Choose a campaign and a recurring schedule. Use Save changes on the timeline to apply it.</p>
+      <div className="heading-with-info"><h2 id="add-campaign-title" className="modal-title">Add campaign to timeline</h2><InfoPopover label="Add campaign to timeline">Choose a campaign and a recurring schedule. Use Save changes on the timeline to apply it.</InfoPopover></div>
+
       <label className="modal-label" htmlFor="timeline-campaign-search">Search campaigns</label>
       <input ref={searchInput} id="timeline-campaign-search" className="modal-input" type="search" value={search}
         onChange={event => setSearch(event.target.value)} />

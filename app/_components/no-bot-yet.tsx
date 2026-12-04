@@ -1,3 +1,4 @@
+import { InfoPopover } from "@/app/_components/info-popover";
 import Link from "next/link";
 
 /**
@@ -7,9 +8,8 @@ import Link from "next/link";
  */
 export function NoBotYet({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="card card-pad empty">
-      <h2 className="card-title">{title}</h2>
-      <p>{children}</p>
+    <section className="workspace-empty">
+      <div className="heading-with-info"><h2 className="card-title">{title}</h2><InfoPopover label={title}>{children}</InfoPopover></div>
       <div className="setup-actions">
         <Link prefetch={false} className="btn btn-primary" href="/setup">Create your bot</Link>
       </div>

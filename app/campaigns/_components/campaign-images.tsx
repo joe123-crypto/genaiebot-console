@@ -84,13 +84,11 @@ export function CampaignImages({
 
   return (
     <Section id="campaign-images" className="campaign-images" title="Pictures"
-      description={images.length > 1
-        ? `${plural(images.length, "picture")}, one posted per day, so a group never sees the same one twice running.`
-        : images.length === 1 ? `${plural(images.length, "picture")}, sent with every caption.` : undefined}
-      footer={source || writable ? <>
+      description={images.length > 0 ? <>
+        {images.length > 1 ? `${plural(images.length, "picture")}, one posted per day, so a group never sees the same one twice running.` : `${plural(images.length, "picture")}, sent with every caption.`}
         {source}
-        {writable ? <p className="card-note">{writeUnavailableReason}</p> : null}
-      </> : null}>
+      </> : undefined}
+      footer={writable ? <p className="card-note">{writeUnavailableReason}</p> : null}>
       {images.length > 0 ? (
         <div className="grid campaign-image-grid">
           {images.map((name, index) => {

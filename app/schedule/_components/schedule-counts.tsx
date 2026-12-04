@@ -1,4 +1,5 @@
 "use client";
+import { InfoPopover } from "@/app/_components/info-popover";
 import { useEffect, useState } from "react";
 import { LiveError, liveFetch, useLivePoll } from "@/app/_components/use-live";
 import { useLineAvailability } from "@/app/_components/use-line-availability";
@@ -68,8 +69,8 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
     .join(" · ");
 
   return <div className="schedule-counts" role="status">
-    <div className="card card-pad schedule-count schedule-count-groups">
-      <div className="stat-label">Groups</div>
+    <div className="schedule-count schedule-count-groups">
+      <div className="stat-label heading-with-info">Groups<InfoPopover label="Group counts">Configured group assignments across your WhatsApp lines. Delivery depends on each line’s connection.</InfoPopover></div>
       <div className="stat-value">{membership ? membership.groups : "—"}</div>
       <div className="stat-note">{membership ? `Across ${plural(membership.lines, "line")}` : "Counting…"}</div>
       {/* The number behind "I have no way of knowing", on the screen that gets
@@ -78,20 +79,20 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
         {stoppedGroups > 0 ? `${stoppedGroups} on lines that are not posting` : null}
       </div>
     </div>
-    <div className="card card-pad schedule-count">
-      <div className="stat-label">Campaigns</div>
+    <div className="schedule-count">
+      <div className="stat-label heading-with-info">Campaigns<InfoPopover label="Campaign counts">All campaigns, including those without a run today.</InfoPopover></div>
       <div className="stat-value">{campaigns ?? "—"}</div>
       <div className="stat-note">{`${campaignsToday} on today's timeline`}</div>
     </div>
-    <div className="card card-pad schedule-count">
+    <div className="schedule-count">
       <div className="stat-label">Lines connected</div>
       <div className="stat-value">{linked ? `${linked.connected} of ${linked.total}` : "—"}</div>
       <div className="stat-note">{!linked ? "Status unavailable"
         : linked.total === 0 ? "No lines yet"
         : standings || "WhatsApp linked"}</div>
     </div>
-    <div className="card card-pad schedule-count">
-      <div className="stat-label">Total link clicks</div>
+    <div className="schedule-count">
+      <div className="stat-label heading-with-info">Link clicks<InfoPopover label="Link clicks">All-time tracked campaign link clicks. Daily totals can be partial after a bot update.</InfoPopover></div>
       <div className="stat-value">{clicks ? formatCount.format(clicks.totalClicks) : "—"}</div>
       <div className="stat-note">
         {clicksFailed === null ? "All time"

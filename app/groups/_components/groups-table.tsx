@@ -1,10 +1,15 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
+import { IconButton } from "@/app/_components/icon-button";
+import { StatusLabel } from "@/app/_components/status-label";
+import { RotateCcw, Pencil, ChevronDown, Repeat2 } from "lucide-react";
 import { PaginatedPicker, type PickerChoice } from "@/app/_components/paginated-picker";
 import { addGroupCampaignAction, addGroupCampaignsAction, removeGroupCampaignAction } from "@/app/groups/actions";
 import { liveFetch, notifyLiveChange, useLivePoll } from "@/app/_components/use-live";
 import { Fragment, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+
 import {
   Facet, FilterActions, FilterBar, FilterField, FilterSearch, FilterSummary, useUrlFilter,
 } from "@/app/_components/filter-bar";
@@ -267,10 +272,21 @@ export function GroupsTable({
           aria-controls={`${id}-options`} onClick={() => setOptionsOpen((open) => !open)}>
           Filters
           {activeFacets > 0 ? (
-            <span className="pill">{activeFacets}<span className="visually-hidden"> active</span></span>
+            <span className="inline-meta">{activeFacets}<span className="visually-hidden"> active</span></span>
           ) : null}
           <ChevronDown size={14} aria-hidden="true" />
         </button>
+
+        <InfoPopover label="Groups and rotation">
+          Groups discovered on your connected or deliberately paused lines appear here.
+          New groups can be assigned immediately. A cap is posts a day, from any campaign. Highlighted campaigns are the ones today&apos;s
+          rotation gives those posts
+          to; one marked <span className="tag-turn" aria-hidden="true"><Repeat2 size={13} /></span> is waiting its turn
+          {rotates
+            ? ", and its tooltip says when it next posts"
+            : " — but turns are off in Settings, so it keeps waiting"}. A struck-through campaign
+          is switched off or paused for the group, and waits for nothing.
+        </InfoPopover>
 
         <div id={`${id}-options`} className="groups-filter-options">
           <FilterField id={`${id}-status`} label="Status">
@@ -321,9 +337,7 @@ export function GroupsTable({
           />
 
           <FilterActions>
-            <button type="button" className="btn" onClick={clear} disabled={unfiltered}>
-              Clear filters
-            </button>
+            <IconButton type="button" label="Clear filters" tooltip="Clear filters" icon={RotateCcw} onClick={clear} disabled={unfiltered} />
           </FilterActions>
         </div>
       </FilterBar>
@@ -350,16 +364,7 @@ export function GroupsTable({
         noun="group"
         unfiltered={unfiltered && (!remote || visible.length === remote.total)}
       >
-        <p className="card-note groups-table-key">
-          Groups discovered on your connected or deliberately paused lines appear here.
-          New groups can be assigned immediately. A cap is posts a day, from any campaign. Highlighted campaigns are the ones today&apos;s
-          rotation gives those posts
-          to; one marked <span className="tag-turn" aria-hidden="true">⟳</span> is waiting its turn
-          {rotates
-            ? ", and its tooltip says when it next posts"
-            : " — but turns are off in Settings, so it keeps waiting"}. A struck-through campaign
-          is switched off or paused for the group, and waits for nothing.
-        </p>
+
       </FilterSummary>
 
       {canAssign ? (
@@ -440,8 +445,8 @@ export function GroupsTable({
                   <td className="cell-muted">
                     {group.account}{stopped ? " " : null}
                     {stopped ? (
-                      <span className={`pill ${line.tone} line-pill`}
-                        title={lineReason(group.account, line) ?? undefined}>{line.label}</span>
+                      <StatusLabel className={` ${line.tone} line-state`}
+                        title={lineReason(group.account, line) ?? undefined}>{line.label}</StatusLabel>
                     ) : null}
                   </td>
                   <td className="cell-muted">{group.activity}</td>
@@ -454,7 +459,7 @@ export function GroupsTable({
                       <>
                         <span className="cell-strong">{group.cap}</span>
                         {group.dailyCapOverride !== null ? (
-                          <span className="pill" style={{ marginLeft: 6 }}>fixed</span>
+                          <StatusLabel className="" style={{ marginLeft: 6 }}>fixed</StatusLabel>
                         ) : null}
                         {/* What the group has actually had today. Absent from a
                             bot that predates post caps, where saying "0 used"
@@ -505,7 +510,7 @@ export function GroupsTable({
                             {/* Says "waiting its turn" without leaning on
                                 colour, which is all that separates this chip
                                 from a plain one. */}
-                            {isHeld ? <span className="tag-turn" aria-hidden="true"> ⟳</span> : null}
+                            {isHeld ? <span className="tag-turn" aria-hidden="true"><Repeat2 size={13} /></span> : null}
                             {canRemove ? (
                               <button
                                 type="button"
@@ -544,7 +549,7 @@ export function GroupsTable({
                   </td>
                   {writesEnabled ? (
                     <td className="cell-actions">
-                      {remote ? <button className="row-action" aria-label={`Edit ${confirmLabel(group)}`} onClick={() => { void loadGroup(group, true); }}>Edit</button> : (
+                      {remote ? <IconButton type="button" label={`Edit ${confirmLabel(group)}`} tooltip={`Edit ${confirmLabel(group)}`} icon={Pencil} className="row-action" onClick={() => { void loadGroup(group, true); }} /> : (
                       <EditGroup
                         group={group}
                         label={confirmLabel(group)}

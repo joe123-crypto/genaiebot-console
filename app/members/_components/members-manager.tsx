@@ -1,8 +1,12 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
+import { IconButton } from "@/app/_components/icon-button";
+import { Trash2, Copy, Save, Link2 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Copy, Link2, UserMinus } from "lucide-react";
+
 import { Section } from "@/app/_components/ui";
 import { ConfirmDialog } from "@/app/_components/confirm-dialog";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
@@ -131,7 +135,7 @@ export function MembersManager({ self, viewerRole, workspaceName, people, invite
               <span className="member-name">{person.name}{person.uid === self ? " (you)" : ""}</span>
               <span className="member-email">{person.email}</span>
               <span className="member-meta">
-                <span className={`pill ${person.role === "member" ? "" : "pill-info"}`}>{roleLabel(person.role)}</span>
+                <span className={`inline-meta ${person.role === "member" ? "" : "pill-info"}`}>{roleLabel(person.role)}</span>
                 {when(person.joinedAt, zone) ? <span>{person.role === "owner" ? "Created" : "Joined"} {when(person.joinedAt, zone)}</span> : null}
               </span>
             </div>
@@ -140,12 +144,12 @@ export function MembersManager({ self, viewerRole, workspaceName, people, invite
                 <AccessPicker name={person.name} access={draft ?? person.access} disabled={busy}
                   onChange={(access) => setDrafts((all) => ({ ...all, [person.uid]: access }))} />
                 {changed ? <div className="member-save">
-                  <button type="button" className="btn btn-primary" disabled={busy}
+                  <IconButton type="button" label="Save access" tooltip={`Save access for ${person.name}`} icon={Save} variant="primary" disabled={busy}
                     onClick={() => act(async () => {
                       const outcome = await setMemberAccessAction(person.uid, draft);
                       if (outcome.ok) setDrafts(({ [person.uid]: _, ...rest }) => rest);
                       return outcome;
-                    }, `${person.name}'s access was saved.`)}>Save access</button>
+                    }, `${person.name}'s access was saved.`)} />
                   <button type="button" className="btn" disabled={busy}
                     onClick={() => setDrafts(({ [person.uid]: _, ...rest }) => rest)}>Cancel</button>
                 </div> : null}
@@ -160,8 +164,7 @@ export function MembersManager({ self, viewerRole, workspaceName, people, invite
                     onClick={() => setPending({ kind: "transfer", person })}>Make owner</button>
                 </> : null}
                 {manager && canManage(actor, person) && person.uid !== self ? (
-                  <button type="button" className="btn btn-sm btn-danger" disabled={busy}
-                    onClick={() => setPending({ kind: "remove", person })}><UserMinus size={14} aria-hidden /> Remove</button>
+                  <IconButton type="button" label="Remove" tooltip="Remove" icon={Trash2} variant="danger" disabled={busy} onClick={() => setPending({ kind: "remove", person })} />
                 ) : null}
               </div>
             </div>
@@ -170,11 +173,9 @@ export function MembersManager({ self, viewerRole, workspaceName, people, invite
       </ul>
     </Section>
 
-    {manager ? <Section title="Invite someone" className="settings-card">
+    {manager ? <Section title="Invite someone" className="settings-card"
+      description="Create a link to share. It works once, for seven days, for whoever opens it signed in with Google. They can see everything in this workspace; the access you choose controls what they can change.">
       <div className="member-invite">
-        <p className="setting-hint">Make a link and send it to the person you want to invite. It works once, for seven days,
-          for whoever opens it signed in with Google. They will see everything in this workspace, and anything they change is
-          recorded under their name.</p>
         {viewerRole === "owner" ? <label className="member-preset">
           <span>Role</span>
           <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as "member" | "admin")} disabled={busy}>
@@ -196,7 +197,7 @@ export function MembersManager({ self, viewerRole, workspaceName, people, invite
         </div>
         {link ? <div className="member-link">
           <input readOnly value={link.url} aria-label="Invite link" onFocus={(event) => event.currentTarget.select()} />
-          <button type="button" className="btn" onClick={() => copy(link.url)}><Copy size={14} aria-hidden /> Copy</button>
+          <IconButton type="button" label="Copy" tooltip="Copy" icon={Copy} onClick={() => copy(link.url)} />
           <span className="setting-hint">Shown once. Expires {when(link.expiresAt, zone)}.</span>
         </div> : null}
       </div>
@@ -205,7 +206,7 @@ export function MembersManager({ self, viewerRole, workspaceName, people, invite
           {invites.map((invite) => <li key={invite.id} className="member-row">
             <div className="member-who">
               <span className="member-name">Open link from {invite.createdByName}</span>
-              <span className="member-meta"><span className="pill">{roleLabel(invite.role)}</span>
+              <span className="member-meta"><span className="inline-meta">{roleLabel(invite.role)}</span>
                 {invite.role === "member" ? <span>{summary(invite.access)}</span> : null}
                 {when(invite.expiresAt, zone) ? <span>Expires {when(invite.expiresAt, zone)}</span> : null}</span>
             </div>
@@ -220,9 +221,9 @@ export function MembersManager({ self, viewerRole, workspaceName, people, invite
     {viewerRole !== "owner" ? <Section title="Leave this workspace" className="settings-card">
       <div className="setting-row">
         <div className="setting-label">
-          <h3 className="setting-name">Leave {workspaceName}</h3>
-          <span className="setting-hint">You go back to the workspace you were in before you joined, or to a new empty one.
-            What you made here stays here.</span>
+          <div className="heading-with-info"><h3 className="setting-name">Leave {workspaceName}</h3><InfoPopover label="Leave">You go back to the workspace you were in before you joined, or to a new empty one.
+            What you made here stays here.</InfoPopover></div>
+
         </div>
         <div className="setting-control"><button type="button" className="btn btn-danger" disabled={busy}
           onClick={() => setPending({ kind: "leave" })}>Leave</button></div>

@@ -1,5 +1,7 @@
 "use client";
 
+import { InfoPopover } from "@/app/_components/info-popover";
+
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { loadCampaignGroupChoices } from "./group-choices";
@@ -99,11 +101,12 @@ function CampaignDetailContent({ slug, detail, writable, captionUnavailableReaso
     <ReadNotice label={label} resource={resource} lastAt={lastAt} zone={displayZone} retry={retry} pending={pending} />;
 
   return <>
-    <PageHead title={campaign?.source === "console" ? campaign.name : campaignTitle(slug)} subtitle={campaign
+    <PageHead title={campaign?.source === "console" ? campaign.name : campaignTitle(slug)} meta={campaign
       ? campaign.enabled
         ? `Runs at ${displaySlotLabel(campaign, displayZone)} ${displayZone} · ${campaign.name}`
         : `Not posting (${campaignOffLabel(campaign)}) — would run at ${displaySlotLabel(campaign, displayZone)} ${displayZone} · ${campaign.name}`
       : "Campaign details are unavailable."}
+      help="Statistics use the latest loaded configuration; changes not yet applied are excluded. Data marked out of date may have changed on the bot."
       actions={<Link prefetch={false} className="link" href="/campaigns">All campaigns</Link>} />
 
     {campaign?.scheduleStatus === "pending" ? <div className="banner" role="status">Campaign saved. Scheduling is pending; the bot will retry automatically.</div> : null}
@@ -121,7 +124,6 @@ function CampaignDetailContent({ slug, detail, writable, captionUnavailableReaso
       <Stat label="Caption variants" value={preview?.captions.length ?? "—"} />
       <Stat label="Ref prefix" value={preview?.tracking.prefix ?? "—"} note={preview?.tracking.label} />
     </div>
-    <p className="card-note campaign-live-stats-note">Statistics show the latest loaded configuration and leave out changes not yet applied. Data marked out of date may have changed on the bot.</p>
 
     {campaign ? <CampaignImages images={campaign.images} assets={campaign.assets}
       adAssets={detail.adAssets ?? undefined} assetDir={campaignAssetDir(campaign.script)}

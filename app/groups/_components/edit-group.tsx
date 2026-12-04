@@ -2,7 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { notifyLiveChange } from "@/app/_components/use-live";
-import { Pencil } from "lucide-react";
+import { IconButton } from "@/app/_components/icon-button";
+import { Save, Pencil } from "lucide-react";
+
 import { updateGroupAction } from "@/app/groups/actions";
 import {
   GROUP_FIELD_LABEL,
@@ -206,10 +208,8 @@ export function EditGroup({ group, label, lines, tiers, gate, editable, initiall
             ) : null}
             <div className="modal-actions">
               <button type="button" className="btn" onClick={close} disabled={pending}>Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={submit}
-                      disabled={!dirty || pending || !gate.allowed}>
-                {pending ? "Saving…" : "Save changes"}
-              </button>
+              <IconButton type="button" label="Save changes" tooltip="Save changes" icon={Save} variant="primary" pending={pending} onClick={submit}
+                disabled={!dirty || pending || !gate.allowed} />
             </div>
           </div>
         </div>
