@@ -436,3 +436,29 @@ it("shows who linked a line and protects another member's pairing attempt", asyn
   }
   expect(mutations()).toEqual([]);
 });
+
+it('shows automatic cooldown without suggesting replacement of the saved login', async () => {
+  accounts[0] = { ...account, connected: false, recovery: { state: 'cooldown', reasonCode: 'retry_budget', attemptCount: 5,
+    nextRetryAt: '2026-12-05T09:15:00Z', lastConnectedAt: null, lastTransportAt: null, operatorAction: null } };
+  render(createElement(AccountManager, { writesEnabled: true })); await settle();
+  expect(screen.getByText('Cooling down')).toBeTruthy();
+  expect(screen.getByText(/Automatic recovery is cooling down/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry connection' })); await settle();
+  expect(mutations()).toEqual(['/api/accounts/ads/recover']);
+  expect(screen.queryByRole('dialog', { name: 'Relink ads?' })).toBeNull();
+});
+
+it('requires restriction review before sending the recovery request', async () => {
+  accounts[0] = { ...account, enabled: false, running: false, connected: false, recovery: { state: 'restricted', reasonCode: 'account_restricted', attemptCount: 0,
+    nextRetryAt: null, lastConnectedAt: null, lastTransportAt: null, operatorAction: 'review_restriction' } };
+  render(createElement(AccountManager, { writesEnabled: true })); await settle();
+  expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Review restriction' }));
+  expect(mutations()).toEqual([]);
+  const dialog = screen.getByRole('alertdialog', { name: 'Resume ads after review?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'I reviewed the restriction' })); await settle();
+  expect(mutations()).toEqual(['/api/accounts/ads/recover']);
+  const post = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/recover'));
+  expect(JSON.parse(String(post?.[1]?.body))).toEqual({ reviewed: true });
+  expect(accounts[0].enabled).toBe(false);
+});

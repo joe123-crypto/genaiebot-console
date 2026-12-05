@@ -1,6 +1,7 @@
 import { BotUnavailableError } from './bot-errors';
 import { botTarget, type BotTarget } from './workspace';
 import type { AccountsPayload, LinkSession } from './account-types';
+import { RECOVERY_STATES } from './account-types';
 
 export class AccountApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -60,7 +61,12 @@ export function checkAccounts(value: unknown): AccountsPayload {
         !(a.configured === undefined || typeof a.configured === 'boolean') ||
         !(a.deletionPending === undefined || typeof a.deletionPending === 'boolean') ||
         !(a.startBlockedReason === null || typeof a.startBlockedReason === 'string') ||
-        !(a.pairingSessionId === null || typeof a.pairingSessionId === 'string'))) {
+        !(a.pairingSessionId === null || typeof a.pairingSessionId === 'string') ||
+        (a.recovery !== undefined && (!a.recovery || !RECOVERY_STATES.includes(a.recovery.state) ||
+          !(a.recovery.reasonCode === null || typeof a.recovery.reasonCode === 'string' && a.recovery.reasonCode.length <= 64) ||
+          !Number.isSafeInteger(a.recovery.attemptCount) || a.recovery.attemptCount < 0 || a.recovery.attemptCount > 32 ||
+          ![a.recovery.nextRetryAt, a.recovery.lastConnectedAt, a.recovery.lastTransportAt].every(at => at === null || typeof at === 'string' && Number.isFinite(Date.parse(at))) ||
+          ![null, 'link', 'resolve_conflict', 'review_compatibility', 'review_restriction', 'review_storage', 'start'].includes(a.recovery.operatorAction))))) {
     throw new AccountApiError(502, 'The gateway returned incomplete account status. Update the gateway API.');
   }
   return payload;

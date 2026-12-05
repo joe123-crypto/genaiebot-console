@@ -46,7 +46,7 @@ export type LineAvailability = {
 
 /** What deciding a standing needs, so `WhatsAppAccount` fits and nothing else
  *  has to be invented. */
-export type LineStatus = Pick<WhatsAppAccount, "enabled" | "linked" | "running" | "connected">;
+export type LineStatus = Pick<WhatsAppAccount, "enabled" | "linked" | "running" | "connected" | "recovery">;
 
 /**
  * The gateway could not say: `connected: null`, a failed read, or a line it
@@ -75,6 +75,12 @@ export function lineAvailability(account: LineStatus | undefined, unreadable = f
   if (account.linked === false) return { label: "Unlinked", tone: "pill-warning", standing: "unlinked" };
   if (!account.enabled && account.running === false) return { label: "Paused", tone: "pill-warning", standing: "paused" };
   if (!account.enabled) return { label: "Pausing…", tone: "pill-warning", standing: "paused" };
+  const recovery = account.recovery?.state;
+  if (recovery && recovery !== 'healthy') {
+    const labels = { retrying: 'Reconnecting', cooldown: 'Cooling down', auth_required: 'Login required',
+      conflict: 'Session conflict', compatibility_error: 'Connection rejected', restricted: 'Restricted', unavailable: 'Recovery unavailable' };
+    return { label: labels[recovery], tone: 'pill-warning', standing: recovery === 'retrying' ? 'connecting' : 'offline' };
+  }
   if (account.connected === null) return LINE_UNKNOWN;
   if (account.connected) return { label: "Connected", tone: "pill-success", standing: "posting" };
   return account.running
@@ -167,7 +173,7 @@ export function lineReason(id: string, line: LineAvailability): string | null {
     case "connecting":
       return `${id} is not connected, so nothing posts from it yet.`;
     case "offline":
-      return `${id} is disconnected, so nothing posts from it. Relink it on WhatsApp lines.`;
+      return `${id} is disconnected, so nothing posts from it. Check its recovery status on WhatsApp lines.`;
     case "unlinked":
       return `${id} has no WhatsApp login, so nothing posts from it. Link it on WhatsApp lines.`;
     default:

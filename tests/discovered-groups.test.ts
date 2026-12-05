@@ -81,7 +81,7 @@ describe("a line that is not posting, in the unassigned panel", () => {
   it("adds the gateway's sentence after the bot's own", () => {
     const html = markup({ lines: lines("offline") });
     expect(html).toContain("Discovery up to date.");
-    expect(html).toContain("ads is disconnected, so nothing posts from it. Relink it on WhatsApp lines.");
+    expect(html).toContain("ads is disconnected, so nothing posts from it. Check its recovery status on WhatsApp lines.");
   });
 
   it("marks the stopped line among a group's joined accounts", () => {

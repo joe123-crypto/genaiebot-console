@@ -96,7 +96,7 @@ describe("what another screen may conclude", () => {
     expect(lineReason("ads", standing({ enabled: false, running: false, connected: false })))
       .toBe("ads is paused, so nothing posts from it. Start it on WhatsApp lines.");
     expect(lineReason("ads", standing({ connected: false, running: false })))
-      .toBe("ads is disconnected, so nothing posts from it. Relink it on WhatsApp lines.");
+      .toBe("ads is disconnected, so nothing posts from it. Check its recovery status on WhatsApp lines.");
     expect(lineNote(standing({ connected: false, running: false }))).toBe("line disconnected");
     expect(lineNote(standing({ enabled: false, running: true, connected: true }))).toBe("line pausing");
   });

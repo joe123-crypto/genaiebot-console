@@ -47,6 +47,15 @@ describe('account HTTP boundary', () => {
     expect(await response.json()).toEqual(payload);
     expect(mockRequest).toHaveBeenCalledWith('/ads/pause', {});
   });
+  it('requires an exact boolean restriction review for recovery', async () => {
+    mockRequest.mockResolvedValue(payload);
+    for (const body of ['{}', '{"reviewed":"yes"}', '{"reviewed":true,"force":true}']) {
+      expect((await post(['ads', 'recover'], body)).status).toBe(400);
+    }
+    expect(mockRequest).not.toHaveBeenCalled();
+    expect((await post(['ads', 'recover'], '{"reviewed":true}')).status).toBe(200);
+    expect(mockRequest).toHaveBeenCalledWith('/ads/recover', { reviewed: true });
+  });
   it('rejects incomplete status instead of interpreting missing flags as paused', async () => {
     mockRequest.mockResolvedValue({ accounts: [{ id: 'ads' }] });
     expect((await GET(new Request('http://localhost:3000/api/accounts'), context())).status).toBe(502);
@@ -70,5 +79,13 @@ describe('the account payload contract', () => {
     const response = await GET(new Request('http://localhost:3000/api/accounts'), context());
     expect(response.status).toBe(502);
     expect((await response.json()).error).toMatch(/Update the gateway API/);
+  });
+  it('accepts bounded recovery information and rejects malformed deadlines or states', async () => {
+    const recovery = { state: 'cooldown', reasonCode: 'retry_budget', attemptCount: 5,
+      nextRetryAt: '2026-12-05T09:15:00.000Z', lastConnectedAt: null, lastTransportAt: null, operatorAction: null };
+    for (const [change, status] of [[{}, 200], [{ state: 'some raw error' }, 502], [{ nextRetryAt: 'private error' }, 502], [{ attemptCount: -1 }, 502]] as const) {
+      mockRequest.mockResolvedValue({ ...payload, accounts: [{ ...row, recovery: { ...recovery, ...change } }] });
+      expect((await GET(new Request('http://localhost:3000/api/accounts'), context())).status).toBe(status);
+    }
   });
 });
