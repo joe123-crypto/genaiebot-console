@@ -117,6 +117,21 @@ export type AdAssets = {
   note: string | null;
 };
 
+export type DeliveryMode = "standard" | "spread";
+export type DeliveryWindow = {
+  mode: "spread";
+  occurrence: string;
+  startAt: string;
+  endAt: string;
+  windowSeconds: number;
+  lineWorkload: Record<string, number>;
+  estimatedFinishByLine: Record<string, string>;
+  pendingCount: number;
+  deferredCount: number;
+  uncertainCount: number;
+  insufficientCapacity: boolean;
+};
+
 export type Campaign = {
   slug: string;
   name: string;
@@ -133,6 +148,8 @@ export type Campaign = {
   scheduleMinutes?: number | null;
   scheduleStatus?: "ready" | "pending";
   scheduleEdit?: ScheduleEdit;
+  deliveryMode?: DeliveryMode;
+  delivery?: DeliveryWindow;
   cron: string;
   hour: number | null;
   minute: number | null;
@@ -226,6 +243,7 @@ export type WriteCapabilities = {
     picturesOptional?: boolean; groupsOptional?: boolean };
   campaignDeletion?: { delete: boolean; reason?: string };
   scheduleEditing?: { edit: boolean; entries?: boolean; weekdays?: boolean; reason?: string };
+  spreadDelivery?: { version: 1; edit: boolean };
   /** Whether the bot's writer will CREATE a `lines` document. Absent from a bot
    *  whose writer still refuses to, which is read as "cannot". */
   lineCreation?: { create: boolean; reason?: string };

@@ -99,6 +99,21 @@ npm run build
 
 ## What works today
 
+Campaign details include an opt-in **Spread delivery** trial under **Posting
+pace**. It requires the companion bot's versioned `spreadDelivery` capability
+and `deliveryMode` writer field; older bots keep the control disabled. Existing
+campaigns default to `standard`. Saving a change updates the mode and its job
+timeout together and waits for scheduler acknowledgement. It affects the next
+occurrence that has not already been planned.
+
+Spread delivery uses durable, shuffled occurrence plans, workload-based windows
+of at least one hour, and shared pacing across campaigns using the same WhatsApp
+line. It includes 20–60-second spacing and 3–8-minute breaks after 8–15 attempts.
+The timeline shows the delivery window, estimated finish by line, and pending,
+deferred and uncertain targets. At expiry, remaining targets are deferred;
+the bot does not accelerate or automatically catch up outside the window.
+See [the backend integration and trial measurement instructions](integrations/README.md#window-based-posting-trial).
+
 | Screen | State |
 |---|---|
 | Overview | Live. Discovery-based group counts, today's planned ads, slots, per-line reach. All-time and daily link clicks require the companion bot update that reports totals; without it the card says so rather than showing a count. |

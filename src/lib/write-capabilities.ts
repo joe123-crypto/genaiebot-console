@@ -76,6 +76,15 @@ export function canEditSchedule(consoleWrites: boolean, writes: WriteCapabilitie
   return gate;
 }
 
+export function canSpreadDelivery(consoleWrites: boolean, writes: WriteCapabilities | undefined): WriteGate {
+  const gate = canWrite(consoleWrites, writes, "campaigns", "deliveryMode");
+  if (!gate.allowed) return gate;
+  if (!writes?.affectsProduction || writes.spreadDelivery?.version !== 1 || !writes.spreadDelivery.edit) {
+    return { allowed: false, reason: "Deploy the companion bot update for spread delivery before enabling a trial." };
+  }
+  return gate;
+}
+
 export function canEditScheduleEntries(consoleWrites: boolean, writes: WriteCapabilities | undefined): WriteGate {
   const gate = canEditSchedule(consoleWrites, writes);
   if (!gate.allowed) return gate;

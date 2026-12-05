@@ -28,8 +28,8 @@ import {
   type CampaignGroupDraft,
 } from "@/src/lib/campaign-group-draft";
 import { trackingError, sameTracking } from "@/src/lib/tracked-caption-link";
-import { canWrite } from "@/src/lib/write-capabilities";
-import type { Tracking } from "@/src/lib/types";
+import { canWrite, canSpreadDelivery } from "@/src/lib/write-capabilities";
+import type { DeliveryMode, Tracking } from "@/src/lib/types";
 import { READ_ONLY_OUTCOME, failedWrite, type WriteOutcome } from "@/src/lib/write-outcome";
 import { canDeleteCampaign, READ_ONLY_REASON } from "@/src/lib/write-capabilities";
 
@@ -40,6 +40,26 @@ import { canDeleteCampaign, READ_ONLY_REASON } from "@/src/lib/write-capabilitie
  */
 
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
+
+export async function setCampaignDeliveryModeAction(slug: string, mode: DeliveryMode): Promise<WriteOutcome> {
+  const operator = await requireOperator();
+  if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  { const denied = await writeDenial(operator, "campaigns"); if (denied) return denied; }
+  if (typeof slug !== "string" || !SLUG.test(slug) || slug.length > 64 || slug === "new" ||
+      (mode !== "standard" && mode !== "spread")) {
+    return { ok: false, detail: "Choose a valid campaign and delivery mode." };
+  }
+  try {
+    const gate = canSpreadDelivery(WRITES_ENABLED, await getCapabilities());
+    if (!gate.allowed) return { ok: false, detail: gate.reason };
+    await updateCampaign(slug, { deliveryMode: mode }, { by: auditActor(operator) });
+  } catch (error) {
+    return failedWrite(error);
+  }
+  refreshCampaign(slug);
+  revalidatePath("/schedule");
+  return { ok: true };
+}
 
 export async function deleteCampaignAction(slug: string): Promise<WriteOutcome> {
   const operator = await requireOperator();

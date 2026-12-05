@@ -7,6 +7,7 @@ import { PageHead, Section } from "@/app/_components/ui";
 import { SyncNotice, useLivePage, useRosterFreshness } from "@/app/_components/live-page";
 import { liveFetch, LoadMore, useLivePoll } from "@/app/_components/use-live";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
+import { CampaignDelivery } from "./campaign-delivery";
 import { CampaignClicks } from "./campaign-clicks";
 import { CampaignGroups } from "./campaign-groups";
 import { CampaignImages } from "./campaign-images";
@@ -15,7 +16,7 @@ import { CampaignStatus, CampaignSwitch, NoCronNotice } from "./campaign-switch"
 import { loadCampaignGroupChoices } from "./group-choices";
 import { campaignOffLabel, plural } from "@/src/lib/format";
 import { displaySlotLabel } from "@/src/lib/timezone";
-import { canWrite } from "@/src/lib/write-capabilities";
+import { canWrite, canSpreadDelivery } from "@/src/lib/write-capabilities";
 import type { Campaign, AdAssets, PreviewRow } from "@/src/lib/types";
 import type { CampaignRow, SyncStatus, LiveContext } from "@/src/lib/live-types";
 
@@ -96,6 +97,10 @@ export function IndexedCampaignView({ slug, initial, initialError, writable }: {
 
     <div className="page-columns">
       <div className="page-stack">
+        {campaign ? <CampaignDelivery key={slug} slug={slug} mode={campaign.deliveryMode} delivery={campaign.delivery}
+          gate={error || rosterExpired || summary?.sync.stale
+            ? { allowed: false, reason: "Posting pace cannot be saved until campaign data refreshes successfully." }
+            : canSpreadDelivery(writable, writes)} /> : null}
         {!detailResult ? <Section id="campaign-content" title="Caption variants">
           <p className="card-note" role="status">Loading captions and pictures…</p>
         </Section> : "error" in detailResult ? <Section id="campaign-content" title="Caption variants"

@@ -31,6 +31,8 @@ export function daySlots(overview: Overview) {
       minutes: campaign.scheduleMinutes ?? (campaign.hour ?? 0) * 60 + (campaign.minute ?? 0),
       targetCount: campaign.targetCount,
       accounts: campaign.accounts,
+      ...(campaign.deliveryMode ? { deliveryMode: campaign.deliveryMode } : {}),
+      ...(campaign.delivery ? { delivery: campaign.delivery } : {}),
       ...(campaign.scheduleEdit ? { scheduleEdit: campaign.scheduleEdit } : {}),
     }))
     .sort((a, b) => a.minutes - b.minutes);
@@ -112,7 +114,11 @@ export function isScheduleSaveResult(value: unknown, input: ScheduleRequest): va
  * and the running marker have to agree on where a run ends, so both ask here.
  */
 export function runEndsAt(slot: DaySlot) {
-  return slot.minutes + worstCaseRunSeconds(slot.targetCount) / 60;
+  return slot.minutes + runDurationSeconds(slot) / 60;
+}
+
+export function runDurationSeconds(slot: DaySlot) {
+  return slot.delivery?.windowSeconds ?? worstCaseRunSeconds(slot.targetCount);
 }
 
 /**
@@ -243,6 +249,8 @@ export function clashes(slots: DaySlot[]): Clash[] {
       const next = wraps ? accountSlots[0] : accountSlots[index + 1];
       const finishes = runEndsAt(current);
       if (finishes <= next.minutes + (wraps ? 1440 : 0)) continue;
+      // Trial lines arbitrate overlapping campaigns at dispatch time.
+      if (current.delivery || next.delivery || current.deliveryMode === "spread" || next.deliveryMode === "spread") continue;
       const selfCollision = current.slug === next.slug;
       // Said once for the campaign, not once for each line it happens to share
       // with itself: the run lock is per campaign, so the miss is too.

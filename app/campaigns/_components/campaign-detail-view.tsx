@@ -10,12 +10,13 @@ import { PageHead, Stat } from "@/app/_components/ui";
 import { CampaignGroups } from "@/app/campaigns/_components/campaign-groups";
 import { CampaignImages } from "@/app/campaigns/_components/campaign-images";
 import { CampaignSwitch } from "@/app/campaigns/_components/campaign-switch";
+import { CampaignDelivery } from "@/app/campaigns/_components/campaign-delivery";
 import { CaptionVariants } from "@/app/campaigns/_components/caption-variants";
 import { campaignAssetDir } from "@/src/lib/campaign-images";
 import { campaignOffLabel, campaignTitle, groupLabel, worstCaseRunSeconds } from "@/src/lib/format";
 import { displaySlotLabel, displayStamp } from "@/src/lib/timezone";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
-import { canWrite, type WriteGate } from "@/src/lib/write-capabilities";
+import { canWrite, canSpreadDelivery, type WriteGate } from "@/src/lib/write-capabilities";
 import type { CampaignDetail } from "@/src/domains/campaign-detail";
 import type { ReadResource } from "@/src/lib/read-resource";
 
@@ -114,6 +115,9 @@ function CampaignDetailContent({ slug, detail, writable, captionUnavailableReaso
     {writable ? notice("Save availability", detail.writes) : null}
     {writable && campaign ? <CampaignSwitch slug={slug} title={campaignTitle(slug)}
       storeEnabled={campaign.storeEnabled ?? campaign.enabled} cronEnabled={campaign.cronEnabled} gate={switchGate} /> : null}
+
+    {campaign ? <CampaignDelivery slug={slug} mode={campaign.deliveryMode} delivery={campaign.delivery}
+      gate={configurationFresh ? canSpreadDelivery(writable, writes) : { allowed: false, reason: UNAVAILABLE_SAVE }} /> : null}
 
     {notice("Campaign preview", detail.preview, previewSnapshot?.receivedAt)}
     <div className="grid grid-stats" style={{ marginBottom: 16 }}>

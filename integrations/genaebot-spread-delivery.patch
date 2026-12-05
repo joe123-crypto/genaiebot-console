@@ -1,0 +1,1360 @@
+diff --git a/deploy/test_campaign_delivery.py b/deploy/test_campaign_delivery.py
+new file mode 100644
+index 0000000..ecb25d4
+--- /dev/null
++++ b/deploy/test_campaign_delivery.py
+@@ -0,0 +1,331 @@
++"""Synthetic clocks, concurrent runners and real broadcast/preview integration."""
++import copy
++import datetime as dt
++import io
++import json
++import os
++from pathlib import Path
++import sys
++import tempfile
++import threading
++import unittest
++from contextlib import redirect_stdout, redirect_stderr
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / "workspace/lib"), str(ROOT / "deploy")]
++import campaign_delivery as delivery
++import promo_broadcast as pb
++import promo_fixture
++
++DAY = dt.date(2026, 12, 5)
++
++
++class Clock:
++    def __init__(self, now):
++        self.value = now
++        self.sleeps = []
++
++    def now(self):
++        return self.value
++
++    def sleep(self, seconds):
++        self.sleeps.append(seconds)
++        self.value += seconds
++
++
++def fixture(count=30):
++    membership = promo_fixture.membership()
++    membership["promos"] = {"alpha": promo_fixture.campaign("alpha", "09:05", images=0),
++                            "beta": promo_fixture.campaign("beta", "09:15", images=0)}
++    membership["promos"]["alpha"]["deliveryMode"] = "spread"
++    membership["groups"] = dict(promo_fixture.group(n + 1, ["alpha"], account="default") for n in range(count))
++    return membership
++
++
++class DeliveryTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.tmp.cleanup)
++        self.env = {"OPENCLAW_STATE_DIR": self.tmp.name}
++        self.membership = fixture()
++        self.switches = {"alpha": True, "beta": True}
++        self.start = delivery.start_at(self.membership["promos"]["alpha"], "primary", DAY)
++        self.clock = Clock(self.start)
++        self.store = delivery.Store(self.env, now=self.clock.now, sleep=self.clock.sleep)
++
++    def proposal(self, membership=None, entry="primary", day=DAY):
++        return delivery.make_plan("alpha", entry, day, membership or self.membership, self.switches)
++
++    def test_preview_does_not_create_store_and_matches_persisted_plan(self):
++        proposal = self.proposal()
++        preview = self.store.report(proposal)
++        self.assertFalse(self.store.path.exists())
++        self.store.plan(proposal)
++        self.assertEqual(preview, self.store.report(proposal))
++        self.assertEqual(preview["pendingCount"], 30)
++        self.assertFalse(preview["insufficientCapacity"])
++
++    def test_window_scales_with_competing_work_on_same_line_only(self):
++        base = self.proposal()["windowSeconds"]
++        shared = copy.deepcopy(self.membership)
++        shared["groups"].update(dict(promo_fixture.group(n + 100, ["beta"], account="default") for n in range(40)))
++        self.assertGreater(self.proposal(shared)["windowSeconds"], base)
++        for group in shared["groups"].values():
++            if "beta" in group["promos"]:
++                group["account"] = "ads"
++        self.assertEqual(self.proposal(shared)["windowSeconds"], base)
++        self.assertGreaterEqual(base, 3600)
++
++    def test_shuffle_gaps_and_breaks_are_durable_and_change_per_occurrence(self):
++        plan = self.store.plan(self.proposal())
++        order = [row["jid"] for row in plan["items"]]
++        self.assertNotEqual(order, sorted(order))
++        self.assertNotEqual(order, [row["jid"] for row in self.proposal(day=DAY + dt.timedelta(days=1))["items"]])
++        self.assertTrue(all(20 <= row["gap"] <= 60 for row in plan["items"]))
++        pauses = [row["pause"] for row in plan["items"] if row["pause"]]
++        self.assertTrue(pauses)
++        self.assertTrue(all(180 <= pause <= 480 for pause in pauses))
++        changed = fixture(1)
++        restarted = delivery.Store(self.env, now=self.clock.now, sleep=self.clock.sleep)
++        self.assertEqual(restarted.plan(self.proposal(changed)), plan)
++
++    def test_shared_line_cooldown_applies_to_standard_campaign_and_survives_restart(self):
++        plan = self.store.plan(self.proposal())
++        row = plan["items"][0]
++        self.clock.value = row["planned"]
++        with self.store.turn("default", enforce=True) as paced:
++            attempt = self.store.begin_attempt(plan, row["jid"], "default", paced=paced, gap=row["gap"], pause=0)
++            self.store.complete_attempt(attempt, "confirmed")
++        restarted = delivery.Store(self.env, now=self.clock.now, sleep=self.clock.sleep)
++        before = self.clock.now()
++        with restarted.turn("default") as paced:
++            self.assertTrue(paced)
++            self.assertGreaterEqual(self.clock.now() - before, row["gap"])
++        self.assertNotIn(row["jid"], [row["jid"] for row in restarted.pending(plan)])
++
++    def test_interrupted_attempt_is_uncertain_and_not_resubmitted(self):
++        plan = self.store.plan(self.proposal())
++        row = plan["items"][0]
++        self.store.begin_attempt(plan, row["jid"], "default", paced=True, gap=30, pause=0)
++        self.assertIsNone(self.store.begin_attempt(plan, row["jid"], "default", paced=True))
++        self.assertEqual(self.store.report(plan)["uncertainCount"], 1)
++        self.assertEqual(len(self.store.pending(plan)), 29)
++
++    def test_known_failure_can_retry_inside_window_but_queued_send_cannot(self):
++        plan = self.store.plan(self.proposal())
++        row = plan["items"][0]
++        attempt = self.store.begin_attempt(plan, row["jid"], "default", paced=True)
++        self.store.complete_attempt(attempt, "failed")
++        self.assertIn(row["jid"], [item["jid"] for item in self.store.pending(plan)])
++        retry = self.store.begin_attempt(plan, row["jid"], "default", paced=True)
++        self.assertIsNotNone(retry)
++        self.store.complete_attempt(retry, "queued")
++        self.assertIsNone(self.store.begin_attempt(plan, row["jid"], "default", paced=True))
++
++    def test_expiry_never_waits_or_accelerates_and_reports_deferrals(self):
++        plan = self.store.plan(self.proposal())
++        deadline = self.start + plan["windowSeconds"]
++        self.clock.value = deadline
++        with self.store.turn("default", enforce=True, deadline=deadline) as paced:
++            self.assertIsNone(paced)
++        self.store.finish_pending(plan["occurrence"])
++        self.assertFalse(self.clock.sleeps)
++        self.assertEqual(self.store.report(plan)["deferredCount"], 30)
++
++    def test_cooldown_contention_flags_insufficient_capacity(self):
++        plan = self.store.plan(self.proposal())
++        with self.store.db() as db:
++            db.execute("UPDATE lines SET next_at=?", (self.start + plan["windowSeconds"] + 300,))
++        self.assertTrue(self.store.report(plan)["insufficientCapacity"])
++
++    def test_midnight_and_multiple_entries_keep_separate_occurrences(self):
++        doc = self.membership["promos"]["alpha"]
++        doc["scheduleEntries"] = {
++            "late": {"cron": "55 23 * * *", "timezone": "Africa/Harare"},
++            "early": {"cron": "5 0 * * *", "timezone": "Africa/Harare"}}
++        late = self.store.plan(self.proposal(entry="late"))
++        early = self.store.plan(self.proposal(entry="early", day=DAY + dt.timedelta(days=1)))
++        self.assertNotEqual(late["occurrence"], early["occurrence"])
++        self.assertGreater(dt.datetime.fromisoformat(late["endAt"].replace("Z", "+00:00")).date(), DAY)
++        self.assertEqual(late["day"], str(DAY))
++
++    def test_timezone_uses_native_weekday_for_group_cadence(self):
++        membership = fixture(1)
++        doc = membership["promos"]["alpha"]
++        doc["schedule"] = promo_fixture.schedule("23:05", timezone="America/New_York")
++        group = next(iter(membership["groups"].values()))
++        group["weekly"] = {"alpha": [4]}  # Friday there; Saturday in Harare.
++        plan = self.proposal(membership)
++        self.assertEqual(len(plan["items"]), 1)
++        self.assertEqual(plan["day"], str(DAY))
++
++    def test_locks_are_shared_between_runners_but_other_lines_are_independent(self):
++        entered, release, second = threading.Event(), threading.Event(), threading.Event()
++        store = delivery.Store(self.env)
++        def first():
++            with store.turn("default"):
++                entered.set()
++                release.wait(3)
++        def contender():
++            with delivery.Store(self.env).turn("default"):
++                second.set()
++        one = threading.Thread(target=first)
++        two = threading.Thread(target=contender)
++        one.start()
++        self.assertTrue(entered.wait(2))
++        two.start()
++        try:
++            with store.turn("ads"):
++                self.assertFalse(second.is_set())
++        finally:
++            release.set()
++            one.join(3)
++            two.join(3)
++        self.assertTrue(second.is_set())
++
++    def test_real_broadcast_uses_window_and_retries_do_not_duplicate(self):
++        import group_roster
++        config = fixture(5)
++        groups = config["groups"]
++        for group in groups.values():
++            group.update(postingAccounts=["default"], memberAccounts=["default"], canPost=True, postingAccount="default")
++        source = {"mode": "firestore", "source": "firestore", "enabled": True,
++                  "membership": config, "savedMembership": config, "switches": self.switches,
++                  "doc": {"groups": list(groups)}, "rosterEnv": self.env}
++        sent = []
++        def send(jid, *args, **kwargs):
++            sent.append((jid, self.clock.now()))
++            return True, '{"messageId":"m"}'
++        arguments = dict(text="Test", image=[], text_only=True, state_file=str(Path(self.tmp.name) / "state.json"),
++                         promo_name="alpha-promo", run_day=DAY, caps=None, argv=[], cron_timeout=60,
++                         account_status=lambda accounts: {a: True for a in accounts}, resolve_config=lambda *a: source,
++                         delivery_source=source, delivery_store=self.store, delivery_eligible=lambda *a: True,
++                         sleep=self.clock.sleep)
++        with patch.object(pb, "send_ad", side_effect=send), patch.object(group_roster, "resolve", return_value=(config, {})), \
++             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
++            self.assertEqual(pb.broadcast(**arguments), 0)
++            self.assertEqual(pb.broadcast(**arguments), 0)
++        self.assertEqual(len(sent), 5)
++        self.assertGreater(sent[-1][1] - sent[0][1], 1800)
++        self.assertTrue(all(b[1] - a[1] >= 20 for a, b in zip(sent, sent[1:])))
++        with self.store.db(write=False) as db:
++            self.assertEqual(db.execute("SELECT COUNT(*) FROM attempts WHERE outcome='confirmed'").fetchone()[0], 5)
++
++    def run_with_live_checks(self, send, *, fresh=None, connected=True):
++        import group_roster
++        config = fixture(5)
++        for group in config["groups"].values():
++            group.update(postingAccounts=["default"], memberAccounts=["default"], canPost=True, postingAccount="default")
++        source = {"mode": "firestore", "source": "firestore", "enabled": True,
++                  "membership": config, "savedMembership": config, "switches": self.switches,
++                  "doc": {"groups": list(config["groups"])}, "rosterEnv": self.env}
++        loaded = fresh or (lambda **kwargs: {"membership": copy.deepcopy(config), "enabled": self.switches})
++        with patch.object(pb, "send_ad", side_effect=send), patch.object(group_roster, "resolve", return_value=(config, {})), \
++             patch.object(pb.operator_config, "load", side_effect=loaded) as reads, \
++             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
++            result = pb.broadcast(text="Test", image=[], text_only=True, state_file=str(Path(self.tmp.name) / "live-state.json"),
++                         promo_name="alpha-promo", run_day=DAY, caps=None, argv=[], cron_timeout=60,
++                         account_status=lambda accounts: {a: connected for a in accounts}, resolve_config=lambda *a: source,
++                         delivery_source=source, delivery_store=self.store, sleep=self.clock.sleep)
++        return result, reads
++
++    def test_live_group_pause_is_rechecked_before_each_dispatch(self):
++        fresh = fixture(5)
++        sent = []
++        def send(jid, *args, **kwargs):
++            sent.append(jid)
++            for group in fresh["groups"].values():
++                group["paused_promos"] = ["alpha"]
++            return True, '{"messageId":"m"}'
++        result, reads = self.run_with_live_checks(send, fresh=lambda **kwargs: {"membership": fresh, "enabled": self.switches})
++        self.assertEqual(result, 0)
++        self.assertEqual(len(sent), 1)
++        self.assertTrue(all(call.kwargs["allow_snapshot"] is False and len(call.kwargs["group_ids"]) == 1 for call in reads.call_args_list))
++        self.assertEqual(self.store.report(self.proposal())["deferredCount"], 4)
++
++    def test_offline_line_has_no_catch_up(self):
++        sent = []
++        self.run_with_live_checks(lambda *a, **k: sent.append(a), connected=False)
++        self.assertFalse(sent)
++        self.assertFalse(self.clock.sleeps)
++        self.assertEqual(self.store.report(self.proposal())["deferredCount"], 5)
++
++    def test_expiry_during_live_validation_never_submits(self):
++        sent = []
++        def delayed_read(**kwargs):
++            self.clock.value += 3600
++            return {"membership": fixture(5), "enabled": self.switches}
++        self.run_with_live_checks(lambda *a, **k: sent.append(a), fresh=delayed_read)
++        self.assertFalse(sent)
++        self.assertEqual(self.store.report(self.proposal())["deferredCount"], 5)
++
++    def test_restart_resumes_untouched_targets_without_repeating_uncertain_send(self):
++        sent = []
++        def crash(jid, *args, **kwargs):
++            sent.append(jid)
++            raise RuntimeError("process interrupted after submission")
++        with self.assertRaises(RuntimeError):
++            self.run_with_live_checks(crash)
++        self.run_with_live_checks(lambda jid, *a, **k: (sent.append(jid) or (True, '{"messageId":"m"}')))
++        self.assertEqual(len(sent), 5)
++        self.assertEqual(len(set(sent)), 5)
++        self.assertEqual(self.store.report(self.proposal())["uncertainCount"], 1)
++
++    def test_mode_change_carries_timeout_and_waits_for_scheduler_ack(self):
++        import operator_config
++        import operator_writer
++        membership = fixture(100)
++        membership["promos"]["alpha"]["deliveryMode"] = "standard"
++        raw = {name: [(key, operator_config.encode_fields(value)) for key, value in docs]
++               for name, docs in promo_fixture.documents(membership, self.switches).items()}
++        fields, before, _, _ = operator_writer.prepare(raw, "campaigns", "alpha", {"deliveryMode": "spread"})
++        self.assertEqual(fields["scheduleStatus"], "pending")
++        self.assertGreater(fields["timeoutSeconds"], before["timeoutSeconds"])
++        with self.assertRaises(operator_writer.WriteRefused):
++            operator_writer.prepare(raw, "campaigns", "alpha", {"deliveryMode": "sometimes"})
++
++    def test_disabling_trial_keeps_an_existing_occurrence_visible(self):
++        self.store.plan(self.proposal())
++        self.membership["promos"]["alpha"]["deliveryMode"] = "standard"
++        projection = delivery.read_fields("alpha", "primary", DAY, self.membership, self.switches, self.env)
++        self.assertEqual(projection["deliveryMode"], "standard")
++        self.assertEqual(projection["delivery"]["occurrence"], delivery.occurrence_id("alpha", "primary", DAY))
++
++    def test_expired_unfinished_plans_do_not_create_a_future_backlog(self):
++        yesterday = self.store.plan(self.proposal(day=DAY - dt.timedelta(days=1)))
++        # Simulate a killed process: its untouched targets still say pending.
++        self.assertTrue(self.store.pending(yesterday))
++        today = self.store.plan(self.proposal())
++        self.assertFalse(self.store.report(today)["insufficientCapacity"])
++        comparison = self.store.comparison(self.start - 86400, self.start)
++        self.assertEqual(comparison["deferredCount"], 30)
++
++    def test_timing_report_compares_a_full_synthetic_schedule_cycle(self):
++        for offset in range(-7, 0):
++            day = DAY + dt.timedelta(days=offset)
++            plan = {"mode": "standard", "campaign": "alpha", "entryId": "primary", "day": str(day),
++                    "occurrence": delivery.occurrence_id("alpha", "primary", day)}
++            for index, jid in enumerate(self.membership["groups"]):
++                self.clock.value = self.start + offset * 86400 + index * 40
++                attempt = self.store.begin_attempt(plan, jid, "default", paced=False)
++                self.store.complete_attempt(attempt, "confirmed")
++        for offset in range(7):
++            day = DAY + dt.timedelta(days=offset)
++            plan = self.store.plan(self.proposal(day=day))
++            for item in plan["items"]:
++                self.clock.value = item["planned"]
++                attempt = self.store.begin_attempt(plan, item["jid"], item["line"], paced=True,
++                                                   planned=item["planned"], gap=item["gap"], pause=item["pause"])
++                self.store.complete_attempt(attempt, "confirmed")
++        report = self.store.comparison(self.start, self.start + 7 * 86400)
++        self.assertEqual(report["rows"][0]["confirmed"], 210)
++        self.assertGreater(report["rows"][0]["deliverySpreadSeconds"], 6 * 86400)
++        self.assertEqual(report["deferredCount"], 0)
++        baseline = self.store.comparison(self.start - 7 * 86400, self.start)
++        self.assertEqual(baseline["rows"][0]["confirmed"], 210)
++        self.assertGreater(report["rows"][0]["meanOccurrenceSpreadSeconds"], baseline["rows"][0]["meanOccurrenceSpreadSeconds"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/deploy/test_console_read.py b/deploy/test_console_read.py
+index 1121096..1dc6fff 100644
+--- a/deploy/test_console_read.py
++++ b/deploy/test_console_read.py
+@@ -53,7 +53,7 @@ PREVIEW_KEYS = {
+ }
+ CAMPAIGN_KEYS = {
+     "slug", "name", "cron", "hour", "minute", "timezone",
+-    "failureAlertTo", "timeoutSeconds", "captions", "tracking", "trackClicks",
++    "failureAlertTo", "timeoutSeconds", "captions", "tracking", "trackClicks", "deliveryMode",
+     "images", "assets", "targetCount", "weeklyCount", "accounts", "source",
+     "error", "enabled", "storeEnabled", "cronEnabled", "scheduleMinutes", "scheduleEdit",
+     "jobName", "scheduleStatus", "scheduleEntries",
+diff --git a/workspace/bin/campaign-delivery-report b/workspace/bin/campaign-delivery-report
+new file mode 100755
+index 0000000..b62432e
+--- /dev/null
++++ b/workspace/bin/campaign-delivery-report
+@@ -0,0 +1,30 @@
++#!/usr/bin/env python3
++"""Read-only baseline/trial timing report; ISO timestamps must include a zone."""
++import argparse
++import datetime
++import json
++from pathlib import Path
++import sys
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
++import campaign_delivery
++
++
++def timestamp(value):
++    try:
++        at = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
++        if at.tzinfo is None:
++            raise ValueError()
++        return at.timestamp()
++    except ValueError:
++        raise argparse.ArgumentTypeError("Use an ISO timestamp with an explicit timezone.")
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--from", dest="since", type=timestamp, required=True)
++    parser.add_argument("--to", dest="until", type=timestamp, required=True)
++    args = parser.parse_args()
++    if args.until <= args.since:
++        parser.error("--to must be later than --from")
++    print(json.dumps(campaign_delivery.Store().comparison(args.since, args.until), indent=2))
+diff --git a/workspace/bin/console-read b/workspace/bin/console-read
+index a2a4a1c..d047ac7 100755
+--- a/workspace/bin/console-read
++++ b/workspace/bin/console-read
+@@ -353,7 +353,7 @@ def asset_entries(slug):
+             for entry in asset_catalogue()["campaigns"].get(slug, [])]
+ 
+ 
+-def campaign_records(day, only_slug=None, include_assets=True):
++def campaign_records(day, only_slug=None, include_assets=True, delivery_env=None):
+     """Every campaign, from the store. There is no second kind any more: the ten
+     that kept their copy in a post script and their schedule in a committed
+     manifest are data-defined like the rest, so a record is built once, from one
+@@ -369,6 +369,20 @@ def campaign_records(day, only_slug=None, include_assets=True):
+         doc = {**(m.get("promos") or {}).get(row["slug"], {}), "enabled": row["storeEnabled"]}
+         row["assets"] = asset_entries(row["slug"]) if include_assets else []
+         row.update(console_schedule.read_fields(doc, day, row["slug"]))
++        import campaign_delivery
++        workload = resolved()
++        if _CAMPAIGN_SCOPE and doc.get("deliveryMode") == "spread":
++            workload = promo_config.resolve(None)
++        for entry in row.get("scheduleEntries", []):
++            if entry.get("occursOnDate", True):
++                entry.update(campaign_delivery.read_fields(row["slug"], entry["entryId"], day,
++                             workload["membership"], workload["switches"], delivery_env))
++        shown = next((entry for entry in row.get("scheduleEntries", []) if entry.get("delivery")), None)
++        if shown:
++            row["delivery"] = shown["delivery"]
++        elif row.get("scheduleMinutes") is not None:
++            row.update(campaign_delivery.read_fields(row["slug"], "primary", day,
++                       workload["membership"], workload["switches"], delivery_env))
+     records.sort(key=lambda row: (row["hour"] if row["hour"] is not None else 99, row["minute"] or 0))
+     return records
+ 
+@@ -576,6 +590,7 @@ def write_capabilities():
+         "fields": dict((collection, list(names))
+                        for collection, names in operator_writer.EDITABLE.items()),
+         "delete": list(operator_writer.DELETABLE),
++        "spreadDelivery": {"version": 1, "edit": True},
+         "campaignDeletion": __import__("campaign_deletion").capability(),
+         "scheduleEditing": {"edit": os.path.isfile(str(Path(__file__).with_name("console-schedule"))),
+                             "entries": os.path.isfile(str(Path(__file__).with_name("run-schedule-entry"))),
+diff --git a/workspace/lib/campaign_delivery.py b/workspace/lib/campaign_delivery.py
+new file mode 100644
+index 0000000..bceb4c4
+--- /dev/null
++++ b/workspace/lib/campaign_delivery.py
+@@ -0,0 +1,432 @@
++"""Durable occurrence plans and cross-process campaign pacing on each WA line.
++
++Only the runner writes this private SQLite store. Display reads never create it.
++Line locks cover dispatch, not sleeps or network reads used to choose a target.
++An interrupted dispatch is uncertain and is never automatically submitted twice.
++"""
++from contextlib import contextmanager, closing
++import datetime as dt
++import fcntl
++import hashlib
++import json
++import math
++import os
++from pathlib import Path
++import random
++import sqlite3
++import time
++from zoneinfo import ZoneInfo
++
++VERSION = 1
++MODES = ("standard", "spread")
++DISPLAY_ZONE = "Africa/Harare"
++SEND_SECONDS = 12
++SCHEMA = """
++CREATE TABLE IF NOT EXISTS plans (
++ occurrence TEXT PRIMARY KEY, campaign TEXT NOT NULL, entry_id TEXT NOT NULL,
++ day TEXT NOT NULL, body TEXT NOT NULL);
++CREATE TABLE IF NOT EXISTS targets (
++ occurrence TEXT NOT NULL, jid TEXT NOT NULL, position INTEGER NOT NULL,
++ line TEXT NOT NULL, planned REAL NOT NULL, gap REAL NOT NULL, pause REAL NOT NULL,
++ status TEXT NOT NULL DEFAULT 'pending', actual REAL, finished REAL,
++ PRIMARY KEY(occurrence,jid));
++CREATE TABLE IF NOT EXISTS lines (
++ line TEXT PRIMARY KEY, next_at REAL NOT NULL DEFAULT 0,
++ active_until REAL NOT NULL DEFAULT 0, remaining INTEGER NOT NULL DEFAULT 0,
++ pause REAL NOT NULL DEFAULT 0);
++CREATE TABLE IF NOT EXISTS attempts (
++ id INTEGER PRIMARY KEY, occurrence TEXT NOT NULL, campaign TEXT NOT NULL,
++ entry_id TEXT NOT NULL, day TEXT NOT NULL, jid TEXT NOT NULL, line TEXT NOT NULL,
++ mode TEXT NOT NULL, paced INTEGER NOT NULL, planned REAL, actual REAL NOT NULL, finished REAL,
++ outcome TEXT NOT NULL);
++CREATE INDEX IF NOT EXISTS attempts_occurrence ON attempts(occurrence);
++"""
++
++
++def stamp(seconds):
++    return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat().replace("+00:00", "Z")
++
++
++def mode(doc):
++    value = doc.get("deliveryMode", "standard")
++    if value not in MODES:
++        raise ValueError("deliveryMode must be standard or spread")
++    return value
++
++
++def worst_seconds(count):
++    return 0 if count <= 0 else 900 + max(0, count - 1) * 60 + count * SEND_SECONDS
++
++
++def window_seconds(count):
++    return max(3600, 2 * worst_seconds(count))
++
++
++def occurrence_id(slug, entry_id, day):
++    return "%s:%s:%s" % (slug, entry_id, day)
++
++
++def _entries(doc):
++    import console_schedule_entries
++    return console_schedule_entries.entries(doc)
++
++
++def start_at(doc, entry_id, day):
++    """Use the same displayed occurrence date as run-schedule-entry, including DST."""
++    import console_schedule
++    entry = _entries(doc).get(entry_id)
++    if not entry or entry.get("deleted"):
++        return None
++    minute = console_schedule.occurrence(entry, day)
++    if minute is None:
++        return None
++    return dt.datetime.combine(day, dt.time(), ZoneInfo(DISPLAY_ZONE)).timestamp() + minute * 60
++
++
++def targets_for(membership, slug, day):
++    import promo_membership
++    from promo_broadcast import _parse_weekday
++    daily, weekly = promo_membership.groups_for_promo(membership, slug)
++    groups = membership.get("groups") or {}
++    return {jid: (groups[jid].get("postingAccount") or groups[jid].get("account") or "default")
++            for jid in dict.fromkeys(list(daily) + list(weekly))
++            if jid in groups and (jid not in weekly or day.weekday() in {_parse_weekday(token) for token in weekly[jid]})}
++
++
++def trial_lines(membership, switches):
++    """Include alternate posting accounts so failover cannot bypass pacing."""
++    active = {slug for slug, doc in (membership.get("promos") or {}).items()
++              if doc.get("deliveryMode") == "spread" and switches.get(slug) and not doc.get("deleted")}
++    result = set()
++    for group in (membership.get("groups") or {}).values():
++        if active.intersection(group.get("promos") or []):
++            result.update(group.get("postingAccounts") or [group.get("account") or "default"])
++    return result
++
++
++def target_day(doc, entry_id, day):
++    at = start_at(doc, entry_id, day)
++    entry = _entries(doc).get(entry_id)
++    return dt.datetime.fromtimestamp(at, ZoneInfo(entry["timezone"])).date() if at is not None else day
++
++
++def forecast(slug, entry_id, day, membership, switches):
++    """Pure preview/runtime policy. Include competing occurrences on shared lines.
++
++    Competition is measured against nominal windows, rather than recursively
++    extending overlapping recurring windows forever on an overloaded line.
++    Runtime arbitration remains authoritative when config/routing changes.
++    """
++    docs = membership.get("promos") or {}
++    doc = docs.get(slug, {})
++    start = start_at(doc, entry_id, day)
++    if start is None:
++        return None
++    targets = targets_for(membership, slug, target_day(doc, entry_id, day))
++    own_counts = {line: list(targets.values()).count(line) for line in set(targets.values())}
++    base = window_seconds(len(targets))
++    counts = dict(own_counts)
++    # Enough neighboring dates for any nominal window to cross midnight.
++    maximum = max([base] + [window_seconds(len(targets_for(membership, key, day)))
++                           for key in docs])
++    radius = math.ceil(maximum / 86400)
++    for other_slug, other_doc in docs.items():
++        if other_doc.get("deleted") or not switches.get(other_slug):
++            continue
++        for offset in range(-radius, radius + 1):
++            other_day = day + dt.timedelta(days=offset)
++            for other_entry, entry in _entries(other_doc).items():
++                if (other_slug, other_entry, other_day) == (slug, entry_id, day):
++                    continue
++                if entry.get("paused") or entry.get("deleted") or str(other_day) in entry.get("skipDates", []):
++                    continue
++                at = start_at(other_doc, other_entry, other_day)
++                if at is None:
++                    continue
++                other_targets = targets_for(membership, other_slug, target_day(other_doc, other_entry, other_day))
++                duration = window_seconds(len(other_targets)) if mode(other_doc) == "spread" else worst_seconds(len(other_targets))
++                if at < start + base and start < at + duration:
++                    for line in counts:
++                        counts[line] += sum(value == line for value in other_targets.values())
++    seconds = max([base] + [window_seconds(count) for count in counts.values()])
++    return {"mode": "spread", "occurrence": occurrence_id(slug, entry_id, day),
++            "startAt": stamp(start), "endAt": stamp(start + seconds),
++            "windowSeconds": seconds, "lineWorkload": counts, "targets": targets}
++
++
++def make_plan(slug, entry_id, day, membership, switches, targets=None):
++    preview = forecast(slug, entry_id, day, membership, switches)
++    if preview is None:
++        raise ValueError("Spread delivery requires a scheduled occurrence")
++    targets = preview.pop("targets") if targets is None else targets
++    preview.pop("targets", None)
++    start = dt.datetime.fromisoformat(preview["startAt"].replace("Z", "+00:00")).timestamp()
++    duration = preview["windowSeconds"]
++    rng = random.Random(hashlib.sha256(preview["occurrence"].encode()).digest())
++    items = []
++    for line in sorted(set(targets.values())):
++        jids = sorted(jid for jid, account in targets.items() if account == line)
++        rng.shuffle(jids)
++        remaining = rng.randint(8, 15)
++        elapsed, rows = 0, []
++        for jid in jids:
++            gap = rng.uniform(20, 60)
++            remaining -= 1
++            pause = rng.uniform(180, 480) if remaining == 0 else 0
++            if not remaining:
++                remaining = rng.randint(8, 15)
++            rows.append({"jid": jid, "line": line, "offset": elapsed, "gap": gap, "pause": pause})
++            elapsed += SEND_SECONDS + gap + pause
++        used = rows[-1]["offset"] + SEND_SECONDS if rows else 0
++        slack = max(0, duration - used)
++        weights = [rng.uniform(0.5, 1.5) for _ in range(len(rows) + 1)]
++        total, cumulative = sum(weights), 0
++        for index, row in enumerate(rows):
++            cumulative += weights[index]
++            row["planned"] = start + row.pop("offset") + slack * cumulative / total
++            items.append(row)
++    items.sort(key=lambda row: (row["planned"], row["jid"]))
++    return {**preview, "campaign": slug, "entryId": entry_id, "day": str(day), "items": items}
++
++
++def timeout_seconds(slug, membership, switches, day=None):
++    """Reconciler and audited mode changes use the same workload allowance."""
++    import promo_broadcast
++    doc = membership["promos"][slug]
++    import promo_membership
++    daily, weekly = promo_membership.groups_for_promo(membership, slug)
++    count = len(daily) + len(weekly)
++    ordinary = promo_broadcast.run_timeout_seconds(count)
++    if mode(doc) != "spread":
++        return ordinary
++    day = day or dt.datetime.now(ZoneInfo(DISPLAY_ZONE)).date()
++    windows = [forecast(slug, key, day + dt.timedelta(days=offset), membership, switches)
++               for key in _entries(doc) for offset in range(8)]
++    return max([ordinary] + [window["windowSeconds"] + 120 for window in windows if window])
++
++
++class Store:
++    def __init__(self, env=None, *, now=None, sleep=None):
++        import operator_config
++        scope = hashlib.sha256(operator_config.root_label(env).encode()).hexdigest()[:16]
++        self.root = (Path(operator_config.state_dir(env)) / "runtime" / "campaign-delivery" / scope).absolute()
++        self.path = self.root / "delivery.sqlite"
++        self.now = now or time.time
++        self.sleep = sleep or time.sleep
++
++    @contextmanager
++    def db(self, write=True):
++        if write:
++            self.root.mkdir(parents=True, exist_ok=True)
++            connection = sqlite3.connect(self.path, timeout=30)
++        else:
++            connection = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=1)
++        connection.row_factory = sqlite3.Row
++        with closing(connection) as db:
++            if write:
++                db.executescript(SCHEMA)
++            with db:
++                yield db
++
++    def plan(self, proposal):
++        with self.db() as db:
++            db.execute("BEGIN IMMEDIATE")
++            row = db.execute("SELECT body FROM plans WHERE occurrence=?", (proposal["occurrence"],)).fetchone()
++            if row:
++                return json.loads(row[0])
++            db.execute("INSERT INTO plans VALUES(?,?,?,?,?)", (proposal["occurrence"], proposal["campaign"],
++                       proposal["entryId"], proposal["day"], json.dumps(proposal)))
++            for position, item in enumerate(proposal["items"]):
++                db.execute("INSERT INTO targets(occurrence,jid,position,line,planned,gap,pause) VALUES(?,?,?,?,?,?,?)",
++                           (proposal["occurrence"], item["jid"], position, item["line"], item["planned"], item["gap"], item["pause"]))
++            until = dt.datetime.fromisoformat(proposal["endAt"].replace("Z", "+00:00")).timestamp()
++            for line in {row["line"] for row in proposal["items"]}:
++                db.execute("INSERT INTO lines(line,active_until) VALUES(?,?) ON CONFLICT(line) DO UPDATE SET active_until=MAX(active_until,excluded.active_until)", (line, until))
++            return proposal
++
++    def saved(self, occurrence):
++        if not self.path.exists():
++            return None
++        with self.db(write=False) as db:
++            row = db.execute("SELECT body FROM plans WHERE occurrence=?", (occurrence,)).fetchone()
++            return json.loads(row[0]) if row else None
++
++    def ready_times(self):
++        if not self.path.exists():
++            return {}
++        with self.db(write=False) as db:
++            return {row["line"]: row["next_at"] for row in db.execute("SELECT line,next_at FROM lines")}
++
++    def pending(self, plan):
++        with self.db() as db:
++            return [dict(row) for row in db.execute("SELECT * FROM targets WHERE occurrence=? AND status IN ('pending','failed','skipped') ORDER BY planned,position", (plan["occurrence"],))]
++
++    def finish_target(self, occurrence, jid, status):
++        with self.db() as db:
++            db.execute("UPDATE targets SET status=?,finished=? WHERE occurrence=? AND jid=? AND status='pending'", (status, self.now(), occurrence, jid))
++
++    def finish_pending(self, occurrence, status="deferred"):
++        with self.db() as db:
++            db.execute("UPDATE targets SET status=?,finished=? WHERE occurrence=? AND status='pending'", (status, self.now(), occurrence))
++
++    def wait_until(self, at, deadline=None):
++        while self.now() < at:
++            if deadline is not None and self.now() >= deadline:
++                return False
++            self.sleep(min(30, at - self.now(), max(0, deadline - self.now()) if deadline is not None else 30))
++        return deadline is None or self.now() < deadline
++
++    @contextmanager
++    def turn(self, line, *, enforce=False, deadline=None, planned=0):
++        """Serialize only one line; never hold SQLite transactions during I/O."""
++        if not self.wait_until(planned, deadline):
++            yield None
++            return
++        self.root.mkdir(parents=True, exist_ok=True)
++        name = hashlib.sha256(line.encode()).hexdigest()
++        with (self.root / (name + ".lock")).open("a") as lock:
++            while True:
++                if deadline is not None and self.now() >= deadline:
++                    yield None
++                    return
++                try:
++                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
++                except BlockingIOError:
++                    self.sleep(1)
++                    continue
++                with self.db() as db:
++                    row = db.execute("SELECT * FROM lines WHERE line=?", (line,)).fetchone()
++                paced = enforce or bool(row and (row["active_until"] > self.now() or (row["active_until"] > 0 and row["next_at"] > self.now())))
++                next_at = row["next_at"] if paced and row else 0
++                if next_at <= self.now():
++                    break
++                fcntl.flock(lock, fcntl.LOCK_UN)
++                if not self.wait_until(next_at, deadline):
++                    yield None
++                    return
++            try:
++                yield paced
++            finally:
++                fcntl.flock(lock, fcntl.LOCK_UN)
++
++    def begin_attempt(self, plan, jid, line, *, paced, planned=None, gap=None, pause=None):
++        """Reserve spacing BEFORE dispatch, so a crash cannot erase a cooldown."""
++        now = self.now()
++        with self.db() as db:
++            db.execute("BEGIN IMMEDIATE")
++            if plan.get("mode") == "spread":
++                changed = db.execute("UPDATE targets SET status='uncertain',actual=?,line=? WHERE occurrence=? AND jid=? AND status IN ('pending','failed','skipped')", (now, line, plan["occurrence"], jid)).rowcount
++                if not changed:
++                    return None
++            rng = random.SystemRandom()
++            row = db.execute("SELECT * FROM lines WHERE line=?", (line,)).fetchone()
++            remaining = row["remaining"] if row else 0
++            remaining = remaining or rng.randint(8, 15)
++            remaining -= 1
++            # Planned gaps and pauses are persisted; the line-wide counter also
++            # counts other campaigns that interleave with this occurrence.
++            gap = gap if gap is not None else rng.uniform(20, 60)
++            pause = pause or 0
++            if paced and remaining == 0:
++                pause = max(pause, rng.uniform(180, 480))
++            pause = pause if paced else 0
++            delay = gap + pause
++            db.execute("INSERT INTO lines(line,next_at,remaining,pause) VALUES(?,?,?,?) ON CONFLICT(line) DO UPDATE SET next_at=excluded.next_at,remaining=excluded.remaining,pause=excluded.pause", (line, now + SEND_SECONDS + delay, remaining, delay))
++            return db.execute("INSERT INTO attempts(occurrence,campaign,entry_id,day,jid,line,mode,paced,planned,actual,outcome) VALUES(?,?,?,?,?,?,?,?,?,?,?)", (plan["occurrence"], plan["campaign"], plan["entryId"], plan["day"], jid, line, plan.get("mode", "standard"), int(paced), planned, now, "uncertain")).lastrowid
++
++    def complete_attempt(self, attempt, outcome):
++        now = self.now()
++        with self.db() as db:
++            row = db.execute("SELECT * FROM attempts WHERE id=?", (attempt,)).fetchone()
++            db.execute("UPDATE attempts SET outcome=?,finished=? WHERE id=?", (outcome, now, attempt))
++            db.execute("UPDATE targets SET status=?,finished=? WHERE occurrence=? AND jid=?", (outcome, now, row["occurrence"], row["jid"]))
++            db.execute("UPDATE lines SET next_at=MAX(next_at,?+pause) WHERE line=?", (now, row["line"]))
++
++    def report(self, proposal):
++        """Read-only projection shared by both legacy and indexed display APIs."""
++        plan, rows, competing, line_ready = proposal, None, [], {}
++        if self.path.exists():
++            with self.db(write=False) as db:
++                line_ready = {row["line"]: row["next_at"] for row in db.execute("SELECT line,next_at FROM lines")}
++                competing = [dict(row) for row in db.execute("SELECT targets.*,plans.body AS plan_body FROM targets JOIN plans USING(occurrence) WHERE targets.occurrence != ? AND status='pending'", (proposal["occurrence"],))
++                             if dt.datetime.fromisoformat(json.loads(row["plan_body"])["endAt"].replace("Z", "+00:00")).timestamp() > self.now()]
++                saved = db.execute("SELECT body FROM plans WHERE occurrence=?", (proposal["occurrence"],)).fetchone()
++                if saved:
++                    plan = json.loads(saved[0])
++                    rows = [dict(row) for row in db.execute("SELECT * FROM targets WHERE occurrence=?", (plan["occurrence"],))]
++        rows = rows if rows is not None else [dict(row, status="pending") for row in plan["items"]]
++        deadline = dt.datetime.fromisoformat(plan["endAt"].replace("Z", "+00:00")).timestamp()
++        pending = sum(row["status"] == "pending" and self.now() < deadline for row in rows)
++        deferred = sum(row["status"] == "deferred" or (row["status"] == "pending" and self.now() >= deadline) for row in rows)
++        finish = {}
++        for line in {row["line"] for row in rows}:
++            ready = max(self.now(), line_ready.get(line, 0))
++            last = 0
++            queue = sorted([row for row in (rows if self.now() < deadline else []) + competing if row["line"] == line and row["status"] == "pending"], key=lambda row: row["planned"])
++            for row in queue:
++                actual = max(ready, row["planned"])
++                ready = actual + SEND_SECONDS + row["gap"] + row["pause"]
++                if row in rows:
++                    last = max(last, actual + SEND_SECONDS)
++            completed = [row.get("finished") or row["planned"] + SEND_SECONDS for row in rows if row["line"] == line and (row["status"] != "pending" or self.now() >= deadline)]
++            finish[line] = stamp(max([last] + completed))
++        return {key: plan[key] for key in ("mode", "occurrence", "startAt", "endAt", "windowSeconds", "lineWorkload")} | {
++            "estimatedFinishByLine": finish, "pendingCount": pending, "deferredCount": deferred,
++            "uncertainCount": sum(row["status"] == "uncertain" for row in rows),
++            "insufficientCapacity": any(dt.datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp() > deadline for at in finish.values()) or deferred > 0,
++        }
++
++    def comparison(self, since, until):
++        """Aggregate one baseline/trial period without publishing group IDs or copy."""
++        if not self.path.exists():
++            return {"from": stamp(since), "to": stamp(until), "deferredCount": 0, "rows": [], "lineTotals": []}
++        with self.db(write=False) as db:
++            attempts = [dict(row) for row in db.execute("SELECT * FROM attempts WHERE actual>=? AND actual<? ORDER BY actual", (since, until))]
++            deferred = db.execute("SELECT COUNT(*) FROM targets WHERE status='deferred' AND finished>=? AND finished<?", (since, until)).fetchone()[0]
++            for row in db.execute("SELECT plans.body,COUNT(*) FROM targets JOIN plans USING(occurrence) WHERE status='pending' GROUP BY plans.occurrence"):
++                deadline = dt.datetime.fromisoformat(json.loads(row[0])["endAt"].replace("Z", "+00:00")).timestamp()
++                if since <= deadline < until and deadline <= self.now():
++                    deferred += row[1]
++        buckets = {}
++        for row in attempts:
++            buckets.setdefault((row["line"], row["mode"], bool(row["paced"])), []).append(row)
++            buckets.setdefault((row["line"], "all", False), []).append(row)
++        summaries = []
++        for (line, delivery_mode, paced), rows in sorted(buckets.items()):
++            gaps = [b["actual"] - a["actual"] for a, b in zip(rows, rows[1:])]
++            stretch_start, stretch_end, longest = rows[0]["actual"], rows[0]["actual"], 0
++            for row in rows:
++                if row["actual"] - stretch_end >= 180:
++                    longest = max(longest, stretch_end - stretch_start)
++                    stretch_start = row["actual"]
++                stretch_end = row["finished"] or row["actual"]
++            occurrences = {}
++            for row in rows:
++                occurrences.setdefault(row["occurrence"], []).append(row["actual"])
++            summaries.append({"line": line, "mode": delivery_mode, "paced": paced, "attempts": len(rows),
++                "confirmed": sum(row["outcome"] == "confirmed" for row in rows),
++                "queued": sum(row["outcome"] == "queued" for row in rows),
++                "uncertain": sum(row["outcome"] == "uncertain" for row in rows),
++                "failed": sum(row["outcome"] == "failed" for row in rows),
++                "skipped": sum(row["outcome"] == "skipped" for row in rows),
++                "firstAt": stamp(rows[0]["actual"]), "lastAt": stamp(rows[-1]["actual"]),
++                "deliverySpreadSeconds": rows[-1]["actual"] - rows[0]["actual"],
++                "meanOccurrenceSpreadSeconds": sum(max(times) - min(times) for times in occurrences.values()) / len(occurrences),
++                "minimumGapSeconds": min(gaps) if gaps else None,
++                "longestContinuousSeconds": max(longest, stretch_end - stretch_start),
++                "meanLatenessSeconds": sum(max(0, row["actual"] - row["planned"]) for row in rows if row["planned"] is not None) / len(rows)})
++        return {"from": stamp(since), "to": stamp(until), "deferredCount": deferred,
++                "rows": [row for row in summaries if row["mode"] != "all"],
++                "lineTotals": [{key: value for key, value in row.items() if key not in ("mode", "paced")}
++                               for row in summaries if row["mode"] == "all"]}
++
++
++def read_fields(slug, entry_id, day, membership, switches, env=None):
++    selected_mode = mode((membership.get("promos") or {}).get(slug, {}))
++    store = Store(env)
++    saved = store.saved(occurrence_id(slug, entry_id, day))
++    if saved:
++        return {"deliveryMode": selected_mode, "delivery": store.report(saved)}
++    if selected_mode != "spread":
++        return {"deliveryMode": "standard"}
++    return {"deliveryMode": "spread", "delivery": store.report(make_plan(slug, entry_id, day, membership, switches))}
+diff --git a/workspace/lib/console_campaigns.py b/workspace/lib/console_campaigns.py
+index 059bfe9..05dadec 100644
+--- a/workspace/lib/console_campaigns.py
++++ b/workspace/lib/console_campaigns.py
+@@ -77,6 +77,11 @@ def validate_definition(slug, data, env=None):
+     need(isinstance(data.get("name"), str) and 0 < len(data["name"].strip()) <= 120, "enter a campaign name (at most 120 characters)")
+     need(type(data.get("enabled")) is bool, "enabled must be boolean")
+     need(type(data.get("trackClicks", True)) is bool, "trackClicks must be boolean")
++    import campaign_delivery
++    try:
++        campaign_delivery.mode(data)
++    except ValueError as ex:
++        raise writer.WriteRefused(str(ex))
+     captions = data.get("captions")
+     need(isinstance(captions, list) and captions and all(isinstance(text, str) and text.strip() for text in captions), "keep at least one nonblank caption")
+     # A campaign may be created with no schedule at all: it exists, it has copy,
+@@ -140,7 +145,7 @@ def validate_tracking(tracking):
+ def validate(data, env=None):
+     need(isinstance(data, dict), "campaign must be an object")
+     allowed = {"requestId", "slug", "name", "enabled", "captions", "images", "schedule", "groups",
+-               "tracking", "trackClicks", "comment", "weeklyComment", "timeoutSeconds", "failureAlertTo", "actor"}
++               "tracking", "trackClicks", "deliveryMode", "comment", "weeklyComment", "timeoutSeconds", "failureAlertTo", "actor"}
+     need(not set(data) - allowed, "campaign has unexpected fields")
+     need(len(json.dumps(data).encode()) <= MAX_REQUEST, "campaign configuration exceeds 60 KiB")
+     need(isinstance(data.get("requestId"), str) and re.fullmatch(r"[a-f0-9-]{36}", data["requestId"]), "invalid request ID")
+@@ -330,7 +335,7 @@ def create(data, store, env=None, verify=verify_image, reconcile=None):
+         # job for an empty map -- exactly what an unscheduled campaign wants.
+         timing = {"schedule": data["schedule"]} if data.get("schedule") is not None else {"scheduleEntries": {}}
+         campaign = {"kind": "console", "name": data["name"].strip(), "enabled": data["enabled"],
+-                    "captions": data["captions"], **timing, "tracking": data.get("tracking", {}), "trackClicks": data.get("trackClicks", True),
++                    "captions": data["captions"], **timing, "tracking": data.get("tracking", {}), "deliveryMode": data.get("deliveryMode", "standard"), "trackClicks": data.get("trackClicks", True),
+                     "comment": data.get("comment", ""), "weekly_comment": data.get("weeklyComment", ""),
+                     # Derived from the groups, never the form: an older console
+                     # still sends its own figure, and it is not what the run needs.
+@@ -363,9 +368,12 @@ def create(data, store, env=None, verify=verify_image, reconcile=None):
+             docs.append(("groups", jid, group, jid in group_docs))
+             group_audit_id, group_audit = writer.audit_document(data.get("actor"), "groups", jid, group_docs.get(jid), group)
+             docs.append(("audit", group_audit_id, group_audit, False))
+-        membership, _, undecodable = config.assemble(raw)
++        membership, enabled, undecodable = config.assemble(raw)
+         _, report = config.quarantine(membership, undecodable)
+         need(not any(selection["jid"] in report.get("quarantined", {}) for selection in data["groups"]), "a group assignment failed the bot validator")
++        if campaign.get("deliveryMode") == "spread":
++            import campaign_delivery
++            campaign["timeoutSeconds"] = campaign_delivery.timeout_seconds(slug, membership, enabled)
+         audit_id, audit = writer.audit_document(data.get("actor"), "campaigns", slug, None, campaign)
+         audit["assignments"] = data["groups"]
+         docs.extend(("assets", "%s-%d" % (slug, index + 1), image_entry(slug, image, index), False) for index, image in enumerate(data["images"]))
+@@ -558,7 +566,7 @@ def sync_run_timeouts(store):
+     Lowering is as safe as raising: the gateway reads a job's timeout when a run
+     starts, so an edit never shortens a run already in progress."""
+     raw = {collection: store.list(collection) for collection in config.COLLECTIONS}
+-    membership, _, undecodable = config.assemble(raw)
++    membership, enabled, undecodable = config.assemble(raw)
+     clean, _ = config.quarantine(membership, undecodable)
+     changed = []
+     for slug, fields in raw["campaigns"]:
+@@ -568,6 +576,9 @@ def sync_run_timeouts(store):
+         daily, weekly = promo_membership.groups_for_promo(clean, slug)
+         count = len(daily) + len(weekly)
+         wanted = run_timeout(count)
++        if doc.get("deliveryMode") == "spread":
++            import campaign_delivery
++            wanted = campaign_delivery.timeout_seconds(slug, clean, enabled)
+         if doc.get("timeoutSeconds") == wanted:
+             continue
+         set_run_timeout(slug, store, wanted)
+@@ -742,6 +753,7 @@ def records(membership, day, switches=None, only_slug=None):
+                        "cron": cron_expression(timing) if timing else "", "hour": hour, "minute": minute,
+                        "scheduleMinutes": schedule_minutes(campaign, day), "timezone": (timing or {}).get("timezone", "Africa/Harare"),
+                        "failureAlertTo": campaign.get("failureAlertTo", ""),
++                       "deliveryMode": campaign.get("deliveryMode", "standard"),
+                        "timeoutSeconds": campaign["timeoutSeconds"], "captions": campaign["captions"], "tracking": campaign.get("tracking", {}), "trackClicks": campaign.get("trackClicks", True),
+                        "images": [image["filename"] for image in campaign["images"]],
+                        "targetCount": len(daily) + len(weekly), "weeklyCount": len(weekly), "accounts": accounts,
+@@ -765,6 +777,7 @@ def run_campaign(slug, argv=None, now=None, resolve=None, broadcast=None, ensure
+         return 0
+     now = now or dt.datetime.now(dt.timezone.utc)
+     entry_id = os.environ.get("GENAIE_SCHEDULE_ENTRY", "primary")
++    need(SLUG.fullmatch(entry_id) is not None, "invalid schedule entry ID")
+     entry = campaign.get("scheduleEntries", {}).get(entry_id)
+     # A campaign with no schedule and no named entry was never asked to post
+     # anything: there is no day to check it against. Reachable from a stale
+@@ -778,9 +791,17 @@ def run_campaign(slug, argv=None, now=None, resolve=None, broadcast=None, ensure
+     # baked files to fall back to, and a missing asset must never change rotation.
+     paths = [(ensure or ad_assets.ensure)(image_entry(slug, image, index))
+              for index, image in enumerate(campaign["images"])]
++    delivery_source = None
++    if any(doc.get("deliveryMode") == "spread" for doc in source["membership"].get("promos", {}).values()):
++        delivery_source = (resolve or promo_config.resolve)(None)
+     state = state_directory(slug, campaign)
+     state.mkdir(parents=True, exist_ok=True)
+-    with (state / "run.lock").open("a") as lock:
++    # Spread windows may overlap other entries (or the next day's occurrence).
++    # The durable plan owns per-target idempotency; ordinary runs keep their
++    # original campaign-wide exclusion lock.
++    occurrence_date = os.environ.get("GENAIE_SCHEDULE_DAY") or str(now.astimezone(ZoneInfo("Africa/Harare")).date())
++    lock_name = "run-%s-%s.lock" % (entry_id, occurrence_date) if campaign.get("deliveryMode") == "spread" else "run.lock"
++    with (state / lock_name).open("a") as lock:
+         try:
+             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+         except BlockingIOError:
+@@ -788,4 +809,5 @@ def run_campaign(slug, argv=None, now=None, resolve=None, broadcast=None, ensure
+         return (broadcast or promo_broadcast.broadcast)(text=campaign["captions"], image=paths, text_only=not campaign["images"],
+                     state_file=str(state / "state.json"),
+                     tracking=campaign.get("tracking") or None, track_clicks=campaign.get("trackClicks", True), promo_name=slug + "-promo", argv=argv or [],
+-                    cron_timeout=campaign["timeoutSeconds"], run_day=day, cap_day=now.astimezone(ZoneInfo("Africa/Harare")).date(), resolve_config=lambda *args, **kwargs: source)
++                    cron_timeout=campaign["timeoutSeconds"], run_day=day, cap_day=now.astimezone(ZoneInfo("Africa/Harare")).date(), resolve_config=lambda *args, **kwargs: source,
++                    delivery_source=delivery_source)
+diff --git a/workspace/lib/console_live_api.py b/workspace/lib/console_live_api.py
+index d70b347..841cc1e 100644
+--- a/workspace/lib/console_live_api.py
++++ b/workspace/lib/console_live_api.py
+@@ -100,7 +100,7 @@ class LiveViews:
+             None, env=self.env, config_loader=lambda *args, **kwargs: config,
+             roster_resolver=lambda *args, **kwargs: (projected, roster), err=io.StringIO())
+         groups = bridge.group_rows(day)
+-        campaigns = bridge.campaign_records(day, include_assets=False)
++        campaigns = bridge.campaign_records(day, include_assets=False, delivery_env=self.env)
+         # Summaries use only streamed asset metadata, never a catalogue query.
+         # List copy stays a count, not downloaded captions.
+         for row in campaigns:
+@@ -210,6 +210,8 @@ class LiveViews:
+                 slots = [{"slug": row["slug"], "name": row["name"],
+                           "minutes": row.get("scheduleMinutes", (row["hour"] or 0) * 60 + (row["minute"] or 0)),
+                           "targetCount": row["targetCount"], "accounts": row["accounts"],
++                          "deliveryMode": row.get("deliveryMode", "standard"),
++                          **({"delivery": row["delivery"]} if row.get("delivery") else {}),
+                           **({"scheduleEdit": row["scheduleEdit"]} if row.get("scheduleEdit") else {})}
+                          for row in model["campaigns"] if row["enabled"] and row["hour"] is not None and row.get("scheduleMinutes", 0) is not None]
+                 for slot in slots:
+@@ -218,7 +220,7 @@ class LiveViews:
+                 for row in model["campaigns"]:
+                     if "scheduleEntries" in row:
+                         for entry in row["scheduleEntries"]:
+-                            independent.append({**entry, "slug": row["slug"], "name": row["name"], "targetCount": row["targetCount"], "accounts": row["accounts"]})
++                            independent.append({**entry, "slug": row["slug"], "name": row["name"], "targetCount": row["targetCount"], "accounts": row["accounts"], "deliveryMode": row.get("deliveryMode", "standard")})
+                     else:
+                         independent.extend(slot for slot in slots if slot["slug"] == row["slug"])
+                 slots = independent
+diff --git a/workspace/lib/operator_writer.py b/workspace/lib/operator_writer.py
+index 6defed9..7fd8e66 100644
+--- a/workspace/lib/operator_writer.py
++++ b/workspace/lib/operator_writer.py
+@@ -70,7 +70,7 @@ EDITABLE = {
+     "groups": ("name", "source", "status", "activity", "account", "daily_cap",
+                "promos", "paused_promos", "weekly", "note"),
+     "lines": ("number",),
+-    "campaigns": ("enabled", "comment", "weekly_comment", "dir", "captions", "tracking", "trackClicks"),
++    "campaigns": ("enabled", "comment", "weekly_comment", "dir", "captions", "tracking", "trackClicks", "deliveryMode"),
+     "settings": ("activity", "caps_enabled", "rotation_enabled", "contact_account",
+                  "bands"),
+ }
+@@ -230,6 +230,12 @@ def reinterpreted(collection, patch, fields):
+         if not isinstance(patch["enabled"], bool):
+             problems.append("enabled must be true or false, got %r" % (patch["enabled"],))
+     if collection == "campaigns":
++        if "deliveryMode" in patch:
++            import campaign_delivery
++            try:
++                campaign_delivery.mode(patch)
++            except ValueError as ex:
++                problems.append(str(ex))
+         if "trackClicks" in patch and type(patch["trackClicks"]) is not bool:
+             problems.append("trackClicks must be true or false")
+         if "tracking" in patch:
+@@ -378,6 +384,13 @@ def prepare(raw, collection, doc_id, patch):
+             "this change would stop %d other group(s) being advertised to"
+             % len(others), problems=["%s: %s" % (jid, "; ".join(quarantined[jid]))
+                                      for jid in others])
++    if (collection == "campaigns" and "deliveryMode" in patch
++            and fields.get("deliveryMode", "standard") != (before or {}).get("deliveryMode", "standard")):
++        import campaign_delivery
++        # The same audited commit carries the timeout the new mode needs.
++        # Runs wait for the existing scheduler reconciliation acknowledgement.
++        fields["timeoutSeconds"] = campaign_delivery.timeout_seconds(doc_id, membership, enabled)
++        fields["scheduleStatus"] = "pending"
+     return fields, before, membership, report
+ 
+ 
+diff --git a/workspace/lib/promo_broadcast.py b/workspace/lib/promo_broadcast.py
+index 939ce67..1a1616c 100644
+--- a/workspace/lib/promo_broadcast.py
++++ b/workspace/lib/promo_broadcast.py
+@@ -55,6 +55,7 @@ The ad images come from Cloudflare R2, fetched and verified before the first
+ send; the caller hands this module local paths (see :mod:`ad_assets`).
+ """
+ 
++import datetime as dt
+ import os
+ import sys
+ import json
+@@ -68,6 +69,7 @@ import subprocess
+ import urllib.parse
+ from datetime import date
+ from functools import partial
++from zoneinfo import ZoneInfo
+ 
+ import json_store
+ from gateway_campaign import active_client, campaign_transport
+@@ -1118,7 +1120,8 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+               send_delay_min=None, send_delay_max=None, rng=None, sleep=None,
+               cron_timeout=None, start_jitter=None,
+               caps=_PROBE_CAPS, account_status=None,
+-              resolve_config=None, run_day=None, cap_day=None, text_only=False):
++              resolve_config=None, run_day=None, cap_day=None, text_only=False,
++              delivery_store=None, delivery_source=None, delivery_eligible=None):
+     """Resolve targets, skip groups already sent today (and weekly-limited groups
+     off their configured weekday), then send the advert to each pending group,
+     committing state per group so a crash or retry never double-posts. Returns a
+@@ -1279,7 +1282,6 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+         import console_schedule_entries
+         import campaign_deletion
+         import datetime as scheduled_datetime
+-        from zoneinfo import ZoneInfo
+         occurrence_day = scheduled_datetime.date.fromisoformat(os.environ["GENAIE_SCHEDULE_DAY"]) if os.environ.get("GENAIE_SCHEDULE_DAY") else scheduled_datetime.datetime.now(ZoneInfo("Africa/Harare")).date()
+         if not dry and not console_schedule_entries.allowed(campaign_deletion.live_campaign(promo_config.promo_key(promo_name)), entry_id, occurrence_day):
+             return 0
+@@ -1335,9 +1337,46 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+         print("NO_REPLY")  # every group already got today's ad
+         return 0
+ 
++    import campaign_delivery
++    spread = campaign_delivery.mode(campaign_doc) == "spread"
++    delivery = delivery_store or campaign_delivery.Store({**os.environ, **(source.get("rosterEnv") or {})}, sleep=sleep)
++    occurrence_day = dt.date.fromisoformat(today)
++    if "scheduleEntries" not in campaign_doc and campaign_doc.get("schedule"):
++        timing = campaign_doc["schedule"]
++        hour, minute = map(int, timing["time"].split(":"))
++        occurrence_day = dt.datetime.combine(day, dt.time(hour, minute), ZoneInfo(timing["timezone"])).astimezone(ZoneInfo("Africa/Harare")).date()
++    delivery_plan = {"mode": "standard", "campaign": promo_key(promo_name), "entryId": entry_id,
++                     "day": str(occurrence_day), "occurrence": campaign_delivery.occurrence_id(promo_key(promo_name), entry_id, occurrence_day)}
++    # Campaign-scoped targeting omits competing groups. Read the complete
++    # workload once for planning whenever this fleet contains a trial campaign.
++    workload = delivery_source or source
++    if delivery_source is None and resolve_config is None and any(
++            doc.get("deliveryMode") == "spread" for doc in source["membership"].get("promos", {}).values()):
++        workload = promo_config.resolve(None)
++    paced_lines = campaign_delivery.trial_lines(workload["membership"], workload["switches"])
++    saved_plan = delivery.saved(delivery_plan["occurrence"])
++    spread = spread or saved_plan is not None
++    delivery_deadline = None
++    planned_items = {}
++    if spread:
++        proposal = saved_plan or campaign_delivery.make_plan(promo_key(promo_name), entry_id, occurrence_day,
++                                               workload["membership"], workload["switches"],
++                                               {jid: account_for(jid) for jid in eligible})
++        delivery_plan = delivery.plan(proposal)
++        delivery_deadline = dt.datetime.fromisoformat(delivery_plan["endAt"].replace("Z", "+00:00")).timestamp()
++        for jid in eligible:
++            if sent_map.get(jid) == today:
++                delivery.finish_target(delivery_plan["occurrence"], jid, "confirmed")
++        planned_items = {item["jid"]: item for item in delivery.pending(delivery_plan)}
++        pending = [item["jid"] for item in delivery.pending(delivery_plan) if item["jid"] in pending]
++        if delivery.now() >= delivery_deadline:
++            delivery.finish_pending(delivery_plan["occurrence"])
++            print("Delivery window expired; remaining targets deferred. No automatic catch-up.")
++            return 0
++
+     rng = rng or random
+     sleep = sleep or time.sleep
+-    jitter_bound = start_jitter_bound(start_jitter)
++    jitter_bound = 0 if spread else start_jitter_bound(start_jitter)
+ 
+     gap_min, gap_max = send_gap_bounds(send_delay, send_delay_min, send_delay_max)
+     if cron_timeout and jitter_bound > 0:
+@@ -1355,14 +1394,16 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+     # with what is left -- otherwise the head start silently eats the margin
+     # fit_gap_bounds exists to protect.
+     budget = max(0.0, cron_timeout - jitter) if cron_timeout else cron_timeout
+-    gap_min, gap_max = fit_gap_bounds(gap_min, gap_max, len(pending), budget)
++    if not spread:
++        gap_min, gap_max = fit_gap_bounds(gap_min, gap_max, len(pending), budget)
+ 
+     if jitter > 0:
+         print("Waiting %.0f s before the first send (start jitter)." % jitter)
+         sleep(jitter)
+     # When cron will kill this job: a reconnect wait mid-run must leave room for
+     # the groups still to come (see reconnect_grace below).
+-    run_deadline = time.monotonic() + budget if budget else None
++    run_deadline = (time.monotonic() + max(0, delivery_deadline - delivery.now()) if spread
++                    else time.monotonic() + budget if budget else None)
+ 
+     # Take one fresh snapshot after jitter, immediately before submission. A
+     # known-offline target never enters the gateway queue and gets no receipt.
+@@ -1390,18 +1431,56 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+     import group_roster
+     import whatsapp_recovery
+     recovery_env = source.get("rosterEnv")
+-    def runtime_group(jid):
+-        live_membership, _ = group_roster.resolve(source.get("savedMembership", source["membership"]), source.get("rosterEnv"))
++    def runtime_group(jid, membership=None):
++        live_membership, _ = group_roster.resolve(membership if membership is not None else source.get("savedMembership", source["membership"]), source.get("rosterEnv"))
+         return live_membership["groups"].get(jid)
+ 
+-    for position, jid in enumerate(pending):
++    def eligible_before_dispatch(jid, account):
++        nonlocal ledger_day
++        if spread:
++            ledger_day = dt.datetime.fromtimestamp(delivery.now(), ZoneInfo("Africa/Harare")).date()
++        if delivery_eligible is not None:
++            return delivery_eligible(jid, account)
++        if not spread and account not in paced_lines:
++            return True
++        # Fail closed on a live read failure. Use one group, never the full
++        # directory, and never a fallback snapshot for dispatch authorization.
++        fresh = operator_config.load(group_ids=[jid], allow_snapshot=False)
++        import console_schedule_entries
++        doc = {**fresh["membership"].get("promos", {}).get(campaign_slug, {}),
++               "enabled": fresh["enabled"].get(campaign_slug, False)}
++        if not console_schedule_entries.allowed(doc, entry_id, occurrence_day):
++            return False
++        if spread and campaign_delivery.start_at(doc, entry_id, occurrence_day) != dt.datetime.fromisoformat(delivery_plan["startAt"].replace("Z", "+00:00")).timestamp():
++            return False
++        if jid not in campaign_delivery.targets_for(fresh["membership"], campaign_slug, day):
++            return False
++        permitted, decisions = apply_caps(promo_name, [jid], ledger_day, caps=caps, record=False,
++                                          membership=fresh["membership"], switches=source["switches"], entry=entry_id)
++        cap_decisions.update(decisions)
++        live = runtime_group(jid, fresh["membership"])
++        return (jid in permitted and live and live.get("canPost") and account in live.get("postingAccounts", []) and live.get("postingAccount") == account
++                and whatsapp_recovery.state(account, recovery_env) == "healthy"
++                and check_accounts({account}).get(account) is True)
++
++    scheduled_start = campaign_delivery.start_at(campaign_doc, entry_id, occurrence_day) if campaign_doc.get("kind") == "console" else None
++    remaining_targets = list(pending)
++    for position in range(len(pending)):
++        ready_times = delivery.ready_times() if spread else {}
++        jid = (min(remaining_targets, key=lambda target: max(planned_items[target]["planned"], ready_times.get(account_for(target), 0)))
++               if spread else pending[position])
++        remaining_targets.remove(jid)
++        item = planned_items.get(jid, {})
+         # A skipped membership must never reserve a post in the shared ledger.
+         reserved = False
+         available_group = runtime_group(jid)
+         if not available_group or not any(account not in unavailable for account in available_group.get("postingAccounts", [])):
+             deferred += 1
+             continue
+-        if attempted > 0:
++        if spread and not delivery.wait_until(item["planned"], delivery_deadline):
++            deferred += len(pending) - position
++            break
++        if attempted > 0 and not spread:
+             # Random (not fixed) gap between send attempts: a metronome-regular
+             # cadence is what WhatsApp spam detection reportedly flags. State is
+             # committed per group before this sleep, so a kill mid-gap is safe.
+@@ -1436,38 +1515,61 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+                 "SEND FAILED for %s: no advertised number for account %r "
+                 "(check membership.json defaults.accounts)\n" % (jid, account))
+             continue
+-        with __import__("line_deletion").submission(account, jid) as line_active, campaign_deletion.submission(campaign_slug) as active:
+-            if not line_active:
+-                # A group barrier/config removal does not make the selected
+-                # secondary account unavailable to unrelated groups.
++        with delivery.turn(account, enforce=spread or account in paced_lines,
++                           deadline=delivery_deadline, planned=item.get("planned", 0)) as paced:
++            if paced is None:
++                deferred += 1
++                continue
++            try:
++                authorized = eligible_before_dispatch(jid, account)
++            except (operator_config.ConfigUnavailable, operator_config.ConfigInvalid):
++                authorized = False
++            if not authorized or (delivery_deadline is not None and delivery.now() >= delivery_deadline):
+                 deferred += 1
+                 continue
+-            if not active:
+-                print("Campaign deleted; stopping remaining sends.")
+-                break
+-            wrap_link = None
+-            if click_store is not None:
+-                name = (group_config.get(jid) or {}).get("name")
+-                wrap_link = partial(_tracked_link, click_base, click_store, campaign_slug, jid, name)
+-            idx, caption, _ = caption_for(jid, variants, day=day, allowed=weekly.get(jid),
+-                                          tracking=tracking, bot_number=number, wrap_link=wrap_link)
+-            # Claim one of this group's posts for today. Last word on the cap:
+-            # the rotation above planned the day, this is the ledger every run
+-            # shares, so a re-run, an overlapping cron or an entry added at noon
+-            # cannot push the group past its number. Taken before the send, not
+-            # after it succeeds -- a slot lost to a crash costs the group one ad,
+-            # a count lost to one would cost it the cap.
+-            cap = (cap_decisions.get(jid) or {}).get("cap")
+-            if cap is not None:
+-                if not promo_posts.reserve(ledger_day, jid, cap, slot_token):
+-                    capped += 1
+-                    sys.stderr.write(
+-                        "CAPS: %s has had its %d posts today; %s skips it.\n"
+-                        % (jid, cap, slot_token))
++            with __import__("line_deletion").submission(account, jid) as line_active, campaign_deletion.submission(campaign_slug) as active:
++                if not line_active:
++                    # A group barrier/config removal does not make the selected
++                    # secondary account unavailable to unrelated groups.
++                    deferred += 1
++                    continue
++                if not active:
++                    print("Campaign deleted; stopping remaining sends.")
++                    break
++                wrap_link = None
++                if click_store is not None:
++                    name = (group_config.get(jid) or {}).get("name")
++                    wrap_link = partial(_tracked_link, click_base, click_store, campaign_slug, jid, name)
++                idx, caption, _ = caption_for(jid, variants, day=day, allowed=weekly.get(jid),
++                                              tracking=tracking, bot_number=number, wrap_link=wrap_link)
++                # Claim one of this group's posts for today. Last word on the cap:
++                # the rotation above planned the day, this is the ledger every run
++                # shares, so a re-run, an overlapping cron or an entry added at noon
++                # cannot push the group past its number. Taken before the send, not
++                # after it succeeds -- a slot lost to a crash costs the group one ad,
++                # a count lost to one would cost it the cap.
++                cap = (cap_decisions.get(jid) or {}).get("cap")
++                if cap is not None:
++                    if not promo_posts.reserve(ledger_day, jid, cap, slot_token):
++                        capped += 1
++                        sys.stderr.write(
++                            "CAPS: %s has had its %d posts today; %s skips it.\n"
++                            % (jid, cap, slot_token))
++                        continue
++                    reserved = True
++                if delivery_deadline is not None and delivery.now() >= delivery_deadline:
++                    if reserved:
++                        promo_posts.release(ledger_day, jid, slot_token)
++                    deferred += 1
++                    continue
++                attempt_id = delivery.begin_attempt(delivery_plan, jid, account, paced=paced,
++                                                    planned=item.get("planned", scheduled_start), gap=item.get("gap"), pause=item.get("pause"))
++                if attempt_id is None:
+                     continue
+-                reserved = True
+-            ok, out = send_ad(jid, caption, variant_images.get(idx, image_path),
+-                              account=account)
++                ok, out = send_ad(jid, caption, variant_images.get(idx, image_path), account=account)
++                outcome = ("confirmed" if ok else "queued" if is_not_dispatched_error(out) and not is_permission_error(out)
++                           else "skipped" if is_permission_error(out) else "failed")
++                delivery.complete_attempt(attempt_id, outcome)
+         attempted += 1
+         if not ok and is_account_limited(out):
+             whatsapp_recovery.record_restriction(account, recovery_env, jid=jid)
+@@ -1500,7 +1602,7 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+             # 2026-11-05 a send that landed in that window deferred the remaining
+             # 15 default-line groups of the borehole run for the whole day.
+             grace = reconnect_grace(run_deadline, [
+-                j for j in pending[position + 1:] if account_for(j) not in unavailable],
++                j for j in remaining_targets if account_for(j) not in unavailable],
+                 gap_max)
+             if not wait_for_account(check_accounts, account, sleep, grace=grace):
+                 unavailable.add(account)
+@@ -1525,9 +1627,14 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+             failures += 1
+             sys.stderr.write("SEND FAILED for %s:\n%s\n" % (jid, out))
+ 
++    if spread:
++        delivery.finish_pending(delivery_plan["occurrence"])
+     save_state(state_file, st)  # persist any newly-cached invite resolutions
+ 
+-    if deferred:
++    if deferred and spread:
++        sys.stderr.write("DEFERRED %d targets: delivery window or current eligibility/availability; "
++                         "not submitted or marked sent. No automatic catch-up.\n" % deferred)
++    elif deferred:
+         sys.stderr.write("DEFERRED %d targets: WhatsApp accounts unavailable (%s); "
+                          "not submitted or marked sent. No automatic catch-up.\n"
+                          % (deferred, ", ".join(sorted(unavailable))))
+diff --git a/workspace/lib/test_console_live.py b/workspace/lib/test_console_live.py
+index da524bf..f27fdc6 100644
+--- a/workspace/lib/test_console_live.py
++++ b/workspace/lib/test_console_live.py
+@@ -38,6 +38,27 @@ class LiveIndexTests(Harness):
+         self.addCleanup(view.close)
+         return view
+ 
++    def test_spread_schedule_has_per_entry_windows_without_firestore_reads(self):
++        import campaign_delivery
++        self.seed()
++        doc = config.decode_fields(self.firestore.store["campaigns"]["cv"])
++        doc.update(deliveryMode="spread", enabled=True, scheduleStatus="ready")
++        doc["scheduleEntries"] = {
++            key: {"cron": cron, "timezone": "Africa/Harare", "paused": False, "deleted": False, "skipDates": []}
++            for key, cron in (("primary", "5 9 * * *"), ("late", "55 23 * * *"))}
++        self.index.publish([("campaigns", "cv", config.encode_fields(doc))], "2026-11-10T10:01:00Z", {})
++        view = api.LiveViews(Path(__file__).resolve().parents[1] / "bin/console-read", self.env, index=self.index)
++        self.addCleanup(view.close)
++        with patch.object(config, "fetch", side_effect=AssertionError("Firestore fetch")), \
++             patch.object(config, "get_document", side_effect=AssertionError("Firestore point read")):
++            response = view.handle("schedule", "")
++        slots = [row for row in response["slots"] if row["slug"] == "cv"]
++        self.assertEqual(len(slots), 2)
++        self.assertNotEqual(slots[0]["delivery"]["occurrence"], slots[1]["delivery"]["occurrence"])
++        self.assertTrue(all(row["delivery"]["windowSeconds"] >= 3600 for row in slots))
++        self.assertEqual(response["writes"]["spreadDelivery"]["version"], 1)
++        self.assertFalse(campaign_delivery.Store(self.env).path.exists())
++
+     def test_bootstrap_is_unavailable_until_atomic_publish_and_survives_restart(self):
+         with self.assertRaises(live.NotReady):
+             self.index.snapshot()

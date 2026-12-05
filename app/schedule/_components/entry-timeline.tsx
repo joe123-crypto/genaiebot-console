@@ -5,13 +5,14 @@ import { IconButton } from "@/app/_components/icon-button";
 import { RotateCcw, Save, Trash2, CalendarCheck, CalendarOff, CheckCircle2, ClipboardPaste, Copy, Pause, Play, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { activeSlot, allWithheld, postingSlots, nextUp, runEndsAt, runningNow, slotKey } from "@/src/domains/schedule";
+import { DeliveryDetails } from "@/app/campaigns/_components/campaign-delivery";
+import { activeSlot, allWithheld, postingSlots, nextUp, runEndsAt, runDurationSeconds, runningNow, slotKey } from "@/src/domains/schedule";
 import { blockedRanges, freeSpans, lineLabel, nearestAllowed, sendSafety } from "@/src/domains/send-safety";
 import type { BlockedRange, SafetyContext } from "@/src/domains/send-safety";
 import { groupLine, lineNote, lineReason } from "@/src/domains/line-availability";
 import type { LineAvailabilityMap } from "@/src/domains/line-availability";
 import type { DaySlot } from "@/src/domains/schedule";
-import { campaignTitle, clockLabel, plural, worstCaseRunSeconds } from "@/src/lib/format";
+import { campaignTitle, clockLabel, plural } from "@/src/lib/format";
 import { botMinutes, displayClock, displayTimelineClock, zoneShiftMinutes } from "@/src/lib/timezone";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import { Disclosure } from "@/app/_components/disclosure";
@@ -443,7 +444,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     {adding && <AddCampaignDialog timezone={timezone} close={() => setAdding(false)} add={addCampaign} />}
     <section className="card day-timeline" aria-labelledby="day-timeline-title">
       <div className="card-head"><div className="heading-with-info"><h2 className="card-title" id="day-timeline-title">Day timeline</h2>
-          <InfoPopover label="Day timeline">Click a bar for options. Drag to change its start time, or use arrow keys for five-minute steps and Shift for one minute. Bar length shows the worst-case estimate. Purple uses the ads line; blue uses the default line. Edits take effect after saving. Pending runs retain their last-confirmed times; live updates pause while you edit.</InfoPopover></div>
+          <InfoPopover label="Day timeline">Click a bar for options. Drag to change its start time, or use arrow keys for five-minute steps and Shift for one minute. Bar length shows the worst-case estimate, or the delivery window for spread delivery. Purple uses the ads line; blue uses the default line. Edits take effect after saving. Pending runs retain their last-confirmed times; live updates pause while you edit.</InfoPopover></div>
         <div className="timeline-actions">{draft && <IconButton type="button" label="Reset" tooltip="Reset" icon={RotateCcw} onClick={reset} disabled={locked} />}
           <IconButton type="button" label={uncertain ? "Retry original request" : "Save changes"} tooltip={(saveUnavailableReason ?? (uncertain ? "Retry original request" : "Save changes")) ?? (uncertain ? "Retry original request" : "Save changes")} icon={Save} variant="primary" pending={pending} disabled={pending || Boolean(saveUnavailableReason) || !date || (!uncertain && (!dirty || stale))} onClick={save} />
           <IconButton type="button" label="Add campaign" tooltip={addUnavailableReason ?? entriesUnavailableReason ?? "Add campaign"} icon={Plus}
@@ -497,7 +498,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
                     {campaignSlots.length > 1 && `${index + 1}. `}{moved && <><span className="timeline-was">{shown(base)}</span> → </>}<strong>{shown(slot)}</strong></button>
                   {" "}{allWithheld(slot)
                     ? <span className="timeline-range" title={`Not posting: ${withheldNote(slot, lines)}`}>· {withheldNote(slot, lines)}</span>
-                    : <span className="timeline-range">→ {displayTimelineClock(runEndsAt(slot), shift)} · {Math.round(worstCaseRunSeconds(slot.targetCount) / 60)}m</span>}
+                    : <span className="timeline-range">→ {displayTimelineClock(runEndsAt(slot), shift)} · {Math.round(runDurationSeconds(slot) / 60)}m{slot.delivery ? " window" : ""}{slot.delivery?.insufficientCapacity ? " · capacity warning" : ""}</span>}
                   {slot.deleted ? <span className="card-note"> · Removal {dirty ? "drafted" : "pending"}</span> : slot.paused ? <span className="card-note"> · Paused</span> : slot.skipped ? <span className="card-note"> · Skipped {date}</span> : null}
                   {slot.campaignEnabled === false && <span className="card-note"> · Campaign off</span>}
                   {slot.scheduleEdit?.status === "pending" && <div className="card-note">Scheduler pending. {confirmedNote(slot, shift)}</div>}
@@ -518,7 +519,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
                 // A run with every group on a disconnected line sends nothing, so nothing is drawn.
                 if (allWithheld(slot)) return null;
                 const key = slotKey(slot), base = saved.get(key), moved = base && base.minutes !== slot.minutes;
-                const minutes = worstCaseRunSeconds(slot.targetCount) / 60, endsAt = displayTimelineClock(runEndsAt(slot), shift);
+                const minutes = runDurationSeconds(slot) / 60, endsAt = displayTimelineClock(runEndsAt(slot), shift);
                 return <span key={key}>
                   {moved && <span className="timeline-ghost" style={{ left: `${base.minutes / 1440 * 100}%` }} title={`saved time ${shown(base)}`} aria-hidden />}
                   <span ref={(element) => { if (element) barRefs.current.set(key, element); else barRefs.current.delete(key); }}
@@ -531,7 +532,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
                     onPointerMove={(event) => pointerMove(event, slot)} onPointerUp={(event) => pointerUp(event)} onPointerCancel={(event) => pointerUp(event, true)}
                     onKeyDown={(event) => keyDown(event, slot)}
                     style={{ left: `${slot.minutes / 1440 * 100}%`, right: "auto", width: `${Math.min(minutes, 1440 - slot.minutes) / 1440 * 100}%`, minWidth: 0 }}>
-                    <span className="timeline-duration">{shown(slot)} – {endsAt} · {Math.round(minutes)}m at worst</span></span>
+                    <span className="timeline-duration">{shown(slot)} – {endsAt} · {Math.round(minutes)}m {slot.delivery ? "delivery window" : "at worst"}</span></span>
                 </span>;
               })}<span className="timeline-now" style={{ left: nowOffset }} aria-hidden />
             </div>
@@ -542,8 +543,12 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
           onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeOptions(); } }}>
           <div className="timeline-pop-head"><h3 id="timeline-options-title">{label(selectedSlot)}</h3>
             <button type="button" className="icon-btn" aria-label="Close options" title="Close options" onClick={closeOptions}><X size={15} aria-hidden /></button></div>
-          <p className="timeline-pop-meta">{shown(selectedSlot)} – {displayTimelineClock(runEndsAt(selectedSlot), shift)} · {Math.round(worstCaseRunSeconds(selectedSlot.targetCount) / 60)}m at worst
+          <p className="timeline-pop-meta">{shown(selectedSlot)} – {displayTimelineClock(runEndsAt(selectedSlot), shift)} · {Math.round(runDurationSeconds(selectedSlot) / 60)}m {selectedSlot.delivery ? "delivery window" : "at worst"}
             {selectedSlot.recurrence && <> · {selectedSlot.recurrence.weekdays.length === 7 ? "every day" : selectedSlot.recurrence.weekdays.map((day) => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day]).join(", ")}</>}</p>
+          {selectedSlot.delivery ? <>
+            <DeliveryDetails delivery={selectedSlot.delivery} />
+            {dirty ? <p className="card-note">Delivery estimates update after saving your schedule changes.</p> : null}
+          </> : null}
           <label className="timeline-time-input">Start <input aria-label="Start time" type="time" value={shown(selectedSlot)} disabled={locked || selectedSlot.deleted || !editable(selectedSlot)}
             onChange={(event) => { if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(event.target.value)) { const [hour, minute] = event.target.value.split(":").map(Number); move(selectedSlot, botMinutes(hour * 60 + minute, shift)); } }} /></label>
           {entriesEnabled && <fieldset disabled={locked || stale || !editable(selectedSlot) || selectedSlot.deleted} className="timeline-pop-actions">

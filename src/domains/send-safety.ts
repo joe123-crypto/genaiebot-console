@@ -1,5 +1,5 @@
-import { campaignTitle, clockLabel, fastestRunSeconds, plural, worstCaseRunSeconds } from "@/src/lib/format";
-import { posts, busyWindow, clashes, linesOf, sendsOn, slotKey } from "@/src/domains/schedule";
+import { campaignTitle, clockLabel, fastestRunSeconds, plural } from "@/src/lib/format";
+import { posts, busyWindow, runDurationSeconds, clashes, linesOf, sendsOn, slotKey } from "@/src/domains/schedule";
 import type { DaySlot } from "@/src/domains/schedule";
 
 /**
@@ -114,13 +114,14 @@ export function blockedRanges(
   limits: SendSafetyLimits = SEND_SAFETY_LIMITS,
 ): BlockedRange[] {
   if (!posts(slot)) return [];
-  const duration = worstCaseRunSeconds(slot.targetCount) / 60;
+  const duration = runDurationSeconds(slot) / 60;
   const mine = linesOf(slot);
   const key = slotKey(slot);
   const ranges: BlockedRange[] = [];
 
   for (const other of others) {
     if (slotKey(other) === key || !posts(other)) continue;
+    if (slot.delivery || other.delivery || slot.deliveryMode === "spread" || other.deliveryMode === "spread") continue;
     const [start, end] = busyWindow(other);
     for (const line of linesOf(other)) {
       if (!mine.includes(line)) continue;
@@ -213,7 +214,7 @@ export type SafetyContext = {
 /** Messages a run puts on one line per minute, spread at its quickest -- the
  *  upper bound on how fast it can drive that number. */
 function lineRate(slot: DaySlot, line: string) {
-  return sendsOn(slot, line) / Math.max(1, fastestRunSeconds(slot.targetCount) / 60);
+  return sendsOn(slot, line) / Math.max(1, (slot.delivery ? runDurationSeconds(slot) : fastestRunSeconds(slot.targetCount)) / 60);
 }
 
 /** Per-minute send rate on one line, from runs spread at their quickest -- the
@@ -223,7 +224,7 @@ function rateByMinute(slots: DaySlot[], line: string) {
   for (const slot of slots) {
     const sends = sendsOn(slot, line);
     if (sends <= 0) continue;
-    const spread = Math.max(1, Math.round(fastestRunSeconds(slot.targetCount) / 60));
+    const spread = Math.max(1, Math.round((slot.delivery ? runDurationSeconds(slot) : fastestRunSeconds(slot.targetCount)) / 60));
     for (let step = 0; step < spread; step += 1) rate[(slot.minutes + step) % DAY] += sends / spread;
   }
   return rate;
@@ -309,6 +310,11 @@ export function sendSafety(slots: DaySlot[], context: SafetyContext = {}): Safet
       warnings.push({ id: `line-continuous:${line}`, line, severity: "danger",
         text: `${lineLabel(line, true)} never goes quiet: something is sending from it at every hour of the day. A number that never stops sending is the pattern WhatsApp looks for.` });
     }
+  }
+
+  for (const slot of live) {
+    if (slot.delivery?.insufficientCapacity) warnings.push({ id: `delivery-capacity:${slotKey(slot)}`, severity: "caution",
+      text: `${campaignTitle(slot.slug)} has insufficient delivery capacity or deferred targets. Review its delivery window and shared-line workload.` });
   }
 
   for (const clash of clashes(live)) {

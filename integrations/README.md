@@ -1,3 +1,69 @@
+# Window-based posting trial
+
+`genaebot-spread-delivery.patch` targets companion bot commit
+`4eb3819d5b0ea967e7b1c3331a7d2236c5b39876`. The implementation is also available
+in the isolated local branch `codex/spread-delivery` at
+`/tmp/genaebot-spread-delivery`.
+
+```sh
+git apply --check /path/to/genaiebot_console/integrations/genaebot-spread-delivery.patch
+git apply /path/to/genaiebot_console/integrations/genaebot-spread-delivery.patch
+python3 deploy/test_campaign_delivery.py
+PYTHONPATH=workspace/lib python3 workspace/lib/test_console_live.py
+./deploy/ci-check.sh
+```
+
+The existing console runtime requirement, `google-cloud-firestore`, must be
+installed for the full live-view tests. Deploy the bot through its validated
+release pipeline first, then deploy the console. No campaign is opted in by a
+deployment. The control requires both `spreadDelivery: {version: 1, edit: true}`
+and `campaigns.deliveryMode` in the editable fields, plus the existing workspace
+write gates.
+
+The campaign field is `deliveryMode: "standard" | "spread"`; absence means
+`standard`. A mode change atomically updates its timeout and marks scheduling
+pending until the gateway jobs are reconciled. The new setting applies to
+unplanned occurrences; persisted plans retain their original window and order.
+The planner measures competition against nominal overlapping windows, avoiding
+unbounded expansion on overloaded recurring schedules. It computes at least
+one hour or twice the existing worst-case estimate, including shared-line
+workload. Actual dispatch arbitration and deferral remain authoritative when
+config or routing changes after planning.
+
+Each occurrence has a durable shuffled plan in a workspace-scoped SQLite store
+under the Firestore runtime directory. Pacing locks are per WhatsApp line and
+cover all campaign dispatches, including standard campaigns that share a trial
+line. The runner rechecks live campaign/group eligibility, roster presence,
+recovery state, connectivity and caps before sending. Pauses and expiry defer
+untouched targets. A known failure can be retried within the same window;
+confirmed, queued and uncertain submissions are never automatically repeated.
+Conversation replies are outside this coordinator.
+
+Schedule rows expose `deliveryMode` and an optional `delivery` object containing
+the occurrence, window timestamps and seconds, line workload, estimated finish
+by line, pending/deferred/uncertain counts and a capacity warning. Preview reads
+use the runtime planner and never create a delivery store or submit work.
+Plan and attempt records persist across restarts. Attempt telemetry includes
+standard sends so it can establish a baseline before enabling the trial.
+
+Collect a full recurrence cycle with every campaign still in standard mode,
+then opt selected campaigns in under **Posting pace** and collect the same
+length of time. Run these read-only commands inside the bot container, using
+explicit timezone offsets and the actual periods collected:
+
+```sh
+python3 workspace/bin/campaign-delivery-report --from "$BASELINE_START" --to "$BASELINE_END" > baseline.json
+python3 workspace/bin/campaign-delivery-report --from "$TRIAL_START" --to "$TRIAL_END" > trial.json
+```
+
+Compare confirmed and queued counts, uncertain outcomes, deferrals, minimum
+gaps, mean per-occurrence delivery spread and longest continuous activity.
+Reports group attempts by line, mode and whether shared pacing applied. They
+contain no captions or group identifiers. A seven-day synthetic baseline/trial
+comparison is tested; a production comparison requires actual elapsed cycles.
+Disable spread delivery to return future unplanned occurrences to standard
+behavior. Roll the console back before removing backend support.
+
 # Joining WhatsApp groups
 
 `genaebot-group-join.patch` targets companion bot commit **`6cae3de`**. It adds
