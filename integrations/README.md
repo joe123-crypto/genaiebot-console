@@ -1,7 +1,7 @@
 # Window-based posting trial
 
 `genaebot-spread-delivery.patch` targets companion bot commit
-`4eb3819d5b0ea967e7b1c3331a7d2236c5b39876`. The implementation is also available
+`e080c9e4fb31380e2e28a4689c972a7de9c2fc32`. The implementation is also available
 in the isolated local branch `codex/spread-delivery` at
 `/tmp/genaebot-spread-delivery`.
 
