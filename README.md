@@ -515,6 +515,17 @@ when writes are disabled. Permanent removal is deferred. Console access requires
 - **Pause** stops sends/replies and retains login. It survives gateway restart.
 - **Start** reactivates a paused account without a QR. An invalid login needs Link.
 
+The backend may include optional recovery information. Line cards distinguish
+reconnecting, cooldown, authentication required, competing sessions, rejected
+connection versions and restrictions. **Retry connection** keeps credentials and
+restarts only the affected enabled line. **Review restriction** requires an
+explicit review of the phone's notice; it cannot remove WhatsApp enforcement.
+A paused line remains paused after review until Start is chosen. Unknown or old
+backends without recovery fields retain the existing account controls. Ordinary
+connection errors direct the operator to recovery status before replacing a login.
+No recovery action replays advertisements that were missed or submitted with an
+unknown outcome. Deploy backend recovery support before this console update.
+
 Existing reply policies are preserved. `REPLIES_DISABLED=1` blocks starting the
 default account; after removing it, use Start explicitly. Messages already
 submitted to WhatsApp may still arrive after stopping an account.

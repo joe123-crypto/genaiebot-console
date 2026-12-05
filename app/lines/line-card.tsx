@@ -11,6 +11,8 @@ import type { WriteGate } from '@/src/lib/write-capabilities';
 import { lineStopped, type LineAvailability } from '@/src/domains/line-availability';
 import { campaignTitle, plural } from '@/src/lib/format';
 import { linkedNumberChange } from '@/src/domains/line-edit';
+import { displayStamp } from '@/src/lib/timezone';
+import { useDisplayTimezone } from '@/app/_components/timezone-context';
 
 /**
  * One WhatsApp line, laid out like a Settings card: who it is and what state
@@ -21,7 +23,7 @@ import { linkedNumberChange } from '@/src/domains/line-edit';
  */
 export function LineCard({
   id, account, line, state, countsKnown, unavailable, disabled, busy, configWrites, createGate, numberGate,
-  linePending, onLink, onPause, onStart, onUnlink, onCreate, onSyncNumber, deleteGate, onDelete,
+  linePending, onLink, onPause, onStart, onUnlink, onCreate, onSyncNumber, deleteGate, onDelete, onRecover,
 }: {
   id: string;
   account?: WhatsAppAccount;
@@ -46,10 +48,23 @@ export function LineCard({
   onUnlink: () => void;
   onCreate: (number: string) => void;
   onSyncNumber: (from: string, to: string) => void;
+  onRecover?: () => void;
 }) {
+  const displayZone = useDisplayTimezone();
   const blocked = disabled || !account || Boolean(account.pairingBy || account.deletionPending);
   const number = account?.number || line?.number || null;
   const pairing = Boolean(account?.pairingSessionId);
+  const recovery = account?.recovery;
+  const recoveryHint = recovery && recovery.state !== 'healthy' ? {
+    retrying: 'The saved login is reconnecting. No queued advertisements are replayed.',
+    cooldown: `Automatic recovery is cooling down.${recovery.nextRetryAt ? ` Next attempt: ${displayStamp(recovery.nextRetryAt, displayZone)}.` : ''}`,
+    auth_required: 'WhatsApp ended this login. Use Link or Relink to scan a QR code with the account’s phone.',
+    conflict: 'Another connection owns this WhatsApp session. Resolve the conflicting session before retrying.',
+    compatibility_error: 'WhatsApp rejected the connection after a fresh version check. Review compatibility before retrying.',
+    restricted: 'WhatsApp reported a restriction. Automated sending is held until the restriction has been reviewed.',
+    unavailable: 'Recovery state could not be verified. Sending is held while the bot’s storage is checked.',
+  }[recovery.state] : null;
+  const recoveryBlocksStart = recovery && ['auth_required', 'restricted', 'unavailable'].includes(recovery.state) && recovery.operatorAction !== 'start';
   // A connected line with no pairing attempt has nothing to link: the control
   // is left out rather than shown and greyed.
   const canLink = !(account?.connected === true && !pairing);
@@ -63,7 +78,7 @@ export function LineCard({
     : pairing ? 'A QR code is waiting to be scanned. Continue linking to show it again.'
     : account.linked === false ? 'Not linked. Scan a QR code with the phone that holds this number.'
     : account.connected === true ? (account.number ? `Linked to WhatsApp as ${account.number}.` : 'Linked to WhatsApp.')
-    : 'A login is saved but not connected. Relink with a new QR code if it no longer works.';
+    : 'A login is saved but not connected. Check recovery status before replacing the login.';
   const sendingHint = !account ? 'Live account state unavailable.'
     : account.linked === false && !account.enabled ? 'Off. Link the line before it can send.'
     : account.enabled ? 'On. Posts its campaigns’ adverts and replies while connected.'
@@ -129,8 +144,17 @@ export function LineCard({
           </div>
         </div>
         {account?.startBlockedReason ? <p className="setting-callout is-warning">{account.startBlockedReason}</p> : null}
-        {account?.hasError && !unavailable ? (
-          <p className="setting-callout is-warning">The gateway reported a connection error. Relink with a QR code if the saved login is no longer valid.</p>
+        {recoveryHint && !unavailable ? (
+          <div className="setting-callout is-warning" role="status">
+            <p>{recoveryHint}</p>
+            {recovery?.operatorAction === 'start' ? <p>Recovery review is recorded. A paused line stays paused until you choose Start.</p> : null}
+            {onRecover && recovery && !['auth_required', 'unavailable'].includes(recovery.state) && recovery.operatorAction !== 'start' ?
+              <button type="button" className="btn" disabled={blocked || pairing} onClick={onRecover}>
+                {recovery.state === 'restricted' ? 'Review restriction' : 'Retry connection'}
+              </button> : null}
+          </div>
+        ) : account?.hasError && !unavailable ? (
+          <p className="setting-callout is-warning">The gateway reported a connection error. Refresh status to check recovery; replace the login only when authentication is invalid.</p>
         ) : null}
 
         <div className="setting-row">
@@ -140,7 +164,7 @@ export function LineCard({
           <div className="setting-control line-controls">
             {account?.enabled
               ? <button type="button" className="btn" disabled={blocked || pairing} onClick={onPause}><Pause size={15} aria-hidden="true" /> Pause</button>
-              : <button type="button" className="btn" disabled={blocked || account?.linked !== true || Boolean(account?.startBlockedReason) || pairing}
+              : <button type="button" className="btn" disabled={blocked || account?.linked !== true || Boolean(account?.startBlockedReason) || Boolean(recoveryBlocksStart) || pairing}
                   onClick={onStart}><Play size={15} aria-hidden="true" /> Start</button>}
           </div>
         </div>

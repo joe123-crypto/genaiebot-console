@@ -1,4 +1,14 @@
 /** Public, credential-free contract with genaebot's account control API. */
+export const RECOVERY_STATES = ['healthy', 'retrying', 'cooldown', 'auth_required', 'conflict', 'compatibility_error', 'restricted', 'unavailable'] as const;
+export type AccountRecovery = {
+  state: typeof RECOVERY_STATES[number];
+  reasonCode: string | null;
+  attemptCount: number;
+  nextRetryAt: string | null;
+  lastConnectedAt: string | null;
+  lastTransportAt: string | null;
+  operatorAction: 'link' | 'resolve_conflict' | 'review_compatibility' | 'review_restriction' | 'review_storage' | 'start' | null;
+};
 export type WhatsAppAccount = {
   id: string;
   number: string | null;
@@ -17,6 +27,8 @@ export type WhatsAppAccount = {
   startBlockedReason: string | null;
   hasError: boolean;
   pairingSessionId: string | null;
+  /** Absent on older bots. Connection health and account enforcement are separate. */
+  recovery?: AccountRecovery;
   /** Added by the console, not the gateway: who in the workspace linked this
    *  line, when the console recorded it. */
   linkedBy?: string | null;

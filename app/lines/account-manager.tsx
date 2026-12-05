@@ -91,6 +91,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
   const [deleteName, setDeleteName] = useState('');
   const [unlinking, setUnlinking] = useState<WhatsAppAccount | null>(null);
   const [relinking, setRelinking] = useState<string | null>(null);
+  const [reviewingRestriction, setReviewingRestriction] = useState<string | null>(null);
   const [relinkDeferred, setRelinkDeferred] = useState(false);
   const [session, setSession] = useState<LinkSession | null>(null);
   const [pairingError, setPairingError] = useState<string | null>(null);
@@ -166,7 +167,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
     };
   }, []);
 
-  async function act(id: string, action: 'link' | 'relink' | 'unlink' | 'pause' | 'start', create = false) {
+  async function act(id: string, action: 'link' | 'relink' | 'unlink' | 'pause' | 'start' | 'recover', create = false, reviewed = false) {
     if (!writesEnabled || !available || readError || actionRunning.current) return;
     actionRunning.current = true;
     setBusy(id); setActionError(null); setNotice(null);
@@ -202,9 +203,10 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
         const result = await request<LinkSession>(create ? '/api/accounts' : `/api/accounts/${id}/link`, create ? { id } : {});
         setSession(result); setPairingError(null); setAdding(false); setNewId('');
       } else {
-        setData(await request<AccountsPayload>(`/api/accounts/${id}/${action}`, {}));
+        setData(await request<AccountsPayload>(`/api/accounts/${id}/${action}`, action === 'recover' ? { reviewed } : {}));
         setUnlinking(null);
-        setNotice(`${id}: ${action === 'unlink' ? 'WhatsApp login cleared. Configuration and assignments retained.' : action === 'pause' ? 'Paused. Saved login retained.' : 'Started.'}`);
+        setReviewingRestriction(null);
+        setNotice(`${id}: ${action === 'unlink' ? 'WhatsApp login cleared. Configuration and assignments retained.' : action === 'pause' ? 'Paused. Saved login retained.' : action === 'recover' ? 'Recovery requested. Saved login and paused state retained.' : 'Started.'}`);
       }
     } catch (error) {
       if (preparingRelink && configPending(error)) {
@@ -351,6 +353,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
                 onLink={() => account && link(account)}
                 onPause={() => void act(id, 'pause')}
                 onStart={() => void act(id, 'start')}
+                onRecover={() => account?.recovery?.state === 'restricted' ? setReviewingRestriction(id) : void act(id, 'recover')}
                 onUnlink={() => { if (account) { setUnlinking(account); setActionError(null); } }}
                 onCreate={(number) => setLineChange({ kind: 'create', id, number })}
                 onSyncNumber={(from, to) => setLineChange({ kind: 'number', id, from, to })} />
@@ -378,6 +381,13 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
           </SettingsGroup>
         ) : null}
       </div>
+      {reviewingRestriction ? <ConfirmDialog title={`Resume ${reviewingRestriction} after review?`}
+        confirmLabel="I reviewed the restriction" pending={busy === reviewingRestriction}
+        error={actionError ? { detail: actionError } : null}
+        onClose={() => setReviewingRestriction(null)}
+        onConfirm={() => void act(reviewingRestriction, 'recover', false, true)}>
+        <p>Check the restriction notice on the account’s phone and confirm the affected activity may resume. This does not remove a WhatsApp restriction. A paused line stays paused, and missed advertisements are not replayed.</p>
+      </ConfirmDialog> : null}
       {lineChange ? (
         <ConfirmDialog
           title={lineChange.kind === 'create' ? `Add ${lineChange.id} to the bot's configuration?`

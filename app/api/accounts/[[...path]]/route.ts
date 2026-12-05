@@ -54,7 +54,7 @@ export async function POST(request: Request, context: Context) {
   if (denied) return denied;
   const parts = (await context.params).path ?? [];
   const action = parts[1];
-  if (!(parts.length === 0 || parts.length === 2 && ACCOUNT_ID.test(parts[0]) && ['link', 'unlink', 'pause', 'start', 'delete'].includes(action))) {
+  if (!(parts.length === 0 || parts.length === 2 && ACCOUNT_ID.test(parts[0]) && ['link', 'unlink', 'pause', 'start', 'delete', 'recover'].includes(action))) {
     return json({ error: 'Not found.' }, 404);
   }
   if (action === 'delete' && !WRITES_ENABLED) return json({ error: 'Configuration writes are read-only.' }, 403);
@@ -76,7 +76,9 @@ export async function POST(request: Request, context: Context) {
     let body: Record<string, unknown>;
     try { body = JSON.parse(text); } catch { return json({ error: 'Invalid JSON.' }, 400); }
     if (!body || Array.isArray(body) || typeof body !== 'object' ||
-        (parts.length === 0 ? Object.keys(body).length !== 1 || typeof body.id !== 'string' || !ACCOUNT_ID.test(body.id) : Object.keys(body).length !== 0)) {
+        (parts.length === 0 ? Object.keys(body).length !== 1 || typeof body.id !== 'string' || !ACCOUNT_ID.test(body.id)
+          : action === 'recover' ? Object.keys(body).length !== 1 || typeof body.reviewed !== 'boolean'
+          : Object.keys(body).length !== 0)) {
       return json({ error: 'Invalid account request.' }, 400);
     }
     const accountId = parts.length === 0 ? body.id as string : parts[0];
