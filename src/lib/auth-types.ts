@@ -1,4 +1,10 @@
-export type Operator = { uid: string; email: string; name: string };
+export type Operator = {
+  uid: string; email: string; name: string;
+  /** Set only when this sign-in is an alias of another console account
+   *  (`src/lib/sign-in-alias`): `uid` is then that account's, and this is
+   *  the Google sign-in that actually signed in, for the audit trail. */
+  signIn?: { uid: string; email: string };
+};
 
 /** Only navigate within this application, including after a session expires. */
 export function safeReturnTo(value: unknown): string {

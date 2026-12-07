@@ -93,6 +93,22 @@ describe("pairing a line in a shared workspace", () => {
     expect(fake.read("workspaces/w-shared01")!.lineLinkedBy).toEqual({});
   });
 
+  it("treats a sign-in folded into a member's account as that member, from either email", async () => {
+    // What `src/lib/sign-in-alias` hands on for Bob's second Google sign-in.
+    const bobSecondEmail = { ...BOB, signIn: { uid: "uid-bob-second", email: "b2@example.com" } };
+    as(bobSecondEmail);
+    mockRequest.mockResolvedValueOnce(session());
+    await post([], { id: "sales" });
+    expect(fake.read("workspaces/w-shared01")!.linkSessions).toMatchObject({ [SID]: { uid: BOB.uid } });
+
+    // The attempt started from one email is the same person's from the other.
+    as(BOB);
+    mockRequest.mockResolvedValueOnce(session("connected"));
+    expect((await get(["link-sessions", SID])).status).toBe(200);
+    expect(fake.read("workspaces/w-shared01")!.lineLinkedBy).toMatchObject({ sales: { uid: BOB.uid } });
+    expect(JSON.stringify(fake.read("workspaces/w-shared01"))).not.toContain("uid-bob-second");
+  });
+
   it("forgets all of a deleted line's pairing metadata while preserving other lines", async () => {
     const { recordDeleted } = await import("@/src/lib/line-registry");
     const OTHER = "22222222-2222-3333-4444-555555555555";

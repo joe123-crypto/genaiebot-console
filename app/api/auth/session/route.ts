@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, SESSION_COOKIE_MAX_AGE_SECONDS } from "@/src/config";
 import { apiOperator, isInvalidCredential, operatorFromToken } from "@/src/lib/auth";
 import { firebaseAdminAuth } from "@/src/lib/firebase-admin";
+import { resolveOperator } from "@/src/lib/sign-in-alias";
 import { validAuthMutation, sessionCookieOptions } from "@/src/lib/auth-csrf";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,8 +39,10 @@ export async function POST(request: Request) {
     const operator = operatorFromToken(decoded);
     const age = Date.now() / 1000 - decoded.auth_time;
     if (!operator || !Number.isFinite(age) || age < -60 || age > 300) return json({ error: "Please sign in again with Google." }, 401);
+    const account = await resolveOperator(operator);
+    if (!account) return json({ error: "This sign-in is linked to an account that is not available." }, 403);
     const session = await auth.createSessionCookie(body.idToken, { expiresIn: SESSION_COOKIE_MAX_AGE_SECONDS * 1000 });
-    const response = json({ operator });
+    const response = json({ operator: account });
     response.cookies.set(SESSION_COOKIE_NAME, session, { ...sessionCookieOptions(), maxAge: SESSION_COOKIE_MAX_AGE_SECONDS });
     return response;
   } catch (error) { return isInvalidCredential(error) ? json({ error: "Please sign in again with Google." }, 401) : json({ error: "Sign-in is temporarily unavailable. Please try again." }, 503); }

@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
   cookie: "valid-session" as string | undefined,
   verifySession: vi.fn(), verifyId: vi.fn(), createSession: vi.fn(),
   admin: vi.fn(), origin: "https://console.example", csrf: "a".repeat(64),
+  /** `consoleUsers` documents by uid; `registryDown` makes every read fail. */
+  users: {} as Record<string, Record<string, unknown>>, registryDown: false,
 }));
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), cache: <T>(fn: T) => fn }));
 vi.mock("next/headers", () => ({
@@ -13,6 +15,11 @@ vi.mock("next/headers", () => ({
 vi.mock("next/navigation", () => ({ redirect: (location: string) => { throw new Error(`REDIRECT:${location}`); } }));
 vi.mock("@/src/lib/firebase-admin", () => ({
   firebaseAdminAuth: mocks.admin,
+  firestoreAdmin: () => ({ collection: (name: string) => ({ doc: (id: string) => ({ get: async () => {
+    if (mocks.registryDown) throw new Error("firestore down");
+    const data = name === "consoleUsers" ? mocks.users[id] : undefined;
+    return { exists: data !== undefined, get: (field: string) => data?.[field] };
+  } }) }) }),
   appOrigin: () => mocks.origin,
   AuthUnavailableError: class extends Error { constructor() { super("Auth unavailable"); } },
 }));
@@ -20,6 +27,7 @@ import { getOperator, requireOperator, apiOperator, operatorFromToken, auditActo
 import { POST, DELETE, GET } from "@/app/api/auth/session/route";
 import { GET as csrf } from "@/app/api/auth/csrf/route";
 import { safeReturnTo } from "@/src/lib/auth-types";
+import { forgetCachedAliases } from "@/src/lib/sign-in-alias";
 const token = () => ({ uid: "google-user", sub: "google-user", aud: "database-8982a", iss: "https://session.firebase.google.com/database-8982a", iat: 0, exp: 9999999999, email: "user@example.com", name: "Google User", email_verified: true,
   auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: "google.com", identities: {} } });
 function request(method = "POST", value: unknown = { idToken: "id-token" }, extra: Record<string, string> = {}) {
@@ -27,7 +35,7 @@ function request(method = "POST", value: unknown = { idToken: "id-token" }, extr
     headers: { origin: mocks.origin, "content-type": "application/json", "x-csrf-token": mocks.csrf, ...extra }, body: JSON.stringify(value) });
 }
 beforeEach(() => {
-  vi.resetAllMocks(); mocks.cookie = "valid-session"; mocks.origin = "https://console.example"; mocks.csrf = "a".repeat(64);
+  vi.resetAllMocks(); forgetCachedAliases(); mocks.users = {}; mocks.registryDown = false; mocks.cookie = "valid-session"; mocks.origin = "https://console.example"; mocks.csrf = "a".repeat(64);
   mocks.admin.mockReturnValue({ verifySessionCookie: mocks.verifySession, verifyIdToken: mocks.verifyId, createSessionCookie: mocks.createSession });
   mocks.verifySession.mockResolvedValue(token()); mocks.verifyId.mockResolvedValue(token()); mocks.createSession.mockResolvedValue("new-session");
 });
@@ -97,6 +105,54 @@ describe("session exchange and CSRF", () => {
   it("handles malformed and oversized requests without issuing sessions", async () => {
     expect((await POST(request("POST", { idToken: "x".repeat(17000) }))).status).toBe(413);
     expect((await POST(request("POST", {}))).status).toBe(400); expect(mocks.createSession).not.toHaveBeenCalled();
+  });
+});
+describe("a sign-in folded into another account", () => {
+  const PRIMARY = { workspaceId: "wk-joined", email: "primary@example.com", linkedSignIns: ["google-user"] };
+  const ALIAS = { email: "user@example.com", aliasOf: "primary-user" };
+  const AS_PRIMARY = { uid: "primary-user", email: "primary@example.com", name: "Google User",
+    signIn: { uid: "google-user", email: "user@example.com" } };
+
+  it("opens the primary account, from a new sign-in and from an existing session", async () => {
+    mocks.users = { "google-user": ALIAS, "primary-user": PRIMARY };
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect((await response.json()).operator).toEqual(AS_PRIMARY);
+    expect(await getOperator()).toEqual(AS_PRIMARY);
+    expect(await (await GET() as Response).json()).toEqual({ operator: AS_PRIMARY });
+  });
+
+  it("audits the email that actually signed in, against the account it acted as", async () => {
+    mocks.users = { "google-user": ALIAS, "primary-user": PRIMARY };
+    expect(auditActor((await getOperator())!)).toBe("user@example.com (primary-user)");
+  });
+
+  it("leaves an ordinary sign-in as it is", async () => {
+    mocks.users = { "google-user": { workspaceId: "wk-own", email: "user@example.com" } };
+    expect(await getOperator()).toEqual({ uid: "google-user", email: "user@example.com", name: "Google User" });
+  });
+
+  it.each([
+    ["whose primary is missing", { "google-user": ALIAS }],
+    ["whose primary does not list it", { "google-user": ALIAS, "primary-user": { ...PRIMARY, linkedSignIns: [] } }],
+    ["whose primary is itself an alias", { "google-user": ALIAS, "primary-user": { ...PRIMARY, aliasOf: "third-user" } }],
+    ["that names itself", { "google-user": { ...ALIAS, aliasOf: "google-user" }, }],
+    ["that names no usable uid", { "google-user": { ...ALIAS, aliasOf: "../workspaces/x" } }],
+  ])("refuses an alias %s, issuing no session", async (_case, users) => {
+    mocks.users = users as typeof mocks.users;
+    const response = await POST(request());
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toBe("This sign-in is linked to an account that is not available.");
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(await getOperator()).toBeNull();
+  });
+
+  it("answers unavailable, never a guess, when the registry cannot be read", async () => {
+    mocks.registryDown = true;
+    expect((await POST(request())).status).toBe(503);
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    await expect(getOperator()).rejects.toThrow("Auth unavailable");
+    expect((await apiOperator() as Response).status).toBe(503);
   });
 });
 describe("return path validation", () => {

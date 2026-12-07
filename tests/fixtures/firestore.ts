@@ -95,6 +95,17 @@ export function firestoreFake() {
       if (state.failing) throw new Error("firestore down");
       for (const key of [...store.keys()]) if (key === target.path || key.startsWith(`${target.path}/`)) store.delete(key);
     },
+    /** Deletes staged, then applied all together on commit. */
+    batch() {
+      const deletes: string[] = [];
+      return {
+        delete: (target: Reference) => { deletes.push(target.path); },
+        async commit() {
+          if (state.failing) throw new Error("firestore down");
+          for (const path of deletes) { state.writes++; store.delete(path); }
+        },
+      };
+    },
     collection: (name: string) => ({
       doc: (id: string) => reference(`${name}/${id}`),
       where: (path: string, op: string, expected: unknown) => where(name, path, op, expected),
