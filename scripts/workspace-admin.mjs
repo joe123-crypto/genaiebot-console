@@ -7,6 +7,7 @@
 //   node --env-file=.env.local scripts/workspace-admin.mjs show --email you@example.com
 //   node --env-file=.env.local scripts/workspace-admin.mjs link --email you@example.com --workspace <id>
 //   node --env-file=.env.local scripts/workspace-admin.mjs sweep-bots [--write]
+//   node --env-file=.env.local scripts/workspace-admin.mjs merge-sign-in --primary <uid> --secondary <uid> --discard <workspace id> --workspace <workspace id> --line <account id> [--write]
 //   node --env-file=.env.local scripts/workspace-admin.mjs fleet status
 //   node --env-file=.env.local scripts/workspace-admin.mjs fleet pause --reason "<why>"
 //   node --env-file=.env.local scripts/workspace-admin.mjs fleet resume
@@ -43,6 +44,20 @@
 // src/lib/account-deletion.ts gives. It needs BOT_RAILWAY_API_TOKEN,
 // BOT_RAILWAY_PROJECT_ID and BOT_RAILWAY_ENVIRONMENT_ID; BOT_TEMPLATE_SERVICE_ID
 // is never touched; R2_* is optional and without it pictures are not looked at.
+//
+// `merge-sign-in` folds a second Google sign-in into an account that is a
+// member of another workspace by invite (src/lib/sign-in-alias.ts). The
+// secondary's own workspace (`--discard`) goes the way account deletion takes
+// a workspace -- provisioning fenced, its bot's service and volumes, its
+// pictures, then its tree -- and in between, in one transaction, the
+// secondary's `consoleUsers` document becomes an alias of the primary, the
+// primary lists it in `linkedSignIns`, and the primary's own setup in the
+// workspace it joined starts again. Last, the expired pairing attempts either
+// sign-in left on `--line` in that workspace are cleared. Both Firebase
+// sign-ins are kept. It refuses unless every document is as described, is a
+// dry run unless given `--write`, and can be run again after a failure: what
+// is done is skipped. It needs the same Railway settings as `sweep-bots`, and
+// R2_*.
 //
 // `fleet` drives the release rollout to workspace bots (src/lib/fleet-rollout.ts)
 // by writing its record, consoleFleet/release; the console's own tick does
@@ -259,6 +274,8 @@ async function show({ email }) {
   const user = await auth.getUserByEmail(email);
   const pointer = await db.collection(USERS_COLLECTION).doc(user.uid).get();
   if (!pointer.exists) return `${email} (uid ${user.uid}) has no workspace yet`;
+  const aliasOf = pointer.get("aliasOf");
+  if (aliasOf) return JSON.stringify({ uid: user.uid, aliasOf, note: `signs in as ${aliasOf}: run show with that account's email` }, null, 2);
   const workspace = await db.collection("workspaces").doc(pointer.get("workspaceId")).get();
   const data = workspace.data() ?? {};
   // Who else is in it, and whether this user is there by invite. Emails and
@@ -266,7 +283,8 @@ async function show({ email }) {
   const members = Object.entries(data.members ?? {}).map(([uid, entry]) => ({ uid, email: entry?.email ?? null, role: entry?.role ?? "member" }));
   return JSON.stringify({ uid: user.uid, workspace: workspace.id, name: data.name, ownerUid: data.ownerUid,
                           bot: data.bot ?? null, members, joined: pointer.get("joined") ?? null,
-                          previousWorkspaceId: pointer.get("previousWorkspaceId") ?? null }, null, 2);
+                          previousWorkspaceId: pointer.get("previousWorkspaceId") ?? null,
+                          linkedSignIns: pointer.get("linkedSignIns") ?? [] }, null, 2);
 }
 
 async function link({ email, workspace }) {
@@ -442,6 +460,176 @@ async function sweepBots({ write }) {
   return lines.join("\n");
 }
 
+/** A Firebase uid, as `src/lib/sign-in-alias.ts` accepts one. */
+const UID = /^[A-Za-z0-9_-]{1,128}$/;
+const untilHeld = (lease, now) => typeof lease?.until === "string" && Date.parse(lease.until) > now;
+const isEmpty = (map) => !map || typeof map !== "object" || Object.keys(map).length === 0;
+
+/**
+ * What `merge-sign-in` would do next, or why it must not. Pure, so every
+ * refusal and every half-finished state can be tested without Firestore or
+ * Railway. The documents are as stored (`undefined` when absent).
+ *
+ * @param {{ primaryUid: string, secondaryUid: string, discardId: string, workspaceId: string, lineId: string, now: number,
+ *   primary?: any, secondary?: any, discard?: any, joined?: any,
+ *   services: {id: string, name: string}[], volumes: {volumeId: string, serviceId: string | null, pendingDeletion: boolean}[],
+ *   templateServiceId?: string, pictures: number | null }} state
+ */
+export function mergePlan(state) {
+  const { primaryUid, secondaryUid, discardId, workspaceId, lineId, now, primary, secondary, discard, joined } = state;
+  const refuse = (why) => ({ refuse: why });
+  if (!UID.test(primaryUid ?? "") || !UID.test(secondaryUid ?? "") || primaryUid === secondaryUid) return refuse("--primary and --secondary must be two different uids");
+  if (!WORKSPACE_ID.test(discardId ?? "") || !WORKSPACE_ID.test(workspaceId ?? "") || discardId === workspaceId) return refuse("--discard and --workspace must be two different workspace ids");
+  if (typeof lineId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(lineId)) return refuse("--line must be a line's account id");
+
+  if (!primary) return refuse(`consoleUsers/${primaryUid} does not exist`);
+  if (primary.aliasOf) return refuse(`${primaryUid} is itself an alias of ${primary.aliasOf}`);
+  if (primary.workspaceId !== workspaceId || primary.joined?.workspaceId !== workspaceId) {
+    return refuse(`${primaryUid} is not in ${workspaceId} by invite (points at ${primary.workspaceId ?? "nothing"})`);
+  }
+  if (!joined) return refuse(`workspaces/${workspaceId} does not exist`);
+  if (joined.ownerUid === primaryUid || joined.ownerUid === secondaryUid) return refuse(`${workspaceId} is owned by one of the two sign-ins`);
+  if (!joined.members?.[primaryUid]) return refuse(`${workspaceId} has no member entry for ${primaryUid}`);
+  if (joined.members?.[secondaryUid]) return refuse(`${workspaceId} also lists ${secondaryUid} as a member: merge their entries by hand first`);
+
+  const linked = Array.isArray(primary.linkedSignIns) && primary.linkedSignIns.includes(secondaryUid);
+  const aliased = secondary?.aliasOf === primaryUid;
+  if (aliased !== linked) return refuse(`${secondaryUid} and ${primaryUid} disagree about the link: fix it by hand`);
+  if (!aliased) {
+    if (!secondary) return refuse(`consoleUsers/${secondaryUid} does not exist`);
+    if (secondary.aliasOf) return refuse(`${secondaryUid} is already an alias of ${secondary.aliasOf}`);
+    if (secondary.workspaceId !== discardId) return refuse(`${secondaryUid} points at ${secondary.workspaceId ?? "nothing"}, not ${discardId}`);
+    if (secondary.joined) return refuse(`${secondaryUid} joined a workspace by invite; this only merges a sign-in with a workspace of its own`);
+    if (!discard) return refuse(`workspaces/${discardId} does not exist, but ${secondaryUid} still points at it`);
+  }
+  if (discard) {
+    if (discard.ownerUid !== secondaryUid) return refuse(`${discardId} is not owned by ${secondaryUid}`);
+    if (!isEmpty(discard.members)) return refuse(`${discardId} has other people in it`);
+    if (discard.provisioning?.outcome === "running" && untilHeld(discard.provisioning?.lease, now)) return refuse(`a bot is being built for ${discardId} right now: try again in a minute`);
+    if (untilHeld(discard.release?.lease, now)) return refuse(`${discardId}'s bot is being updated right now: try again in a minute`);
+  }
+  if (state.pictures === null) return refuse("R2_* is not set, so the pictures cannot be checked");
+
+  const service = state.services.find((each) => each.name === `bot-${discardId}`) ?? null;
+  if (service && service.id === state.templateServiceId) return refuse("the template service carries this bot's name: not touching it");
+  const recorded = discard?.provisioning?.railway?.volumeId;
+  const volumes = state.volumes
+    .filter((volume) => !volume.pendingDeletion &&
+      ((service && volume.serviceId === service.id) || (volume.serviceId === null && volume.volumeId === recorded)))
+    .map((volume) => volume.volumeId);
+  const sessions = Object.entries(joined.linkSessions ?? {})
+    .filter(([, session]) => session?.accountId === lineId && [primaryUid, secondaryUid].includes(session?.uid) &&
+      typeof session?.expiresAt === "number" && session.expiresAt < now)
+    .map(([id]) => id);
+
+  const steps = [];
+  if (discard) steps.push("fence");
+  if (service) steps.push("service");
+  if (volumes.length) steps.push("volumes");
+  if (state.pictures > 0) steps.push("pictures");
+  if (!aliased) steps.push("alias");
+  if (discard) steps.push("workspace");
+  if (sessions.length) steps.push("sessions");
+  return { steps, service, volumes, sessions, aliased };
+}
+
+async function mergeSignIn({ primary: primaryUid, secondary: secondaryUid, discard: discardId, workspace: workspaceId, line: lineId, write }) {
+  if (!primaryUid || !secondaryUid || !discardId || !workspaceId || !lineId) {
+    throw new Error("merge-sign-in needs --primary, --secondary, --discard, --workspace and --line");
+  }
+  const settings = railwaySettings();
+  const { db, FieldValue } = await admin();
+  const users = db.collection(USERS_COLLECTION);
+  const workspaces = db.collection("workspaces");
+  const refs = { primary: users.doc(primaryUid), secondary: users.doc(secondaryUid),
+    discard: workspaces.doc(discardId), joined: workspaces.doc(workspaceId) };
+  const read = async () => Object.fromEntries(await Promise.all(Object.entries(refs).map(async ([name, ref]) => [name, (await ref.get()).data()])));
+  const pictures = await bucket();
+  const inventory = await railwayInventory(settings);
+  const keys = pictures && WORKSPACE_ID.test(discardId) ? await pictures.keys(discardId) : null;
+  const ids = { primaryUid, secondaryUid, discardId, workspaceId, lineId };
+  const plan = mergePlan({ ...ids, now: Date.now(), ...await read(), ...inventory,
+    templateServiceId: settings.templateServiceId, pictures: keys ? keys.length : null });
+  if (plan.refuse) throw new Error(`refusing: ${plan.refuse}`);
+
+  const lines = [write ? "Doing what is listed." : "Dry run: nothing was changed. Run again with --write to do what is listed."];
+  const describe = {
+    fence: `fence provisioning on workspaces/${discardId}`,
+    service: `delete Railway service ${plan.service?.name} (${plan.service?.id})`,
+    volumes: `delete Railway volume(s) ${plan.volumes.join(", ")} (Railway erases them after a few days)`,
+    pictures: `delete ${keys?.length ?? 0} picture(s) under workspaces/${discardId}/ and w/${discardId}/`,
+    alias: `make consoleUsers/${secondaryUid} an alias of ${primaryUid}, list it in linkedSignIns, and restart ${primaryUid}'s setup in ${workspaceId}`,
+    workspace: `delete workspaces/${discardId} and everything under it`,
+    sessions: `clear expired pairing attempt(s) ${plan.sessions.join(", ")} on ${lineId} in ${workspaceId}`,
+  };
+  if (!plan.steps.length) lines.push("Nothing left to do: the sign-ins are merged.");
+  for (const step of plan.steps) lines.push(`  ${step}: ${describe[step]}`);
+  if (!write) return lines.join("\n");
+
+  for (const step of plan.steps) {
+    if (step === "fence") {
+      await db.runTransaction(async (transaction) => {
+        const snapshot = await transaction.get(refs.discard);
+        const now = Date.now();
+        if (!snapshot.exists || snapshot.get("ownerUid") !== secondaryUid) throw new Error(`workspaces/${discardId} changed; nothing was deleted`);
+        const run = snapshot.get("provisioning");
+        if ((run?.outcome === "running" && untilHeld(run?.lease, now)) || untilHeld(snapshot.get("release")?.lease, now)) {
+          throw new Error(`${discardId}'s bot is being built or updated right now: try again in a minute`);
+        }
+        transaction.update(refs.discard, { deletingAt: new Date(now).toISOString() });
+      });
+    }
+    if (step === "service") {
+      await railway(settings, `mutation($id: String!, $environmentId: String) { serviceDelete(id: $id, environmentId: $environmentId) }`,
+        { id: plan.service.id, environmentId: settings.environmentId });
+    }
+    if (step === "volumes") {
+      for (const volumeId of plan.volumes) {
+        await railway(settings, `mutation($volumeId: String!) { volumeDelete(volumeId: $volumeId) }`, { volumeId });
+      }
+    }
+    if (step === "pictures") for (const key of keys) await pictures.remove(key);
+    if (step === "alias") {
+      await db.runTransaction(async (transaction) => {
+        const [primary, secondary] = [await transaction.get(refs.primary), await transaction.get(refs.secondary)];
+        // As read for the plan, still: the same checks, on what is there now.
+        if (!primary.exists || primary.get("aliasOf") || primary.get("joined")?.workspaceId !== workspaceId ||
+            !secondary.exists || secondary.get("aliasOf") || secondary.get("workspaceId") !== discardId) {
+          throw new Error("the two sign-ins changed since they were read; run again to see what is left");
+        }
+        // The one place a setup goes back to `pending` after it ended: this
+        // person's setup restarts under the account they will now use.
+        const primaryChange = { linkedSignIns: FieldValue.arrayUnion(secondaryUid),
+          "joined.onboarding": { status: "pending", at: FieldValue.serverTimestamp() } };
+        if (primary.get("previousWorkspaceId") === discardId) primaryChange.previousWorkspaceId = null;
+        transaction.update(refs.primary, primaryChange);
+        // Overwritten whole: no workspaceId is left for anything to follow.
+        transaction.set(refs.secondary, { email: secondary.get("email") ?? null, aliasOf: primaryUid, aliasedAt: FieldValue.serverTimestamp() });
+      });
+    }
+    if (step === "workspace") await db.recursiveDelete(refs.discard);
+    if (step === "sessions") {
+      await db.runTransaction(async (transaction) => {
+        const snapshot = await transaction.get(refs.joined);
+        const sessions = { ...(snapshot.get("linkSessions") ?? {}) };
+        const now = Date.now();
+        let changed = false;
+        for (const id of plan.sessions) {
+          const session = sessions[id];
+          if (session?.accountId === lineId && [primaryUid, secondaryUid].includes(session?.uid) && session.expiresAt < now) {
+            delete sessions[id];
+            changed = true;
+          }
+        }
+        // The whole map, rewritten, as the console's own line registry does.
+        if (changed) transaction.update(refs.joined, { linkSessions: sessions });
+      });
+    }
+    lines.push(`  done: ${step}`);
+  }
+  return lines.join("\n");
+}
+
 export async function main(argv) {
   if (argv[0] === "fleet") return fleet(argv[1], argsOf(["fleet", ...argv.slice(2)]).options);
   const { command, options } = argsOf(argv);
@@ -451,7 +639,8 @@ export async function main(argv) {
   if (command === "show") return show(options);
   if (command === "link") return link(options);
   if (command === "sweep-bots") return sweepBots(options);
-  throw new Error("usage: workspace-admin.mjs create|token|connect-bot|show|link|sweep-bots|fleet (see the top of this file)");
+  if (command === "merge-sign-in") return mergeSignIn(options);
+  throw new Error("usage: workspace-admin.mjs create|token|connect-bot|show|link|sweep-bots|merge-sign-in|fleet (see the top of this file)");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

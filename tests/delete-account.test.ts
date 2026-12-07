@@ -14,8 +14,10 @@ import { getWorkspace, forgetCachedWorkspaces } from "@/src/lib/workspace";
 const firestore = vi.hoisted(() => ({
   recursiveDelete: vi.fn(async () => {}),
   deleteDoc: vi.fn(async () => {}),
-  deleteUser: vi.fn(async () => {}),
+  deleteUser: vi.fn(async (_uid: string) => {}),
   calls: [] as string[],
+  /** The `consoleUsers` documents the deletion reads, by path. */
+  docs: {} as Record<string, Record<string, unknown> | undefined>,
 }));
 
 vi.mock("@/src/lib/firebase-admin", () => ({
@@ -23,11 +25,22 @@ vi.mock("@/src/lib/firebase-admin", () => ({
     recursiveDelete: (ref: { path: string }) => { firestore.calls.push(`recursiveDelete:${ref.path}`); return firestore.recursiveDelete(); },
     collection: (name: string) => ({ doc: (id: string) => ({
       path: `${name}/${id}`,
-      delete: () => { firestore.calls.push(`delete:${name}/${id}`); return firestore.deleteDoc(); },
+      get: async () => {
+        const data = firestore.docs[`${name}/${id}`];
+        return { exists: data !== undefined, get: (field: string) => data?.[field] };
+      },
     }) }),
+    // Deletes are recorded when the batch commits, in the order they were staged.
+    batch: () => {
+      const staged: string[] = [];
+      return {
+        delete: (ref: { path: string }) => { staged.push(ref.path); },
+        commit: async () => { for (const path of staged) firestore.calls.push(`delete:${path}`); return firestore.deleteDoc(); },
+      };
+    },
   }),
   firebaseAdminAuth: () => ({
-    deleteUser: (uid: string) => { firestore.calls.push(`deleteUser:${uid}`); return firestore.deleteUser(); },
+    deleteUser: (uid: string) => { firestore.calls.push(`deleteUser:${uid}`); return firestore.deleteUser(uid); },
   }),
   appOrigin: () => "https://console.example",
   AuthUnavailableError: class extends Error {},
@@ -75,6 +88,7 @@ const request = (extra: Record<string, string> = {}) =>
 
 beforeEach(() => {
   firestore.calls.length = 0;
+  firestore.docs = { "consoleUsers/test-operator": { workspaceId: "test-workspace" } };
   csrf.cookie = "a".repeat(64);
   vi.mocked(getWorkspace).mockResolvedValue(TEST_WORKSPACE);
   vi.mocked(apiOperator).mockResolvedValue(TEST_OPERATOR);
@@ -150,6 +164,45 @@ describe("deleting the signed-in user's account", () => {
   it("says the data went but the sign-in did not, rather than reporting success", async () => {
     firestore.deleteUser.mockRejectedValueOnce(new Error("auth down"));
     await expect(deleteAccount(TEST_OPERATOR)).rejects.toThrow("your sign-in could not be");
+  });
+});
+
+describe("deleting an account that other sign-ins were folded into", () => {
+  beforeEach(() => {
+    firestore.docs = {
+      "consoleUsers/test-operator": { workspaceId: "test-workspace", linkedSignIns: ["second-sign-in", "stranger"] },
+      "consoleUsers/second-sign-in": { email: "second@example.com", aliasOf: "test-operator" },
+      // Listed, but its own document does not say it is this account's.
+      "consoleUsers/stranger": { workspaceId: "their-own" },
+    };
+  });
+
+  it("takes the linked sign-in with it, before the documents that name it, and the primary's sign-in last", async () => {
+    await deleteAccount(TEST_OPERATOR);
+    expect(firestore.calls.slice(-4)).toEqual([
+      "deleteUser:second-sign-in",
+      "delete:consoleUsers/second-sign-in",
+      "delete:consoleUsers/test-operator",
+      "deleteUser:test-operator",
+    ]);
+  });
+
+  it("never deletes a sign-in on the primary's list alone", async () => {
+    await deleteAccount(TEST_OPERATOR);
+    expect(firestore.calls.filter((call) => call.includes("stranger"))).toEqual([]);
+  });
+
+  it("carries on when a retry finds the linked sign-in already gone", async () => {
+    firestore.deleteUser.mockImplementationOnce(async () => { throw Object.assign(new Error("gone"), { code: "auth/user-not-found" }); });
+    await deleteAccount(TEST_OPERATOR);
+    expect(firestore.calls.at(-1)).toBe("deleteUser:test-operator");
+  });
+
+  it("keeps every document, and the primary's sign-in, when a linked sign-in could not be deleted", async () => {
+    firestore.deleteUser.mockImplementationOnce(async () => { throw new Error("auth down"); });
+    await expect(deleteAccount(TEST_OPERATOR)).rejects.toThrow("a linked sign-in could not be");
+    expect(firestore.calls.filter((call) => call.startsWith("delete:"))).toEqual([]);
+    expect(firestore.calls).not.toContain("deleteUser:test-operator");
   });
 });
 

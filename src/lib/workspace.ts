@@ -8,6 +8,7 @@ import { getOperator } from "./auth";
 import type { Operator } from "./auth-types";
 import { BotUnavailableError } from "./bot-errors";
 import { firestoreAdmin } from "./firebase-admin";
+import { USERS_COLLECTION } from "./sign-in-alias";
 import { canManageMembers, memberOf, parseMembers, type Member } from "@/src/domains/workspace-access";
 
 /**
@@ -40,6 +41,10 @@ import { canManageMembers, memberOf, parseMembers, type Member } from "@/src/dom
  * (`rehome`): when the workspace it names no longer lists them, or is gone.
  * Any other pointer to a workspace its user cannot access is refused, never
  * followed and never rewritten.
+ *
+ * A second Google sign-in can be folded into an account: its `consoleUsers`
+ * document then holds `aliasOf` and no pointer, and every request from it is
+ * the primary's by the time it reaches this file (`./sign-in-alias`).
  *
  * There is deliberately no fallback bot. A workspace without one makes no bot
  * call at all, which is what keeps a new sign-up from ever reaching another
@@ -105,7 +110,7 @@ export type BotTarget = { baseUrl: string; token: string; workspaceId: string };
 
 /** The bot's own rule for a workspace id (`GENAIE_WORKSPACE_ID`). */
 export const WORKSPACE_ID = /^[A-Za-z0-9_-]{6,40}$/;
-export const USERS_COLLECTION = "consoleUsers";
+export { USERS_COLLECTION };
 const CACHE_TTL_MS = 30_000;
 
 /** The registry could not be read. Nothing is shown rather than a guess. */

@@ -5,6 +5,7 @@ import { firebaseAdminAuth, firestoreAdmin } from "./firebase-admin";
 import { ProvisioningBusyError, beginDeletion } from "./provision-run";
 import { USERS_COLLECTION, forgetCachedWorkspaces, getWorkspace, readWorkspace, type Workspace } from "./workspace";
 import { memberOf } from "@/src/domains/workspace-access";
+import { forgetCachedAliases, linkedSignInsOf } from "./sign-in-alias";
 import { deleteWorkspacePictures } from "./workspace-pictures";
 
 /**
@@ -27,7 +28,9 @@ import { deleteWorkspacePictures } from "./workspace-pictures";
  *   4. `workspaces/{id}` and everything beneath it -- the registry entry, the
  *      run record and the workspace's own data: groups, campaigns, lines,
  *      settings, audit.
- *   5. `consoleUsers/{uid}`, the pointer to it.
+ *   5. Any other Google sign-in folded into this account
+ *      (`./sign-in-alias`): its Firebase sign-in, then its `consoleUsers`
+ *      document, together with `consoleUsers/{uid}`, the pointer to it.
  *   6. The Firebase sign-in itself.
  *
  * Everything outside Firestore goes first, for two reasons. The run record in
@@ -36,6 +39,12 @@ import { deleteWorkspacePictures } from "./workspace-pictures";
  * into `workspaces/{id}` after its tree is deleted. If Railway or R2 refuses,
  * the deletion stops there with the account intact, and asking again carries
  * on: every step reads before it acts, so what is already gone is skipped.
+ *
+ * A linked sign-in goes with its account, whichever of the two asked: left
+ * behind, it would either be refused for good (its primary gone) or, once
+ * its document went too, sign up afresh as a stranger to everything here.
+ * Only a sign-in whose own document says it is an alias of this account is
+ * deleted; the primary's list alone is never enough to delete someone.
  *
  * The sign-in dies last on purpose. A failure part-way leaves the user able to
  * sign in and ask again, rather than locked out of a half-deleted workspace
@@ -100,15 +109,37 @@ export async function ownedLeftBehind(operator: Operator): Promise<Workspace | n
   return workspace && workspace.ownerUid === operator.uid && !workspace.members?.length ? workspace : null;
 }
 
+/** The sign-ins folded into this account, each confirmed by its own document. */
+async function linkedSignIns(uid: string): Promise<string[]> {
+  const users = firestoreAdmin().collection(USERS_COLLECTION);
+  const listed = linkedSignInsOf(await users.doc(uid).get()).filter((each) => each !== uid);
+  const confirmed: string[] = [];
+  for (const alias of listed) {
+    const snapshot = await users.doc(alias).get();
+    if (snapshot.exists && snapshot.get("aliasOf") === uid) confirmed.push(alias);
+  }
+  return confirmed;
+}
+
+/** A sign-in already gone is what a retry finds, not a failure. */
+async function deleteSignIn(uid: string): Promise<void> {
+  try { await firebaseAdminAuth().deleteUser(uid); }
+  catch (error) {
+    if (!(error && typeof error === "object" && "code" in error && error.code === "auth/user-not-found")) throw error;
+  }
+}
+
 export async function deleteAccount(operator: Operator): Promise<void> {
   let workspace: Workspace | null;
   let owned: Workspace[];
+  let aliases: string[];
   try {
     workspace = await getWorkspace();
     if (!workspace) throw new AccountDeletionError("Sign in to continue.");
     const owner = memberOf(workspace, operator.uid)?.role === "owner";
     const behind = owner ? null : await ownedLeftBehind(operator);
     owned = owner ? [workspace] : behind ? [behind] : [];
+    aliases = await linkedSignIns(operator.uid);
   } catch (error) {
     // The registry could not be read, so which data is this user's is unknown.
     // Deleting the sign-in now would strand it, so nothing is deleted at all.
@@ -124,7 +155,26 @@ export async function deleteAccount(operator: Operator): Promise<void> {
     // One call for the document and every subcollection under it.
     for (const each of owned) await db.recursiveDelete(db.collection("workspaces").doc(each.id));
     if (leaving) await leaveOnDeletion(operator, leaving);
-    await db.collection(USERS_COLLECTION).doc(operator.uid).delete();
+  } catch {
+    forgetCachedWorkspaces();
+    throw new AccountDeletionError();
+  }
+
+  try {
+    // Before their documents: while those still name this account, a retry
+    // from the primary sign-in finds these again.
+    for (const alias of aliases) await deleteSignIn(alias);
+  } catch {
+    forgetCachedWorkspaces();
+    throw new AccountDeletionError("Your data was deleted, but a linked sign-in could not be. Try again shortly.");
+  }
+
+  try {
+    const batch = db.batch();
+    for (const alias of aliases) batch.delete(db.collection(USERS_COLLECTION).doc(alias));
+    batch.delete(db.collection(USERS_COLLECTION).doc(operator.uid));
+    await batch.commit();
+    forgetCachedAliases();
   } catch {
     forgetCachedWorkspaces();
     throw new AccountDeletionError();
