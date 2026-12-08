@@ -276,6 +276,21 @@ export function createBrowserDriver({ dataDir, headless = true, facebookUrl = DE
           await input.first().setInputFiles(
             images.map((image) => ({ name: image.filename, mimeType: image.contentType, buffer: Buffer.from(image.bytes) })),
           );
+          // Facebook leaves "Post" enabled while images upload, and a post sent
+          // then can go out without them. Wait for the "Upload progress" bar to
+          // go and a loaded preview per image to appear.
+          const uploadedBy = Date.now() + 120000;
+          for (;;) {
+            const now = await uploadState(dialog);
+            if (!now.uploading && now.previews >= images.length) break;
+            if (Date.now() > uploadedBy) {
+              throw new PageError(
+                `The images did not finish uploading within 2 minutes (${now.previews} of ${images.length} shown${now.uploading ? ", still uploading" : ""}).`,
+                null,
+              );
+            }
+            await page.waitForTimeout(500);
+          }
         }
 
         const postButton = dialog.getByRole("button", { name: /^post$/i }).first();
@@ -333,6 +348,23 @@ export function createBrowserDriver({ dataDir, headless = true, facebookUrl = DE
     const message = err instanceof Error ? err.message.split("\n")[0] : String(err);
     return new PageError(message, shot);
   }
+}
+
+/**
+ * Whether the composer is still uploading, and how many loaded image previews
+ * it shows. Previews are big; avatars and Facebook's own icons (/rsrc.php/)
+ * are small, and are not counted.
+ *
+ * @param {import("playwright").Locator} dialog
+ * @returns {Promise<{ uploading: boolean, previews: number }>}
+ */
+function uploadState(dialog) {
+  return dialog.evaluate((d) => ({
+    uploading: [...d.querySelectorAll('[role="progressbar"]')].some((e) => e.getClientRects().length > 0),
+    previews: [...d.querySelectorAll("img")].filter(
+      (img) => !img.src.includes("/rsrc.php/") && img.complete && img.naturalWidth > 0 && img.getBoundingClientRect().height >= 80,
+    ).length,
+  }));
 }
 
 /**
