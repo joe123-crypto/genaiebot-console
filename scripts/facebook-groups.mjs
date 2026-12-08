@@ -50,12 +50,16 @@ import { BlockedError, createBrowserDriver, SessionError } from "../src/lib/face
 
 const DATA_DIR = ".facebook-groups";
 const LOG_FILE = `${DATA_DIR}/posts.jsonl`;
-const IMAGE_TYPES = /** @type {Record<string, string>} */ ({
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".png": "image/png",
-  ".webp": "image/webp",
-});
+/** Image types Facebook takes, by their first bytes, and the extension to upload them under. */
+const IMAGE_TYPES = [
+  { contentType: "image/jpeg", ext: ".jpg", matches: (/** @type {Uint8Array} */ b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  { contentType: "image/png", ext: ".png", matches: (/** @type {Uint8Array} */ b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  {
+    contentType: "image/webp",
+    ext: ".webp",
+    matches: (/** @type {Uint8Array} */ b) => ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 12) === "WEBP",
+  },
+];
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MIN_GAP_SECONDS = 60;
 
@@ -393,13 +397,26 @@ async function post(opts, driver) {
 
 // ---------------------------------------------------------------- helpers
 
-/** @param {string} path */
+/**
+ * Reads an image and works out its type from its contents, so files saved
+ * without an extension (e.g. "jpeg(13)" from Downloads) still work.
+ *
+ * @param {string} path
+ */
 async function readImage(path) {
-  const contentType = IMAGE_TYPES[extname(path).toLowerCase()];
-  if (!contentType) throw new UsageError(`${path}: only .jpg, .jpeg, .png and .webp images are supported.`);
   const { size } = await stat(path);
   if (size > MAX_IMAGE_BYTES) throw new UsageError(`${path} is ${Math.round(size / 1024 / 1024)} MB; the limit is 10 MB.`);
-  return { bytes: new Uint8Array(await readFile(path)), contentType, filename: basename(path) };
+  const bytes = new Uint8Array(await readFile(path));
+  const type = IMAGE_TYPES.find((t) => t.matches(bytes));
+  if (!type) throw new UsageError(`${path} is not a JPEG, PNG or WebP image.`);
+  const name = basename(path);
+  const filename = extname(name).toLowerCase() === type.ext || (type.ext === ".jpg" && extname(name).toLowerCase() === ".jpeg") ? name : `${name}${type.ext}`;
+  return { bytes, contentType: type.contentType, filename };
+}
+
+/** @param {Uint8Array} bytes @param {number} start @param {number} end */
+function ascii(bytes, start, end) {
+  return String.fromCharCode(...bytes.subarray(start, end));
 }
 
 /** @param {Record<string, unknown>} entry */
