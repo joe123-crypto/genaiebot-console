@@ -1,33 +1,38 @@
 // @ts-check
-// Post ads into Facebook groups from a connected Facebook account, through
-// Unipile (src/lib/facebook-groups/unipile.mjs). For testing until the console
-// has a UI for it. Needs UNIPILE_API_KEY (and optionally UNIPILE_BASE_URL) in
-// .env.local:
+// Post ads into Facebook groups from a connected Facebook account. For testing
+// until the console has a UI for it. Two drivers do the work:
 //
-//   alias fbg='node --env-file=.env.local scripts/facebook-groups.mjs'
-//   fbg connect [--port 8765]
-//   fbg reconnect --account acc_xxx [--port 8765]
+//   browser (default, free)  src/lib/facebook-groups/browser.mjs
+//     Playwright drives a real Chromium signed in as the account. Each account
+//     is a browser profile under .facebook-groups/profiles/<name>/, which holds
+//     a live Facebook session: keep that folder private. Needs Playwright's
+//     Chromium once: `npx playwright install chromium`.
+//   unipile (paid)           src/lib/facebook-groups/unipile.mjs
+//     Unipile's hosted API. Needs UNIPILE_API_KEY (and optionally
+//     UNIPILE_BASE_URL) in .env.local. Choose it with --driver unipile or
+//     FB_DRIVER=unipile.
+//
+//   alias fbg='node --env-file-if-exists=.env.local scripts/facebook-groups.mjs'
+//   fbg connect --account shop1                 # opens a browser window: sign in to Facebook
 //   fbg accounts
-//   fbg groups --account acc_xxx --keywords "harare" [--limit 50]
-//   fbg post --account acc_xxx --group 123,456 --text "..." [--image ad.jpg] [--gap 180] [--max-groups 5] [--dry-run]
-//   fbg post --account acc_xxx --group 123 --text-file ad.txt --image a.jpg --image b.png
-//   fbg draft --account acc_xxx --draft-id <id>
+//   fbg groups --account shop1 [--keywords harare] [--limit 100] [--headed]
+//   fbg post --account shop1 --group 123 --text "..." --image ad.jpg --dry-run
+//   fbg post --account shop1 --group 123,456 --text-file ad.txt --image a.jpg --image b.png [--gap 180] [--max-groups 5]
 //
-// `connect` prints a Unipile sign-in page and waits on http://localhost:<port>
-// for the browser to come back from it with the new account's id. If the
-// redirect never arrives, `accounts` lists it anyway.
-//
-// `groups` needs keywords: Unipile can only search the account's groups by
-// name, not list them all.
+//   fbg --driver unipile connect [--port 8765]  # prints a Unipile sign-in link
+//   fbg --driver unipile groups --account acc_xxx --keywords harare
+//   fbg --driver unipile draft --account acc_xxx --draft-id <id>
 //
 // `post` posts to one group at a time, `--gap` seconds apart (±20%), and stops
 // the whole run at the first sign that the account must sign in again or is
-// being rate limited. It never retries. Facebook restricts accounts that post
-// the same text into many groups, so the defaults are deliberately slow and
-// small. Every attempt is appended to .facebook-groups/posts.jsonl.
+// being limited or blocked. It never retries. Facebook restricts accounts that
+// post the same text into many groups, so the defaults are deliberately slow
+// and small. Every attempt is appended to .facebook-groups/posts.jsonl.
 //
-// A 202 from Unipile means Facebook has not confirmed the post yet: check it
-// with `draft`, never by posting again.
+// --dry-run with the browser driver opens each group and fills in the post
+// (text and images) without clicking Post, and saves a screenshot under
+// .facebook-groups/screenshots/ so the composer can be checked. With Unipile it
+// sends nothing.
 
 import { createServer } from "node:http";
 import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
@@ -41,9 +46,10 @@ import {
   RECONNECT_STATUSES,
   UNHEALTHY_STATUSES,
 } from "../src/lib/facebook-groups/unipile.mjs";
+import { BlockedError, createBrowserDriver, SessionError } from "../src/lib/facebook-groups/browser.mjs";
 
-const LOG_DIR = ".facebook-groups";
-const LOG_FILE = `${LOG_DIR}/posts.jsonl`;
+const DATA_DIR = ".facebook-groups";
+const LOG_FILE = `${DATA_DIR}/posts.jsonl`;
 const IMAGE_TYPES = /** @type {Record<string, string>} */ ({
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -53,20 +59,25 @@ const IMAGE_TYPES = /** @type {Record<string, string>} */ ({
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MIN_GAP_SECONDS = 60;
 
-const USAGE = `Usage: node --env-file=.env.local scripts/facebook-groups.mjs <command> [options]
+const USAGE = `Usage: node --env-file-if-exists=.env.local scripts/facebook-groups.mjs [--driver browser|unipile] <command> [options]
 
-Commands:
-  connect   [--port 8765]                      Connect a Facebook account (prints a sign-in link)
-  reconnect --account acc_x [--port 8765]      Sign an existing account in again
-  accounts                                     List connected Facebook accounts
-  groups    --account acc_x --keywords TEXT [--limit 50]
-                                               Find the account's groups by name
-  post      --account acc_x --group ID[,ID...] (--text TEXT | --text-file FILE)
-            [--image FILE]... [--gap 180] [--max-groups 5] [--dry-run]
+Commands (browser driver, the default):
+  connect   --account NAME                     Open a browser window and sign in to Facebook
+  accounts                                     List connected accounts and whether they are signed in
+  groups    --account NAME [--keywords TEXT] [--limit 100] [--headed]
+                                               List the account's groups
+  post      --account NAME --group ID[,ID...] (--text TEXT | --text-file FILE)
+            [--image FILE]... [--gap 180] [--max-groups 5] [--dry-run] [--headed]
                                                Post into groups, one at a time
+
+With --driver unipile (paid; needs UNIPILE_API_KEY):
+  connect   [--port 8765]                      Print a Unipile sign-in link
+  reconnect --account acc_x [--port 8765]      Sign an existing account in again
+  accounts | groups (--keywords required) | post (same options)
   draft     --account acc_x --draft-id ID      Check whether a pending post went live`;
 
 const OPTIONS = /** @type {const} */ ({
+  driver: { type: "string" },
   account: { type: "string" },
   port: { type: "string" },
   keywords: { type: "string" },
@@ -78,9 +89,12 @@ const OPTIONS = /** @type {const} */ ({
   gap: { type: "string" },
   "max-groups": { type: "string" },
   "dry-run": { type: "boolean" },
+  headed: { type: "boolean" },
   "draft-id": { type: "string" },
   help: { type: "boolean", short: "h" },
 });
+
+/** @typedef {ReturnType<typeof parseArgs<{ options: typeof OPTIONS, allowPositionals: true }>>["values"]} Opts */
 
 async function main() {
   const { values: opts, positionals } = parseArgs({ options: OPTIONS, allowPositionals: true });
@@ -89,16 +103,28 @@ async function main() {
     console.log(USAGE);
     return;
   }
-  const commands = /** @type {Record<string, (o: typeof opts) => Promise<void>>} */ ({
-    connect: (o) => connect(o, undefined),
-    reconnect: (o) => connect(o, required(o.account, "--account")),
-    accounts: listAccounts,
-    groups: searchGroups,
-    post,
-    draft,
-  });
-  const run = commands[command];
-  if (!run) throw new UsageError(`Unknown command "${command}".`);
+  const driver = opts.driver ?? process.env.FB_DRIVER ?? "browser";
+  /** @type {Record<string, Record<string, (o: Opts) => Promise<void>>>} */
+  const commands = {
+    browser: {
+      connect: browserConnect,
+      reconnect: browserConnect,
+      accounts: browserAccounts,
+      groups: browserGroups,
+      post: (o) => post(o, "browser"),
+    },
+    unipile: {
+      connect: (o) => unipileConnect(o, undefined),
+      reconnect: (o) => unipileConnect(o, required(o.account, "--account")),
+      accounts: unipileAccounts,
+      groups: unipileGroups,
+      post: (o) => post(o, "unipile"),
+      draft: unipileDraft,
+    },
+  };
+  if (!commands[driver]) throw new UsageError(`Unknown driver "${driver}": use browser or unipile.`);
+  const run = commands[driver][command];
+  if (!run) throw new UsageError(`The ${driver} driver has no "${command}" command.`);
   await run(opts);
 }
 
@@ -118,14 +144,60 @@ function positiveInt(value, fallback, flag) {
   return n;
 }
 
-function client() {
+// ---------------------------------------------------------------- browser
+
+/** @param {Opts} opts */
+function browser(opts) {
+  return createBrowserDriver({
+    dataDir: DATA_DIR,
+    headless: !opts.headed,
+    facebookUrl: process.env.FB_BROWSER_FACEBOOK_URL || undefined,
+    log: (message) => console.log(message),
+  });
+}
+
+/** @param {Opts} opts */
+async function browserConnect(opts) {
+  const account = required(opts.account, "--account");
+  const result = await browser(opts).connect(account);
+  console.log(`\nConnected "${result.name}" (Facebook user ${result.userId}). The session is saved in ${DATA_DIR}/profiles/${result.name}/.`);
+}
+
+/** @param {Opts} opts */
+async function browserAccounts(opts) {
+  const accounts = await browser(opts).listAccounts();
+  if (!accounts.length) {
+    console.log("No Facebook accounts connected. Run `connect --account <name>`.");
+    return;
+  }
+  for (const a of accounts) {
+    const state = a.signedIn ? "signed in" : "signed out  <- run `connect` again";
+    console.log(`${a.name}\tuser ${a.userId ?? "?"}\t${state}`);
+  }
+}
+
+/** @param {Opts} opts */
+async function browserGroups(opts) {
+  const account = required(opts.account, "--account");
+  const groups = await browser(opts).listGroups(account, { keywords: opts.keywords, limit: positiveInt(opts.limit, 100, "--limit") });
+  if (!groups.length) {
+    console.log(opts.keywords ? `No groups of this account match "${opts.keywords}".` : "No groups found for this account.");
+    return;
+  }
+  for (const g of groups) console.log(`${g.id}\t${g.name}`);
+  console.log(`\n${groups.length} group(s).`);
+}
+
+// ---------------------------------------------------------------- unipile
+
+function unipile() {
   const apiKey = process.env.UNIPILE_API_KEY;
-  if (!apiKey) throw new UsageError("UNIPILE_API_KEY is not set. Add it to .env.local and run with --env-file=.env.local.");
+  if (!apiKey) throw new UsageError("UNIPILE_API_KEY is not set. Add it to .env.local and run with --env-file-if-exists=.env.local.");
   return createUnipileClient({ apiKey, baseUrl: process.env.UNIPILE_BASE_URL || undefined });
 }
 
-/** @param {{ port?: string }} opts @param {string | undefined} accountId */
-async function connect(opts, accountId) {
+/** @param {Opts} opts @param {string | undefined} accountId */
+async function unipileConnect(opts, accountId) {
   const port = positiveInt(opts.port, 8765, "--port");
   const redirectUri = `http://localhost:${port}/connected`;
   const expiresOn = new Date(Date.now() + 60 * 60 * 1000);
@@ -151,7 +223,7 @@ async function connect(opts, accountId) {
 
   const expiry = new AbortController();
   try {
-    const link = await client().createConnectLink({ redirectUri, expiresOn, accountId });
+    const link = await unipile().createConnectLink({ redirectUri, expiresOn, accountId });
     console.log(`Open this link and sign in to Facebook (valid until ${expiresOn.toLocaleTimeString()}):\n\n  ${link}\n`);
     console.log(`Waiting for the sign-in to come back to ${redirectUri} ... (Ctrl+C to stop; \`accounts\` will show it anyway)`);
     const timeout = sleep(expiresOn.getTime() - Date.now(), null, { signal: expiry.signal }).catch(() => null);
@@ -167,8 +239,8 @@ async function connect(opts, accountId) {
   }
 }
 
-async function listAccounts() {
-  const accounts = await client().listAccounts();
+async function unipileAccounts() {
+  const accounts = await unipile().listAccounts();
   if (!accounts.length) {
     console.log("No Facebook accounts connected. Run `connect`.");
     return;
@@ -185,12 +257,12 @@ async function listAccounts() {
   }
 }
 
-/** @param {{ account?: string, keywords?: string, limit?: string }} opts */
-async function searchGroups(opts) {
+/** @param {Opts} opts */
+async function unipileGroups(opts) {
   const accountId = required(opts.account, "--account");
   const keywords = required(opts.keywords, "--keywords");
   const limit = positiveInt(opts.limit, 50, "--limit");
-  const api = client();
+  const api = unipile();
   let found = 0;
   /** @type {string | undefined} */
   let cursor;
@@ -208,12 +280,24 @@ async function searchGroups(opts) {
   if (!found) console.log(`No groups of this account match "${keywords}".`);
 }
 
-/**
- * @param {{ account?: string, group?: string[], text?: string, "text-file"?: string, image?: string[],
- *   gap?: string, "max-groups"?: string, "dry-run"?: boolean }} opts
- */
-async function post(opts) {
+/** @param {Opts} opts */
+async function unipileDraft(opts) {
   const accountId = required(opts.account, "--account");
+  const draftId = required(opts["draft-id"], "--draft-id");
+  const result = await unipile().resolvePostDraft(accountId, draftId);
+  await log({ at: new Date().toISOString(), driver: "unipile", account: accountId, draftId, ...result });
+  console.log(
+    result.status === "published"
+      ? `Published: ${result.shareUrl ?? `(id ${result.id})`}`
+      : `Still not confirmed (${result.draftStatus}). Check again later; do not post again.`,
+  );
+}
+
+// ---------------------------------------------------------------- post
+
+/** @param {Opts} opts @param {"browser" | "unipile"} driver */
+async function post(opts, driver) {
+  const account = required(opts.account, "--account");
   const groups = [...new Set((opts.group ?? []).flatMap((g) => g.split(",")).map((g) => g.trim()).filter(Boolean))];
   if (!groups.length) throw new UsageError("--group is required.");
   const maxGroups = positiveInt(opts["max-groups"], 5, "--max-groups");
@@ -227,58 +311,87 @@ async function post(opts) {
   const text = opts["text-file"] !== undefined ? await readFile(opts["text-file"], "utf8") : opts.text;
   if (!text?.trim()) throw new UsageError("--text or --text-file is required.");
   const images = await Promise.all((opts.image ?? []).map(readImage));
+  const dryRun = Boolean(opts["dry-run"]);
 
-  console.log(`Posting to ${groups.length} group(s) as ${accountId}, ${gap}s (±20%) apart.`);
+  console.log(`${dryRun ? "Dry run: filling in" : "Posting to"} ${groups.length} group(s) as ${account} (${driver}), ${gap}s (±20%) apart.`);
   console.log(`Text (${text.length} chars): ${text.length > 120 ? `${text.slice(0, 117)}...` : text}`);
   for (const image of images) console.log(`Image: ${image.filename} (${image.contentType}, ${Math.round(image.bytes.length / 1024)} KB)`);
-  if (opts["dry-run"]) {
-    console.log(`\nDry run: would post to ${groups.join(", ")}. Nothing was sent.`);
-    return;
+
+  /** @type {(groupId: string) => Promise<{ entry: Record<string, unknown>, line: string }>} */
+  let postOne;
+  /** @type {() => Promise<void>} */
+  let finish = async () => {};
+  if (driver === "unipile") {
+    if (dryRun) {
+      console.log(`\nDry run: would post to ${groups.join(", ")}. Nothing was sent.`);
+      return;
+    }
+    const api = unipile();
+    postOne = async (groupId) => {
+      const result = await api.postToGroup(account, groupId, { text, images });
+      const line =
+        result.status === "published"
+          ? `posted ${result.shareUrl ?? `(id ${result.id})`}`
+          : `not confirmed yet (${result.draftStatus}). Check with: --driver unipile draft --account ${account} --draft-id ${result.draftId}`;
+      return { entry: { ...result }, line };
+    };
+  } else {
+    const fb = browser(opts);
+    const context = await fb.session(account);
+    finish = () => context.close();
+    postOne = async (groupId) => {
+      const result = await fb.postToGroup(account, groupId, { text, images, dryRun }, { context });
+      const line =
+        result.status === "dry-run"
+          ? `filled in, not posted. Screenshot: ${result.screenshot ?? "(none)"}`
+          : result.status === "pending"
+            ? `submitted, waiting for a group admin to approve it (${result.groupUrl})`
+            : `posted (${result.groupUrl})`;
+      return { entry: { ...result }, line };
+    };
   }
 
-  const api = client();
-  for (const [index, groupId] of groups.entries()) {
-    if (index > 0) {
-      const wait = Math.round(gap * (0.8 + Math.random() * 0.4));
-      console.log(`Waiting ${wait}s before the next group ...`);
-      await sleep(wait * 1000);
+  let failed = 0;
+  try {
+    for (const [index, groupId] of groups.entries()) {
+      if (index > 0) {
+        // A dry run posts nothing, so it only waits long enough not to rush page loads.
+        const wait = dryRun ? 5 : Math.round(gap * (0.8 + Math.random() * 0.4));
+        console.log(`Waiting ${wait}s before the next group ...`);
+        await sleep(wait * 1000);
+      }
+      const at = new Date().toISOString();
+      try {
+        const { entry, line } = await postOne(groupId);
+        await log({ at, driver, account, group: groupId, ...entry });
+        console.log(`✓ ${groupId}: ${line}`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        failed++;
+        await log({ at, driver, account, group: groupId, status: "failed", error: message });
+        console.error(`✗ ${groupId}: ${message}`);
+        if (needsReconnect(err) || err instanceof SessionError) {
+          throw new Error(`Stopped: the account must sign in again. Run: ${driver === "unipile" ? "--driver unipile reconnect" : "connect"} --account ${account}`);
+        }
+        if (isRateLimited(err)) {
+          const after = /** @type {import("../src/lib/facebook-groups/unipile.mjs").UnipileError} */ (err).retryAfter;
+          throw new Error(`Stopped: rate limited${after ? `; Unipile asks to wait ${after}s` : ""}. Remaining groups were not posted.`);
+        }
+        if (err instanceof BlockedError) {
+          throw new Error("Stopped: Facebook is blocking this account from posting. Wait before trying again; remaining groups were not posted.");
+        }
+      }
     }
-    const at = new Date().toISOString();
-    try {
-      const result = await api.postToGroup(accountId, groupId, { text, images });
-      await log({ at, account: accountId, group: groupId, ...result });
-      if (result.status === "published") {
-        console.log(`✓ ${groupId}: posted ${result.shareUrl ?? `(id ${result.id})`}`);
-      } else {
-        console.log(`… ${groupId}: not confirmed yet (${result.draftStatus}). Check with: draft --account ${accountId} --draft-id ${result.draftId}`);
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      await log({ at, account: accountId, group: groupId, status: "failed", error: message });
-      console.error(`✗ ${groupId}: ${message}`);
-      if (needsReconnect(err)) {
-        throw new Error(`Stopped: the account must sign in again. Run: reconnect --account ${accountId}`);
-      }
-      if (isRateLimited(err)) {
-        const after = /** @type {import("../src/lib/facebook-groups/unipile.mjs").UnipileError} */ (err).retryAfter;
-        throw new Error(`Stopped: rate limited${after ? `; Unipile asks to wait ${after}s` : ""}. Remaining groups were not posted.`);
-      }
-    }
+  } finally {
+    await finish();
+  }
+  if (failed) {
+    console.error(`${failed} of ${groups.length} group(s) failed; see ${LOG_FILE}.`);
+    process.exitCode = 1;
   }
 }
 
-/** @param {{ account?: string, "draft-id"?: string }} opts */
-async function draft(opts) {
-  const accountId = required(opts.account, "--account");
-  const draftId = required(opts["draft-id"], "--draft-id");
-  const result = await client().resolvePostDraft(accountId, draftId);
-  await log({ at: new Date().toISOString(), account: accountId, draftId, ...result });
-  console.log(
-    result.status === "published"
-      ? `Published: ${result.shareUrl ?? `(id ${result.id})`}`
-      : `Still not confirmed (${result.draftStatus}). Check again later; do not post again.`,
-  );
-}
+// ---------------------------------------------------------------- helpers
 
 /** @param {string} path */
 async function readImage(path) {
@@ -291,7 +404,7 @@ async function readImage(path) {
 
 /** @param {Record<string, unknown>} entry */
 async function log(entry) {
-  await mkdir(LOG_DIR, { recursive: true });
+  await mkdir(DATA_DIR, { recursive: true });
   await appendFile(LOG_FILE, `${JSON.stringify(entry)}\n`);
 }
 
