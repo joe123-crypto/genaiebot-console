@@ -10,3 +10,6 @@ ui-debug.log
 test-results/
 playwright-report/
 firestore-debug.log
+
+# Facebook group posting test log (scripts/facebook-groups.mjs)
+.facebook-groups/
