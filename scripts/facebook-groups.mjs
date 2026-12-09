@@ -18,6 +18,14 @@
 //   fbg groups --account shop1 [--keywords harare] [--limit 100] [--headed]
 //   fbg post --account shop1 --group 123 --text "..." --image ad.jpg --dry-run
 //   fbg post --account shop1 --group 123,456 --text-file ad.txt --image a.jpg --image b.png [--gap 180] [--max-groups 5]
+//   fbg push --account shop1 --workspace <id> [--bot https://bot.example] [--line shop1]
+//
+// `push` hands the account to a workspace's bot: it becomes the Facebook line
+// fb-<line> there and campaigns post with it (genaebot
+// workspace/docs/facebook-groups.md). It needs BOT_TOKEN_SECRET, and the bot's
+// address from --bot or the workspace registry (FIREBASE_* as for
+// scripts/workspace-admin.mjs). Push again after `connect` when the bot reports
+// the line signed out.
 //
 //   fbg --driver unipile connect [--port 8765]  # prints a Unipile sign-in link
 //   fbg --driver unipile groups --account acc_xxx --keywords harare
@@ -47,6 +55,7 @@ import {
   UNHEALTHY_STATUSES,
 } from "../src/lib/facebook-groups/unipile.mjs";
 import { BlockedError, createBrowserDriver, SessionError } from "../src/lib/facebook-groups/browser.mjs";
+import { pushSession } from "../src/lib/facebook-groups/push.mjs";
 
 const DATA_DIR = ".facebook-groups";
 const LOG_FILE = `${DATA_DIR}/posts.jsonl`;
@@ -73,6 +82,8 @@ Commands (browser driver, the default):
   post      --account NAME --group ID[,ID...] (--text TEXT | --text-file FILE)
             [--image FILE]... [--gap 180] [--max-groups 5] [--dry-run] [--headed]
                                                Post into groups, one at a time
+  push      --account NAME --workspace ID [--bot URL] [--line NAME]
+                                               Give the account to a workspace's bot as line fb-NAME
 
 With --driver unipile (paid; needs UNIPILE_API_KEY):
   connect   [--port 8765]                      Print a Unipile sign-in link
@@ -95,6 +106,9 @@ const OPTIONS = /** @type {const} */ ({
   "dry-run": { type: "boolean" },
   headed: { type: "boolean" },
   "draft-id": { type: "string" },
+  workspace: { type: "string" },
+  bot: { type: "string" },
+  line: { type: "string" },
   help: { type: "boolean", short: "h" },
 });
 
@@ -116,6 +130,7 @@ async function main() {
       accounts: browserAccounts,
       groups: browserGroups,
       post: (o) => post(o, "browser"),
+      push: browserPush,
     },
     unipile: {
       connect: (o) => unipileConnect(o, undefined),
@@ -190,6 +205,34 @@ async function browserGroups(opts) {
   }
   for (const g of groups) console.log(`${g.id}\t${g.name}`);
   console.log(`\n${groups.length} group(s).`);
+}
+
+/** @param {Opts} opts */
+async function browserPush(opts) {
+  const account = required(opts.account, "--account");
+  const workspaceId = required(opts.workspace, "--workspace");
+  const name = (opts.line ?? account).toLowerCase();
+  const origin = opts.bot ?? (await registeredBot(workspaceId));
+  const storageState = await browser(opts).exportState(account);
+  const answer = await pushSession({ origin, workspaceId, name, storageState, actor: process.env.USER || undefined });
+  console.log(`${answer.change === "created" ? "Created" : "Updated"} line ${answer.line} on ${origin} (Facebook user ${answer.facebookUserId}).`);
+  console.log("Next: refresh its groups with POST /internal/console/facebook {\"op\": \"refresh\", \"line\": \"" + answer.line + "\"}.");
+}
+
+/** The bot address the workspace registry holds. @param {string} workspaceId */
+async function registeredBot(workspaceId) {
+  const { applicationDefault, cert, initializeApp } = await import("firebase-admin/app");
+  const { getFirestore } = await import("firebase-admin/firestore");
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  if (!projectId) throw new UsageError("Pass --bot, or set FIREBASE_PROJECT_ID so the workspace registry can be read.");
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
+  const app = initializeApp({ projectId, credential: clientEmail && privateKey
+    ? cert({ projectId, clientEmail, privateKey }) : applicationDefault() }, "facebook-groups-push");
+  const snapshot = await getFirestore(app).collection("workspaces").doc(workspaceId).get();
+  const origin = snapshot.get("bot")?.baseUrl;
+  if (!snapshot.exists || typeof origin !== "string") throw new Error(`Workspace ${workspaceId} has no bot in the registry; pass --bot.`);
+  return origin;
 }
 
 // ---------------------------------------------------------------- unipile

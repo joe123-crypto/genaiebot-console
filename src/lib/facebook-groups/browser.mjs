@@ -325,6 +325,23 @@ export function createBrowserDriver({ dataDir, headless = true, facebookUrl = DE
     },
 
     /**
+     * The profile's session as a Playwright storage state, for `push`.
+     *
+     * @param {string} account
+     */
+    async exportState(account) {
+      const context = await open(account, { headless: true });
+      try {
+        if (!(await signedInUser(context))) {
+          throw new SessionError(`"${account}" is not signed in to Facebook. Run \`connect\` for it first.`);
+        }
+        return await context.storageState();
+      } finally {
+        await context.close().catch(() => {});
+      }
+    },
+
+    /**
      * One browser for several posts in a row. Close it when done.
      *
      * @param {string} account

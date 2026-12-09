@@ -65,6 +65,22 @@ Still to confirm, because Unipile was never live-tested:
 - whether base64 image attachments appear on group posts;
 - whether "Resolve a Post Draft" works for Facebook (Unipile documents it for LinkedIn only).
 
+## Handing an account to a workspace's bot
+
+The bot posts campaigns to Facebook groups itself, with a session pushed from here. In genaebot this is behind `GENAIE_FACEBOOK_GROUPS=1`; see `workspace/docs/facebook-groups.md` there.
+
+```sh
+fbg connect --account shop1                          # sign in here first
+fbg push --account shop1 --workspace <workspace id>  # becomes line fb-shop1 on that bot
+```
+
+- **What is sent:** only the facebook.com and fbcdn.net cookies and storage from the profile. Other sites' sign-ins in the same profile stay here.
+- **What it needs:** `BOT_TOKEN_SECRET`, as for `scripts/workspace-admin.mjs token`. It also needs the bot's address: either `--bot https://…` or `FIREBASE_*` so it can read the workspace registry.
+- **Line name:** `--line` names the line differently from the local profile. Names are lower-case.
+- **When the bot reports the line signed out:** Facebook may challenge a session that suddenly comes from Railway's data centre. Run `connect` (pass the check in the window), then `push` again.
+
+The console UI for lines, group refresh and group picking comes in the next phase. Until then, a session push works from here, and everything else goes through the bot's `POST /internal/console/facebook` route.
+
 ## For the console integration later
 
 - **Server memory:** the browser driver needs Chromium on the server, roughly 300 MB per running account. It also needs one persistent profile folder per connected account, for example on a Railway volume.
