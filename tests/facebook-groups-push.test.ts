@@ -37,6 +37,13 @@ describe("facebook session push", () => {
     expect(sent.storageState.origins).toEqual([{ origin: "https://www.facebook.com", localStorage: [] }]);
   });
 
+  it("uses the bot's own token when one is given", async () => {
+    const { calls, impl } = fakeFetch(200, { ok: true, status: 200, line: "fb-shop1", facebookUserId: "4242", change: "updated" });
+    await pushSession({ origin: "https://bot.example", workspaceId: "wz_test12", name: "shop1",
+      storageState: STATE, fetchImpl: impl, secret: SECRET, token: "own-token" });
+    expect((calls[0].init.headers as Record<string, string>).authorization).toBe("Bearer own-token");
+  });
+
   it("refuses before sending anything when the profile is signed out or the name is bad", async () => {
     const { calls, impl } = fakeFetch(200, { ok: true });
     const signedOut = { cookies: [{ name: "c_user", value: "1", domain: ".evil-facebook.com" }], origins: [] };

@@ -22,9 +22,11 @@
 //
 // `push` hands the account to a workspace's bot: it becomes the Facebook line
 // fb-<line> there and campaigns post with it (genaebot
-// workspace/docs/facebook-groups.md). It needs BOT_TOKEN_SECRET, and the bot's
-// address from --bot or the workspace registry (FIREBASE_* as for
-// scripts/workspace-admin.mjs). Push again after `connect` when the bot reports
+// workspace/docs/facebook-groups.md). It needs the bot's address, from --bot or
+// the workspace registry (FIREBASE_* as for scripts/workspace-admin.mjs), and its
+// token: FBG_BOT_TOKEN if set (the bot's own CONSOLE_API_TOKEN, for the original
+// gateway, whose token is not derived), else one derived from BOT_TOKEN_SECRET.
+// Push again after `connect` when the bot reports
 // the line signed out.
 //
 //   fbg --driver unipile connect [--port 8765]  # prints a Unipile sign-in link
@@ -214,7 +216,8 @@ async function browserPush(opts) {
   const name = (opts.line ?? account).toLowerCase();
   const origin = opts.bot ?? (await registeredBot(workspaceId));
   const storageState = await browser(opts).exportState(account);
-  const answer = await pushSession({ origin, workspaceId, name, storageState, actor: process.env.USER || undefined });
+  const answer = await pushSession({ origin, workspaceId, name, storageState, actor: process.env.USER || undefined,
+    token: process.env.FBG_BOT_TOKEN || undefined });
   console.log(`${answer.change === "created" ? "Created" : "Updated"} line ${answer.line} on ${origin} (Facebook user ${answer.facebookUserId}).`);
   console.log("Next: refresh its groups with POST /internal/console/facebook {\"op\": \"refresh\", \"line\": \"" + answer.line + "\"}.");
 }

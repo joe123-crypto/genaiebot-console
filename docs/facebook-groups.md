@@ -75,7 +75,7 @@ fbg push --account shop1 --workspace <workspace id>  # becomes line fb-shop1 on 
 ```
 
 - **What is sent:** only the facebook.com and fbcdn.net cookies and storage from the profile. Other sites' sign-ins in the same profile stay here.
-- **What it needs:** `BOT_TOKEN_SECRET`, as for `scripts/workspace-admin.mjs token`. It also needs the bot's address: either `--bot https://…` or `FIREBASE_*` so it can read the workspace registry.
+- **What it needs:** the bot's token. That is `FBG_BOT_TOKEN` when set: the bot's own `CONSOLE_API_TOKEN`, which the original `gateway` service needs because its token is not derived. Otherwise it is derived from `BOT_TOKEN_SECRET`, as for `scripts/workspace-admin.mjs token`. It also needs the bot's address: either `--bot https://…` or `FIREBASE_*` so it can read the workspace registry.
 - **Line name:** `--line` names the line differently from the local profile. Names are lower-case.
 - **When the bot reports the line signed out:** Facebook may challenge a session that suddenly comes from Railway's data centre. Run `connect` (pass the check in the window), then `push` again.
 
