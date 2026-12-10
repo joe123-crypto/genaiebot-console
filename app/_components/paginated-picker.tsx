@@ -11,7 +11,7 @@ import type { WriteGate } from "@/src/lib/write-capabilities";
 import type { WriteOutcome } from "@/src/lib/write-outcome";
 import { groupLine, lineNote, lineWithheld, type LineAvailabilityMap } from "@/src/domains/line-availability";
 import { ChannelBadge } from "@/app/_components/channel-badge";
-import { isFacebookGroupId } from "@/src/domains/group-id";
+import { isSideChannelGroupId } from "@/src/domains/group-id";
 /** `weekdays` is set only where the caller offers a schedule and the operator
  *  restricted this row: absent means "leave the posting days as they are". */
 export type PickerChoice = { id: string; name: string; account?: string; memberAccounts?: string[]; status?: Group["status"]; weekdays?: number[]; canPost?: boolean };
@@ -73,8 +73,8 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, l
      undoes it, so a paused line's groups stay tickable -- assigning is
      configuration, not sending. */
   const listed = offered.filter(({ choice }) => selected.has(choice.id) ||
-    // A Facebook group whose account is signed out has nothing to post through either.
-    !(isFacebookGroupId(choice.id) && choice.canPost === false) &&
+    // A Facebook group or Telegram chat whose account is signed out has nothing to post through either.
+    !(isSideChannelGroupId(choice.id) && choice.canPost === false) &&
     (choice.memberAccounts !== undefined || !lineWithheld(groupLine(lines, choice.account ?? ""))));
   const withheld = offered.length - listed.length;
   const selection = Array.from(selected.values()).filter(row => !exclude.includes(row.id));
@@ -143,7 +143,7 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, l
                 });
               }} />
               <span>{row.name} {row.account ? `· ${row.account}` : ""}{note ? ` · ${note}` : ""}</span>
-              {isFacebookGroupId(row.id) ? <ChannelBadge channel="facebook" /> : null}
+              {isSideChannelGroupId(row.id) ? <ChannelBadge jid={row.id} /> : null}
               {campaignCountLabel ? <span className="inline-meta picker-campaign-count">{campaignCountLabel}</span> : null}
             </label>
             {offerDays && chosen ? <div className="campaign-group-option-schedule">

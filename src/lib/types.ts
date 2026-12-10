@@ -4,7 +4,7 @@
 
 export type GroupStatus = "active" | "on-hold" | "admin-only" | "not-a-member";
 export type ActivityTier = "busy" | "normal" | "quiet";
-export type GroupSource = "whatsapp" | "facebook" | "operator" | "git" | null;
+export type GroupSource = "whatsapp" | "facebook" | "telegram" | "operator" | "git" | null;
 
 /** Observations only: these never drive targeting or advertising caps. */
 export type GroupMetrics = {
@@ -176,6 +176,9 @@ export type Campaign = {
    *  Facebook groups, or with them switched off. */
   facebookCount?: number;
   facebookAccounts?: Record<string, number>;
+  /** The same for Telegram chats and the Telegram accounts posting to them. */
+  telegramCount?: number;
+  telegramAccounts?: Record<string, number>;
   source: "git" | "console";
   error: string | null;
 };

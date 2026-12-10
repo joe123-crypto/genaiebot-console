@@ -207,6 +207,9 @@ export function CampaignsTable({
                   {rosterAvailable && campaign.facebookCount ? (
                     <div className="cell-muted">+ {campaign.facebookCount} on Facebook</div>
                   ) : null}
+                  {rosterAvailable && campaign.telegramCount ? (
+                    <div className="cell-muted">+ {campaign.telegramCount} on Telegram</div>
+                  ) : null}
                   {rosterAvailable && campaign.weeklyCount > 0 ? (
                     <StatusLabel className="" style={{ marginTop: 4 }}>
                       {campaign.weeklyCount} weekly only

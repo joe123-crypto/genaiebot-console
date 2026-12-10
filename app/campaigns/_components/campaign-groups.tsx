@@ -22,7 +22,7 @@ import { useLineAvailability } from "@/app/_components/use-line-availability";
 import { StoppedLinesNotice } from "@/app/_components/line-notice";
 import { groupLine, lineNote, lineReason, lineStopped } from "@/src/domains/line-availability";
 import { ChannelBadge } from "@/app/_components/channel-badge";
-import { isFacebookGroupId } from "@/src/domains/group-id";
+import { isSideChannelGroupId } from "@/src/domains/group-id";
 
 type Props = {
   slug: string;
@@ -138,7 +138,7 @@ function AddGroupsDialog({ groups, close, add }: {
               setSelected(event.target.checked ? [...validSelection, group.jid] : validSelection.filter((jid) => jid !== group.jid));
             }} />
             <span>
-              <span className="cell-strong group-name-line">{groupLabel(group)}{isFacebookGroupId(group.jid) ? <ChannelBadge channel="facebook" /> : null}</span>
+              <span className="cell-strong group-name-line">{groupLabel(group)}{isSideChannelGroupId(group.jid) ? <ChannelBadge jid={group.jid} /> : null}</span>
               <span className="cell-mono">{shortJid(group.jid)} · {group.account}</span>
             </span>
           </label>
@@ -498,7 +498,7 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
               return (
               <tr key={group.jid}>
                 <td>
-                  <div className="cell-strong group-name-line">{groupLabel(group)}{isFacebookGroupId(group.jid) ? <ChannelBadge channel="facebook" /> : null}</div>
+                  <div className="cell-strong group-name-line">{groupLabel(group)}{isSideChannelGroupId(group.jid) ? <ChannelBadge jid={group.jid} /> : null}</div>
                   <div className="cell-mono">{shortJid(group.jid)}</div>
                   {!live ? <StatusLabel className="pill-info campaign-group-draft-badge">Draft addition</StatusLabel> : null}
                 </td>

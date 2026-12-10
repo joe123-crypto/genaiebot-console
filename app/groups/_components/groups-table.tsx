@@ -43,9 +43,16 @@ import {
 } from "@/src/domains/line-availability";
 import type { Group, GroupStatus } from "@/src/lib/types";
 import { ChannelBadge } from "@/app/_components/channel-badge";
-import { facebookGroupUrl, isFacebookGroupId } from "@/src/domains/group-id";
+import { channelOf, facebookGroupUrl } from "@/src/domains/group-id";
 
 const FACEBOOK_LEAVE: WriteGate = { allowed: false, reason: "Leave a Facebook group on Facebook itself; deleting here only removes its settings." };
+const TELEGRAM_LEAVE: WriteGate = { allowed: false, reason: "Leave a Telegram chat in Telegram itself; deleting here only removes its settings." };
+const SIDE_CHANNEL = {
+  facebook: { account: "Facebook account", leave: FACEBOOK_LEAVE,
+    cap: "Facebook groups get at most one post a day; each account makes at most 10 posts a day." },
+  telegram: { account: "Telegram account", leave: TELEGRAM_LEAVE,
+    cap: "Telegram chats get at most one post a day per campaign; each account makes at most 30 posts a day." },
+} as const;
 
 /** What the row actions may do, worked out on the server from the console's
  *  switch and the bot's own report, and the vocabulary the Edit form offers. */
@@ -421,11 +428,13 @@ export function GroupsTable({
           <tbody>
             {visible.map((group) => {
               const line = lineOf(group);
-              const facebook = isFacebookGroupId(group.jid);
-              // A Facebook group's line is an account on the bot, not a WhatsApp
-              // line: it stops when its sign-in does, which the bot reports as canPost.
-              const signedOut = facebook && group.canPost === false;
-              const stopped = facebook ? signedOut : lineStopped(line);
+              const channel = channelOf(group.jid);
+              const side = channel === "whatsapp" ? null : SIDE_CHANNEL[channel];
+              // A Facebook group's or Telegram chat's line is an account on the
+              // bot, not a WhatsApp line: it stops when its sign-in does, which
+              // the bot reports as canPost.
+              const signedOut = side !== null && group.canPost === false;
+              const stopped = side ? signedOut : lineStopped(line);
               return (
               <Fragment key={group.jid}>
                 <tr data-live-id={group.jid} className={stopped ? "row-line-off" : undefined}>
@@ -440,8 +449,8 @@ export function GroupsTable({
                     </td>
                   ) : null}
                   <td className="group-name-cell">
-                    <div className="cell-strong group-name-line">{groupLabel(group)}{facebook ? <ChannelBadge channel="facebook" /> : null}</div>
-                    <div className="cell-mono">{facebook
+                    <div className="cell-strong group-name-line">{groupLabel(group)}{side ? <ChannelBadge channel={channel} /> : null}</div>
+                    <div className="cell-mono">{channel === "facebook"
                       ? <a className="link" href={facebookGroupUrl(group.jid) ?? undefined} target="_blank" rel="noreferrer">{shortJid(group.jid)}</a>
                       : shortJid(group.jid)}</div>
                   </td>
@@ -456,7 +465,7 @@ export function GroupsTable({
                   <td className="cell-muted">
                     {group.account}{stopped ? " " : null}
                     {signedOut ? (
-                      <Link prefetch={false} href="/channels" className="line-state-link" title="This Facebook account is signed out. Reconnect it on Channels.">
+                      <Link prefetch={false} href="/channels" className="line-state-link" title={`This ${side?.account} is signed out. Reconnect it on Channels.`}>
                         <StatusLabel className=" pill-warning line-state">Signed out</StatusLabel></Link>
                     ) : stopped ? (
                       <StatusLabel className={` ${line.tone} line-state`}
@@ -467,8 +476,8 @@ export function GroupsTable({
                   <td><DmcValue metrics={group.metrics} /></td>
                   <td><MemberValue metrics={group.metrics} zone={displayZone} /></td>
                   <td>
-                    {facebook ? (
-                      <span className="cell-muted" title="Facebook groups get at most one post a day; each account makes at most 10 posts a day.">1 a day</span>
+                    {side ? (
+                      <span className="cell-muted" title={side.cap}>1 a day</span>
                     ) : group.cap === null ? (
                       <span className="cell-muted">—</span>
                     ) : (
@@ -581,7 +590,7 @@ export function GroupsTable({
                         account={group.account}
                         onIncomplete={(label, warnings) => setIncomplete({ label, warnings })}
                         gate={editing.delete}
-                        leaveGate={facebook ? FACEBOOK_LEAVE : editing.leave}
+                        leaveGate={side ? side.leave : editing.leave}
                         clearGate={editing.clearRecords}
                       />
                     </td>
