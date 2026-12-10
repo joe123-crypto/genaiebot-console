@@ -8,8 +8,8 @@ vi.mock("@/src/config", async (importOriginal) => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import {
-  checkTelegramAction, disconnectTelegramAction, loadTelegramLines, startTelegramSignInAction, submitTelegramCodeAction,
-  submitTelegramPasswordAction,
+  checkTelegramAction, disconnectTelegramAction, loadTelegramLines, refreshTelegramAction, startTelegramSignInAction,
+  submitTelegramCodeAction, submitTelegramPasswordAction,
 } from "@/app/channels/telegram-actions";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -20,7 +20,7 @@ beforeEach(() => { config.writes = true; fetchMock.mockReset(); vi.stubGlobal("f
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Telegram account actions", () => {
-  it("signs in with phone and code, then reads the account's chats", async () => {
+  it("signs in with phone and code, and leaves reading the chats to its own request", async () => {
     fetchMock
       .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "code_sent", codeLength: 5, delivery: "app" }))
       .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "signed_in", telegramUserId: "777" }))
@@ -28,7 +28,9 @@ describe("Telegram account actions", () => {
     const started = await startTelegramSignInAction("Shop1", "+263 77 111 1111");
     expect(started).toMatchObject({ ok: true, step: "code", line: "tg-shop1", message: expect.stringMatching(/Telegram app/) });
     const done = await submitTelegramCodeAction("tg-shop1", "12 345");
-    expect(done).toEqual({ ok: true, step: "done", line: "tg-shop1", message: "Connected tg-shop1. 12 chats it can post in." });
+    // No refresh in the same action: code (up to 150 s) plus a refresh (up to 240 s) would outlast the page's 300 s.
+    expect(done).toEqual({ ok: true, step: "done", line: "tg-shop1", message: "Connected tg-shop1." });
+    expect(await refreshTelegramAction("tg-shop1")).toEqual({ ok: true, message: "tg-shop1: 12 chats it can post in." });
     expect(sent()).toEqual([
       { op: "login", name: "shop1", phone: "+263771111111", actor: TEST_ACTOR },
       { op: "code", line: "tg-shop1", code: "12345", actor: TEST_ACTOR },
@@ -43,7 +45,7 @@ describe("Telegram account actions", () => {
       .mockResolvedValueOnce(ok({ line: "tg-shop1", groupCount: 1 }));
     expect(await submitTelegramCodeAction("tg-shop1", "12345")).toEqual({ ok: true, step: "password", line: "tg-shop1", hint: "pet" });
     const done = await submitTelegramPasswordAction("tg-shop1", "hunter2");
-    expect(done).toMatchObject({ ok: true, step: "done", message: "Connected tg-shop1. 1 chat it can post in." });
+    expect(done).toMatchObject({ ok: true, step: "done", message: "Connected tg-shop1." });
     expect(sent()[1]).toEqual({ op: "password", line: "tg-shop1", password: "hunter2", actor: TEST_ACTOR });
     expect(JSON.stringify(done)).not.toContain("hunter2");
   });

@@ -90,26 +90,17 @@ export async function startTelegramSignInAction(name: string, phone: string): Pr
   } catch (error) { return failed(error); }
 }
 
-/** What happens once Telegram accepts the sign-in: read the chats it can post in. */
-async function finished(line: string): Promise<TelegramSignInOutcome> {
-  refresh();
-  try {
-    const refreshed = await telegramRequest({ op: "refresh", line });
-    refresh();
-    const count = typeof refreshed.groupCount === "number" ? refreshed.groupCount : 0;
-    return { ok: true, step: "done", line, message: `Connected ${line}. ${count === 1 ? "1 chat" : `${count} chats`} it can post in.` };
-  } catch (error) {
-    const detail = error instanceof TelegramApiError ? error.message : null;
-    if (detail === null) throw error;
-    return { ok: true, step: "done", line, message: `Connected ${line}, but reading its chats failed: ${detail} Use Refresh chats to try again.` };
-  }
-}
-
-function afterStep(line: string, answer: Record<string, unknown>): Promise<TelegramSignInOutcome> | TelegramSignInOutcome {
+/**
+ * Where the bot's answer leaves the sign-in. A finished sign-in does not read
+ * the account's chats here: that can take minutes, and with the code step it
+ * could outlast the page's 300 s. The band calls refreshTelegramAction next.
+ */
+function afterStep(line: string, answer: Record<string, unknown>): TelegramSignInOutcome {
   if (answer.step === "password_needed") {
     return { ok: true, step: "password", line, hint: typeof answer.hint === "string" ? answer.hint.slice(0, 100) : null };
   }
-  return finished(line);
+  refresh();
+  return { ok: true, step: "done", line, message: `Connected ${line}.` };
 }
 
 /** Step two: the code. Finishes the sign-in, or asks for the two-step password. */
@@ -120,7 +111,7 @@ export async function submitTelegramCodeAction(line: string, code: string): Prom
   const digits = typeof code === "string" ? code.replace(/[\s-]/g, "") : "";
   if (!/^[0-9]{4,8}$/.test(digits)) return { ok: false, detail: "The code is the 5 digits Telegram sent." };
   try {
-    return await afterStep(line, await telegramRequest({ op: "code", line, code: digits, actor: allowed.actor }));
+    return afterStep(line, await telegramRequest({ op: "code", line, code: digits, actor: allowed.actor }));
   } catch (error) { return failed(error); }
 }
 
@@ -131,7 +122,7 @@ export async function submitTelegramPasswordAction(line: string, password: strin
   if (!validLine(line)) return { ok: false, detail: "No valid Telegram account was named." };
   if (typeof password !== "string" || !password || password.length > 256) return { ok: false, detail: "Enter the two-step verification password." };
   try {
-    return await afterStep(line, await telegramRequest({ op: "password", line, password, actor: allowed.actor }));
+    return afterStep(line, await telegramRequest({ op: "password", line, password, actor: allowed.actor }));
   } catch (error) { return failed(error); }
 }
 

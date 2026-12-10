@@ -21,7 +21,8 @@ type Op =
   | { op: "password"; line: string; password: string; actor: string };
 
 const TIMEOUT_MS: Record<Op["op"], number> = {
-  lines: 10_000, groups: 10_000, login: 60_000, code: 90_000, password: 90_000, remove: 60_000, check: 60_000, refresh: 240_000,
+  // code/password: the bot gives Telegram 60 s, then may write the line (60 s more).
+  lines: 10_000, groups: 10_000, login: 75_000, code: 150_000, password: 150_000, remove: 75_000, check: 75_000, refresh: 240_000,
 };
 
 export const TELEGRAM_OFF = "Telegram posting isn't turned on for your bot.";

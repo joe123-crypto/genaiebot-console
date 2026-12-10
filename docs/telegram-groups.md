@@ -24,7 +24,11 @@ Telegram support says its version can't post to Telegram yet.
 2. Enter the code.
 3. If the account has two-step verification, enter its password. The hint is shown.
 
-The bot then reads every chat the account can post in. Those are groups and supergroups where it
+Once signed in, the band reads every chat the account can post in, as a request of its own (it can
+take minutes for a large account, and the sign-in step already used part of the page's 300 s). A
+new Connect under a name already in use is refused; Reconnect is how an existing account signs in
+again. The bot also reads the chats again by itself before posting when its list is over three days
+old, so Refresh chats is only needed to see newly joined chats sooner. Those are groups and supergroups where it
 may write with links, and channels it runs with the right to post. They appear on **Groups** with a
 Telegram badge, ready to add to campaigns.
 

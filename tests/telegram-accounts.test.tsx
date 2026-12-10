@@ -5,7 +5,7 @@ vi.mock("@/app/channels/telegram-actions", () => ({
   startTelegramSignInAction: vi.fn(), submitTelegramCodeAction: vi.fn(), submitTelegramPasswordAction: vi.fn(),
 }));
 import { TelegramAccounts } from "@/app/channels/telegram-accounts";
-import { ConnectTelegramFields, EMPTY_TELEGRAM_CONNECT } from "@/app/channels/connect-telegram-dialog";
+import { ConnectTelegramFields, EMPTY_TELEGRAM_CONNECT, connectRefusal } from "@/app/channels/connect-telegram-dialog";
 import { ChannelBadge } from "@/app/_components/channel-badge";
 import type { TelegramLine } from "@/src/lib/telegram-types";
 
@@ -38,6 +38,14 @@ describe("the Channels page's Telegram band", () => {
     const password = fields("password", { hint: "pet" });
     expect(password).toContain('type="password"');
     expect(password).toContain("Hint: pet");
+  });
+
+  it("refuses a new Connect under a name already in use, but not a Reconnect", () => {
+    const lines = [{ line: "tg-shop1" }];
+    expect(connectRefusal({ ...EMPTY_TELEGRAM_CONNECT, name: "shop1" }, lines)).toMatch(/tg-shop1 already exists/);
+    expect(connectRefusal({ ...EMPTY_TELEGRAM_CONNECT, name: "shop1", fixedName: true }, lines)).toBeNull();
+    expect(connectRefusal({ ...EMPTY_TELEGRAM_CONNECT, name: "shop2" }, lines)).toBeNull();
+    expect(connectRefusal({ ...EMPTY_TELEGRAM_CONNECT, step: "code", name: "shop1" }, lines)).toBeNull();
   });
 
   it("badges Telegram chats", () => {

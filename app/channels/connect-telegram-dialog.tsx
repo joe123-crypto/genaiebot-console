@@ -23,6 +23,18 @@ export const EMPTY_TELEGRAM_CONNECT: TelegramConnectDraft = {
 };
 
 /**
+ * Why a new Connect cannot go ahead, before anything is sent: a name already in
+ * use would replace that account's sign-in. Reconnect (a fixed name) is the way
+ * to sign an existing line in again.
+ */
+export function connectRefusal(draft: TelegramConnectDraft, lines: { line: string }[]): string | null {
+  if (draft.step !== 'phone' || draft.fixedName) return null;
+  const line = `tg-${draft.name.trim()}`;
+  return lines.some((existing) => existing.line === line)
+    ? `${line} already exists. Use its Reconnect, or choose another name.` : null;
+}
+
+/**
  * The Connect dialog's fields, one step at a time: the account's phone, the
  * code Telegram sends, and the two-step verification password when the account
  * has one. The fields are plain inputs with autocomplete off; nothing is

@@ -15,7 +15,7 @@ import {
   checkTelegramAction, disconnectTelegramAction, loadTelegramLines, refreshTelegramAction, startTelegramSignInAction,
   submitTelegramCodeAction, submitTelegramPasswordAction, type TelegramOutcome, type TelegramSignInOutcome,
 } from './telegram-actions';
-import { ConnectTelegramFields, EMPTY_TELEGRAM_CONNECT, type TelegramConnectDraft } from './connect-telegram-dialog';
+import { ConnectTelegramFields, EMPTY_TELEGRAM_CONNECT, connectRefusal, type TelegramConnectDraft } from './connect-telegram-dialog';
 
 type Busy = { line: string; what: 'check' | 'refresh' | 'disconnect' } | null;
 
@@ -71,12 +71,22 @@ export function TelegramAccounts({ initial = null, writable }: {
     const draft = connecting;
     if (!draft) return;
     setConnectError(null); setNotice(null);
+    const refusal = connectRefusal(draft, view?.lines ?? []);
+    if (refusal) { setConnectError(refusal); return; }
     startTransition(async () => {
       const outcome = draft.step === 'phone' ? await startTelegramSignInAction(draft.name, draft.phone)
         : draft.step === 'code' ? await submitTelegramCodeAction(draft.line ?? '', draft.code)
         : await submitTelegramPasswordAction(draft.line ?? '', draft.password);
       advance(draft, outcome);
-      if (outcome.ok && outcome.step === 'done') await reload();
+      if (!outcome.ok || outcome.step !== 'done') return;
+      // Signed in: read its chats as a request of its own (it can take minutes).
+      await reload();
+      setBusy({ line: outcome.line, what: 'refresh' });
+      try {
+        const read = await refreshTelegramAction(outcome.line);
+        setNotice(read.ok ? { ok: true, text: `${outcome.message} ${read.message}` }
+          : { ok: false, text: `${outcome.message} Reading its chats failed: ${read.detail} Use Refresh chats to try again.` });
+      } finally { await reload(); setBusy(null); }
     });
   };
   const disconnect = () => {
