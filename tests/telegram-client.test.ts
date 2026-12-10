@@ -20,6 +20,7 @@ describe("the bot's Telegram route", () => {
     fetchMock.mockResolvedValueOnce(Response.json({ lines: [line], ok: true, status: 200 }));
     expect(checkTelegramLines(await telegramRequest({ op: "lines" }, target))).toEqual([line]);
     const [url, init] = fetchMock.mock.calls[0];
+    expect(init?.redirect).toBe("error");
     expect(url).toBe("https://bot.example/internal/console/telegram");
     expect((init?.headers as Record<string, string>).authorization).toBe(`Bearer ${target.token}`);
     expect(JSON.parse(String(init?.body))).toEqual({ op: "lines" });
@@ -32,11 +33,16 @@ describe("the bot's Telegram route", () => {
     expect(await failure(telegramRequest({ op: "lines" }, target))).toMatchObject({ availability: "unsupported", message: TELEGRAM_UNSUPPORTED });
     fetchMock.mockResolvedValueOnce(Response.json({ ok: false, status: 400, error: "That code is not right." }, { status: 400 }));
     expect(await failure(telegramRequest({ op: "code", line: "tg-shop1", code: "11111", actor: "a" }, target)))
-      .toMatchObject({ status: 400, message: "That code is not right." });
+      .toMatchObject({ status: 400, message: "Telegram did not accept the code. Check it or start sign-in again." });
     fetchMock.mockResolvedValueOnce(Response.json({ ok: false, status: 409, error: "tg-shop1 is busy posting or being checked; try again in a few minutes." }, { status: 409 }));
     expect((await failure(telegramRequest({ op: "check", line: "tg-shop1" }, target))).message).toMatch(/busy: a campaign is posting/);
     fetchMock.mockResolvedValueOnce(Response.json({ ok: false, status: 429, error: "Telegram is limiting this account: PEER_FLOOD" }, { status: 429 }));
     expect(await failure(telegramRequest({ op: "refresh", line: "tg-shop1" }, target))).toMatchObject({ status: 429 });
+  });
+
+  it("keeps raw account diagnostics off the client", () => {
+    expect(checkTelegramLines({ lines: [{ ...line, error: "private upstream detail" }] })[0].error)
+      .toBe("Telegram could not verify the account.");
   });
 
   it("refuses an answer it cannot trust", () => {

@@ -63,7 +63,7 @@ export function TelegramAccounts({ initial = null, writable }: {
   const advance = (draft: TelegramConnectDraft, outcome: TelegramSignInOutcome) => {
     if (!outcome.ok) { setConnectError(outcome.detail); return; }
     if (outcome.step === 'code') { setConnecting({ ...draft, step: 'code', line: outcome.line, sent: outcome.message, code: '' }); return; }
-    if (outcome.step === 'password') { setConnecting({ ...draft, step: 'password', line: outcome.line, hint: outcome.hint, password: '' }); return; }
+    if (outcome.step === 'password') { setConnecting({ ...draft, step: 'password', line: outcome.line, hint: outcome.hint, code: '', password: '' }); return; }
     setConnecting(null);
     setNotice({ ok: true, text: outcome.message });
   };
@@ -74,7 +74,7 @@ export function TelegramAccounts({ initial = null, writable }: {
     const refusal = connectRefusal(draft, view?.lines ?? []);
     if (refusal) { setConnectError(refusal); return; }
     startTransition(async () => {
-      const outcome = draft.step === 'phone' ? await startTelegramSignInAction(draft.name, draft.phone)
+      const outcome = draft.step === 'phone' ? await startTelegramSignInAction(draft.name, draft.phone, draft.fixedName)
         : draft.step === 'code' ? await submitTelegramCodeAction(draft.line ?? '', draft.code)
         : await submitTelegramPasswordAction(draft.line ?? '', draft.password);
       advance(draft, outcome);

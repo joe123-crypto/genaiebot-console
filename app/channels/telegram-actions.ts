@@ -72,9 +72,10 @@ export async function loadTelegramLines(): Promise<TelegramLinesView> {
 }
 
 /** Step one: Telegram sends a code to the account (usually in the Telegram app). */
-export async function startTelegramSignInAction(name: string, phone: string): Promise<TelegramSignInOutcome> {
+export async function startTelegramSignInAction(name: string, phone: string, reconnect = false): Promise<TelegramSignInOutcome> {
   const allowed = await guard();
   if (!("actor" in allowed)) return asFailure(allowed);
+  if (typeof reconnect !== "boolean") return { ok: false, detail: "Invalid Telegram sign-in mode." };
   const lineName = typeof name === "string" ? name.trim().toLowerCase() : "";
   if (!TELEGRAM_LINE_NAME.test(lineName)) {
     return { ok: false, detail: "Name the account with lowercase letters, digits, - or _ (up to 40), starting with a letter or digit." };
@@ -82,8 +83,9 @@ export async function startTelegramSignInAction(name: string, phone: string): Pr
   const number = typeof phone === "string" ? normaliseTelegramPhone(phone) : null;
   if (!number) return { ok: false, detail: "Enter the account's phone number with its country code, like +263 77 123 4567." };
   try {
-    const answer = await telegramRequest({ op: "login", name: lineName, phone: number, actor: allowed.actor });
-    const line = typeof answer.line === "string" ? answer.line : `tg-${lineName}`;
+    const answer = await telegramRequest({ op: "login", name: lineName, phone: number, actor: allowed.actor, reconnect });
+    const line = `tg-${lineName}`;
+    if (answer.line !== line || answer.step !== "code_sent") return invalidSignIn();
     const where = answer.delivery === "app" || answer.delivery === "App"
       ? "in the Telegram app on the account's phone or computer" : "by Telegram";
     return { ok: true, step: "code", line, message: `Telegram sent a code ${where}.` };
@@ -95,10 +97,16 @@ export async function startTelegramSignInAction(name: string, phone: string): Pr
  * the account's chats here: that can take minutes, and with the code step it
  * could outlast the page's 300 s. The band calls refreshTelegramAction next.
  */
-function afterStep(line: string, answer: Record<string, unknown>): TelegramSignInOutcome {
-  if (answer.step === "password_needed") {
+function invalidSignIn(): { ok: false; detail: string } {
+  return { ok: false, detail: "Your bot returned an invalid Telegram sign-in response." };
+}
+
+function afterStep(line: string, answer: Record<string, unknown>, allowPassword: boolean): TelegramSignInOutcome {
+  if (answer.line !== line) return invalidSignIn();
+  if (allowPassword && answer.step === "password_needed") {
     return { ok: true, step: "password", line, hint: typeof answer.hint === "string" ? answer.hint.slice(0, 100) : null };
   }
+  if (answer.step !== "signed_in") return invalidSignIn();
   refresh();
   return { ok: true, step: "done", line, message: `Connected ${line}.` };
 }
@@ -111,7 +119,7 @@ export async function submitTelegramCodeAction(line: string, code: string): Prom
   const digits = typeof code === "string" ? code.replace(/[\s-]/g, "") : "";
   if (!/^[0-9]{4,8}$/.test(digits)) return { ok: false, detail: "The code is the 5 digits Telegram sent." };
   try {
-    return afterStep(line, await telegramRequest({ op: "code", line, code: digits, actor: allowed.actor }));
+    return afterStep(line, await telegramRequest({ op: "code", line, code: digits, actor: allowed.actor }), true);
   } catch (error) { return failed(error); }
 }
 
@@ -122,7 +130,7 @@ export async function submitTelegramPasswordAction(line: string, password: strin
   if (!validLine(line)) return { ok: false, detail: "No valid Telegram account was named." };
   if (typeof password !== "string" || !password || password.length > 256) return { ok: false, detail: "Enter the two-step verification password." };
   try {
-    return afterStep(line, await telegramRequest({ op: "password", line, password, actor: allowed.actor }));
+    return afterStep(line, await telegramRequest({ op: "password", line, password, actor: allowed.actor }), false);
   } catch (error) { return failed(error); }
 }
 
@@ -135,7 +143,7 @@ export async function checkTelegramAction(line: string): Promise<TelegramOutcome
     refresh();
     return answer.signedIn === true
       ? { ok: true, message: `${line} is signed in to Telegram.` }
-      : { ok: false, detail: `${line} is signed out${typeof answer.error === "string" ? `: ${answer.error}` : "."} Reconnect it.` };
+      : { ok: false, detail: `${line} is signed out. Reconnect it.` };
   } catch (error) { refresh(); return failed(error); }
 }
 

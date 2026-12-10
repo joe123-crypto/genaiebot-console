@@ -16,7 +16,7 @@ export class TelegramApiError extends Error {
 type Op =
   | { op: "lines" }
   | { op: "check" | "refresh" | "groups" | "remove"; line: string }
-  | { op: "login"; name: string; phone: string; actor: string }
+  | { op: "login"; name: string; phone: string; actor: string; reconnect: boolean }
   | { op: "code"; line: string; code: string; actor: string }
   | { op: "password"; line: string; password: string; actor: string };
 
@@ -43,6 +43,7 @@ export async function telegramRequest(request: Op, explicit?: BotTarget): Promis
       headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${target.token}` },
       body: JSON.stringify(request),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT_MS[request.op]),
     });
   } catch {
@@ -70,7 +71,20 @@ export async function telegramRequest(request: Op, explicit?: BotTarget): Promis
       throw new TelegramApiError(409, "This account isn't connected to your bot. Use Reconnect to sign it in again.");
     }
     const status = [400, 404, 409, 429, 503].includes(response.status) ? response.status : 502;
-    throw new TelegramApiError(status, detail || "Your bot couldn't complete this Telegram action. Try again.");
+    const message = detail === "This Telegram line already exists. Use Reconnect."
+      ? "This Telegram account already exists. Use Reconnect."
+      : detail === "This Telegram line does not exist. Use Connect."
+        ? "This Telegram account does not exist. Use Connect."
+        : detail === "Another operator is signing in to this Telegram line."
+          ? "Another operator is signing in to this Telegram account."
+          : status === 400 && request.op === "code"
+            ? "Telegram did not accept the code. Check it or start sign-in again."
+            : status === 400 && request.op === "password"
+              ? "Telegram did not accept the password. Check it or start sign-in again."
+              : status === 429
+                ? "Telegram is limiting this account. Try again later."
+                : "Your bot couldn't complete this Telegram action. Try again.";
+    throw new TelegramApiError(status, message);
   }
   return body;
 }
@@ -90,7 +104,7 @@ export function checkTelegramLines(body: Record<string, unknown>): TelegramLine[
   return (lines as Record<string, unknown>[]).map((l) => ({
     line: l.line as string, name: l.name as string, telegramUserId: (l.telegramUserId as string | null) ?? null,
     phone: (l.phone as string | null) ?? null, hasSession: l.hasSession as boolean, signedIn: l.signedIn as boolean,
-    checkedAt: (l.checkedAt as string | null) ?? null, error: (l.error as string | null) ?? null,
+    checkedAt: (l.checkedAt as string | null) ?? null, error: l.error ? "Telegram could not verify the account." : null,
     groupsRefreshedAt: (l.groupsRefreshedAt as string | null) ?? null, groupCount: l.groupCount as number,
   }));
 }

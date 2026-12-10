@@ -32,7 +32,7 @@ describe("Telegram account actions", () => {
     expect(done).toEqual({ ok: true, step: "done", line: "tg-shop1", message: "Connected tg-shop1." });
     expect(await refreshTelegramAction("tg-shop1")).toEqual({ ok: true, message: "tg-shop1: 12 chats it can post in." });
     expect(sent()).toEqual([
-      { op: "login", name: "shop1", phone: "+263771111111", actor: TEST_ACTOR },
+      { op: "login", name: "shop1", phone: "+263771111111", actor: TEST_ACTOR, reconnect: false },
       { op: "code", line: "tg-shop1", code: "12345", actor: TEST_ACTOR },
       { op: "refresh", line: "tg-shop1" },
     ]);
@@ -50,9 +50,20 @@ describe("Telegram account actions", () => {
     expect(JSON.stringify(done)).not.toContain("hunter2");
   });
 
-  it("passes a refused code back in Telegram's words", async () => {
-    fetchMock.mockResolvedValueOnce(Response.json({ ok: false, status: 400, error: "That code is not right." }, { status: 400 }));
-    expect(await submitTelegramCodeAction("tg-shop1", "11111")).toEqual({ ok: false, detail: "That code is not right." });
+  it("does not return a code echoed by the bot", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: false, status: 400, error: "That code 11111 is not right." }, { status: 400 }));
+    expect(await submitTelegramCodeAction("tg-shop1", "11111")).toEqual({ ok: false, detail: "Telegram did not accept the code. Check it or start sign-in again." });
+  });
+
+  it("sends an explicit reconnect and rejects inconsistent sign-in responses", async () => {
+    fetchMock
+      .mockResolvedValueOnce(ok({ line: "tg-other", step: "code_sent" }))
+      .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "authorized" }))
+      .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "password_needed" }));
+    expect(await startTelegramSignInAction("shop1", "+263771111111", true)).toMatchObject({ ok: false });
+    expect(sent()[0]).toMatchObject({ reconnect: true });
+    expect(await submitTelegramCodeAction("tg-shop1", "12345")).toMatchObject({ ok: false });
+    expect(await submitTelegramPasswordAction("tg-shop1", "test-password")).toMatchObject({ ok: false });
   });
 
   it("sends nothing when writes are off or the input is wrong", async () => {
