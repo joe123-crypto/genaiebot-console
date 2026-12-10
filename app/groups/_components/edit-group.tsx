@@ -16,6 +16,7 @@ import {
 import { STATUS_LABEL } from "@/app/_components/ui";
 import type { WriteGate } from "@/src/lib/write-capabilities";
 import type { Group } from "@/src/lib/types";
+import { isFacebookGroupId } from "@/src/domains/group-id";
 
 export const NEXT_RUN_NOTE = "Changes take effect from each campaign's next run.";
 
@@ -79,6 +80,9 @@ export function EditGroup({ group, label, lines, tiers, gate, editable, initiall
   const { form } = touchedFields(open ? opened : group, draft);
   const dirty = Object.keys(form).length > 0;
   const accepts = new Set(editable);
+  // Tiers and caps pace WhatsApp sends. A Facebook group gets one post a day
+  // and its account's own limits, so neither applies to it.
+  const facebook = isFacebookGroupId(group.jid);
   const id = `edit-${group.jid}`;
 
   function openDialog() {
@@ -170,7 +174,7 @@ export function EditGroup({ group, label, lines, tiers, gate, editable, initiall
                 ))}
               </select>
             ))}
-            {control("activity", (
+            {facebook ? null : control("activity", (
               <select id={`${id}-activity`} className="modal-input" value={draft.activity}
                       disabled={disabled("activity")}
                       onChange={(event) => set("activity", event.target.value)}>
@@ -186,7 +190,7 @@ export function EditGroup({ group, label, lines, tiers, gate, editable, initiall
                 {(opened.memberAccounts ?? lines).map((line) => <option key={line} value={line}>{line}</option>)}
               </select>
             ))}
-            {control("daily_cap", (
+            {facebook ? null : control("daily_cap", (
               <input id={`${id}-daily_cap`} className="modal-input" type="number" min={0} step={1}
                      inputMode="numeric" placeholder="Blank: use the tier's band"
                      value={draft.daily_cap} disabled={disabled("daily_cap")}

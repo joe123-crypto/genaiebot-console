@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
   // and a sign-in on the page survives browsers that partition third-party
   // storage. Firebase's "reverse proxy" option: it needs authDomain set to this
   // host and https://<host>/__/auth/handler on the OAuth client's redirect URIs.
+  // Lines became Channels when Facebook accounts joined WhatsApp lines there.
+  async redirects() {
+    return [{ source: "/lines", destination: "/channels", permanent: true }];
+  },
   async rewrites() {
     const project = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
     if (!project) return [];

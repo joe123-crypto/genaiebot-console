@@ -37,7 +37,7 @@ export function StoppedLinesNotice({ state, onShowHidden, pager, compact = false
   ));
   const action = <span className="line-notice-item">
     {hiding ? <><button type="button" className="link" onClick={onShowHidden}>Show them</button>{" · "}</> : null}
-    <Link prefetch={false} className="link" href="/lines">WhatsApp lines</Link> is where to start or relink.
+    <Link prefetch={false} className="link" href="/channels">WhatsApp lines</Link> is where to start or relink.
   </span>;
 
   if (compact) return <SummaryWarningCard heading={`${plural(stopped.length, "line")} not posting`} warning pager={pager}
@@ -53,4 +53,23 @@ export function StoppedLinesNotice({ state, onShowHidden, pager, compact = false
       {pager}
     </div>
   );
+}
+
+/**
+ * Facebook accounts whose sign-in has stopped working: their groups get
+ * nothing until the account is reconnected with fresh cookies. Home only.
+ */
+export function SignedOutFacebookNotice({ lines, pager }: {
+  lines: { line: string; name: string; groupCount: number; hasSession: boolean }[];
+  pager?: ReactNode;
+}) {
+  if (lines.length === 0) return null;
+  const rows = lines.map(({ line, name, groupCount, hasSession }) => (
+    <span key={line} className="line-notice-item">
+      <strong>{name} is {hasSession ? "signed out of Facebook" : "disconnected"}.</strong>{" "}
+      {`${plural(groupCount, "Facebook group")} on it ${groupCount === 1 ? "is" : "are"} not being posted to.`}{" "}
+    </span>
+  ));
+  return <SummaryWarningCard heading={`${plural(lines.length, "Facebook account")} not posting`} warning pager={pager}
+    rows={rows} footer={<span className="line-notice-item"><Link prefetch={false} className="link" href="/channels">Channels</Link> is where to reconnect {lines.length === 1 ? "it" : "them"}.</span>} />;
 }

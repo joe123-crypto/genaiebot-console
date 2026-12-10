@@ -10,9 +10,11 @@ import type { CampaignRow, Group } from "@/src/lib/live-types";
 import type { WriteGate } from "@/src/lib/write-capabilities";
 import type { WriteOutcome } from "@/src/lib/write-outcome";
 import { groupLine, lineNote, lineWithheld, type LineAvailabilityMap } from "@/src/domains/line-availability";
+import { ChannelBadge } from "@/app/_components/channel-badge";
+import { isFacebookGroupId } from "@/src/domains/group-id";
 /** `weekdays` is set only where the caller offers a schedule and the operator
  *  restricted this row: absent means "leave the posting days as they are". */
-export type PickerChoice = { id: string; name: string; account?: string; memberAccounts?: string[]; status?: Group["status"]; weekdays?: number[] };
+export type PickerChoice = { id: string; name: string; account?: string; memberAccounts?: string[]; status?: Group["status"]; weekdays?: number[]; canPost?: boolean };
 
 function activeCampaignLabel(group: Group, enabledCampaigns: Set<string> | undefined) {
   if (!enabledCampaigns) return "Campaign count unavailable";
@@ -58,7 +60,7 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, l
   const enabledCampaigns = campaigns && new Set(campaigns.filter(campaign => campaign.enabled).map(campaign => campaign.slug));
   const choices = data.rows.map(row => {
     if ("jid" in row) {
-      const choice: PickerChoice = { id: row.jid, name: row.name || row.jid, account: row.account, memberAccounts: row.memberAccounts, status: row.status };
+      const choice: PickerChoice = { id: row.jid, name: row.name || row.jid, account: row.account, memberAccounts: row.memberAccounts, status: row.status, canPost: row.canPost };
       return { choice, campaignCountLabel: activeCampaignLabel(row, enabledCampaigns) };
     }
     const choice: PickerChoice = { id: row.slug, name: row.name || row.slug };
@@ -70,8 +72,10 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, l
      never shrink from under the operator. A pause is deliberate and one click
      undoes it, so a paused line's groups stay tickable -- assigning is
      configuration, not sending. */
-  const listed = offered.filter(({ choice }) =>
-    choice.memberAccounts !== undefined || !lineWithheld(groupLine(lines, choice.account ?? "")) || selected.has(choice.id));
+  const listed = offered.filter(({ choice }) => selected.has(choice.id) ||
+    // A Facebook group whose account is signed out has nothing to post through either.
+    !(isFacebookGroupId(choice.id) && choice.canPost === false) &&
+    (choice.memberAccounts !== undefined || !lineWithheld(groupLine(lines, choice.account ?? ""))));
   const withheld = offered.length - listed.length;
   const selection = Array.from(selected.values()).filter(row => !exclude.includes(row.id));
   const offerDays = Boolean(schedule?.gate.allowed);
@@ -139,6 +143,7 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, l
                 });
               }} />
               <span>{row.name} {row.account ? `· ${row.account}` : ""}{note ? ` · ${note}` : ""}</span>
+              {isFacebookGroupId(row.id) ? <ChannelBadge channel="facebook" /> : null}
               {campaignCountLabel ? <span className="inline-meta picker-campaign-count">{campaignCountLabel}</span> : null}
             </label>
             {offerDays && chosen ? <div className="campaign-group-option-schedule">

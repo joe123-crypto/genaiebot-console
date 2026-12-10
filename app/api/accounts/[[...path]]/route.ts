@@ -94,7 +94,7 @@ export async function POST(request: Request, context: Context) {
       const result = checkLineDeletion(await accountRequest(`/${accountId}/delete`, { actor: auditActor(operator) }), accountId);
       try { await recordDeleted(operator, workspace, accountId); }
       catch { return json({ error: 'The line was deleted, but its console pairing records could not be cleared. Retry Delete line to finish cleanup.' }, 503); }
-      for (const route of ['/lines', '/groups', '/campaigns', '/schedule', '/']) revalidatePath(route, 'layout');
+      for (const route of ['/channels', '/groups', '/campaigns', '/schedule', '/']) revalidatePath(route, 'layout');
       return json(result);
     }
     const value = await accountRequest(parts.length ? `/${parts.join('/')}` : '', body);

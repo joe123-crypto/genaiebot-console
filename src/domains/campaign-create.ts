@@ -1,4 +1,5 @@
 import type { Tracking } from "@/src/lib/types";
+import { isGroupId } from "./group-id";
 
 export const CAMPAIGN_IMAGE_BYTES = 6 * 1024 * 1024;
 export const CAMPAIGN_IMAGE_ACCEPT = "image/jpeg,image/png";
@@ -124,7 +125,7 @@ export function campaignDraftError(value: unknown, keyPrefix?: string, required:
     return required.groups ? "Select at least one active group, each only once." : "Select each group only once.";
   }
   for (const group of campaign.groups) {
-    if (!group || typeof group.jid !== "string" || !/^[0-9-]+@g\.us$/.test(group.jid)) return "A selected group ID is invalid.";
+    if (!group || !isGroupId(group.jid)) return "A selected group ID is invalid.";
     if (group.paused !== undefined && typeof group.paused !== "boolean") return "A group pause must be on or off.";
     if ("weekdays" in group) return "Choose posting weekdays from the Home timeline after creating the campaign.";
   }

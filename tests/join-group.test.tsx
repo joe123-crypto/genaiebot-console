@@ -40,7 +40,7 @@ it("offers only active lines and requires selection when multiple qualify", asyn
 it("shows how to connect a line when none qualify", async () => {
   vi.mocked(fetch).mockResolvedValue(Response.json({ accounts: [{ ...line, connected: null }] }));
   const dialog = await open();
-  expect(dialog.getByRole("link", { name: "Manage lines" }).getAttribute("href")).toBe("/lines");
+  expect(dialog.getByRole("link", { name: "Manage lines" }).getAttribute("href")).toBe("/channels");
 });
 it("does not silently switch to another line when the selected line disconnects", async () => {
   vi.useFakeTimers();

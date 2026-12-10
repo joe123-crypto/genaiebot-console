@@ -20,7 +20,7 @@ const items: ReadonlyArray<{ href: string; label: string; icon: LucideIcon }> = 
   { href: "/groups", label: "Groups", icon: Users },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/customer-bot", label: "Customer Bot", icon: Bot },
-  { href: "/lines", label: "WhatsApp Lines", icon: MessageCircle },
+  { href: "/channels", label: "Channels", icon: MessageCircle },
   { href: "/members", label: "Members", icon: UsersRound },
   { href: "/settings", label: "Settings", icon: SlidersHorizontal },
 ];

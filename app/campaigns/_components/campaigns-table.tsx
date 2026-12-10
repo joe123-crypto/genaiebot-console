@@ -204,6 +204,9 @@ export function CampaignsTable({
                 <td>
                   <span className="cell-strong">{rosterAvailable ? campaign.targetCount : "—"}</span>{" "}
                   <span className="cell-muted">groups</span>
+                  {rosterAvailable && campaign.facebookCount ? (
+                    <div className="cell-muted">+ {campaign.facebookCount} on Facebook</div>
+                  ) : null}
                   {rosterAvailable && campaign.weeklyCount > 0 ? (
                     <StatusLabel className="" style={{ marginTop: 4 }}>
                       {campaign.weeklyCount} weekly only

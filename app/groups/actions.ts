@@ -21,6 +21,7 @@ import { campaignDaysProblem, isEveryDay, weekdayTokens, type CampaignDays } fro
 import { planAssignmentWrites } from "@/src/lib/campaign-group-draft";
 import { confirmLabel } from "@/src/lib/format";
 import type { Group } from "@/src/lib/types";
+import { isGroupId } from "@/src/domains/group-id";
 
 /**
  * Every action here is guarded twice: in the UI, and again here. A hidden
@@ -97,7 +98,7 @@ async function assignGroupCampaigns(
 ): Promise<GroupAssignmentOutcome> {
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
   if (!Array.isArray(groupIds) || groupIds.length === 0 ||
-    groupIds.some((jid) => typeof jid !== "string" || !/^\d+(?:-\d+)?@g\.us$/.test(jid))) {
+    groupIds.some((jid) => !isGroupId(jid))) {
     return { ok: false, detail: "No valid group was named." };
   }
   const jids = [...new Set(groupIds)];
@@ -208,7 +209,7 @@ export async function removeGroupCampaignAction(jid: string, slug: string): Prom
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
   { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
-  if (typeof jid !== "string" || !/^\d+(?:-\d+)?@g\.us$/.test(jid)) {
+  if (!isGroupId(jid)) {
     return { ok: false, detail: "No valid group was named." };
   }
   if (typeof slug !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
@@ -268,7 +269,7 @@ export async function updateGroupAction(
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
   { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
-  if (typeof jid !== "string" || !jid.endsWith("@g.us")) {
+  if (!isGroupId(jid)) {
     return { ok: false, detail: "No valid group was named." };
   }
   if (!form || typeof form !== "object" || !expected || typeof expected !== "object") {
@@ -421,7 +422,7 @@ export async function addDiscoveredGroupAction(jid: string): Promise<WriteOutcom
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
   { const denied = await writeDenial(operator, "groups"); if (denied) return denied; }
-  if (typeof jid !== "string" || !jid.endsWith("@g.us")) {
+  if (!isGroupId(jid)) {
     return { ok: false, detail: "No valid group was named." };
   }
   try {

@@ -5,7 +5,9 @@ import { ScheduleCounts } from "./schedule-counts";
 import { canAddScheduleEntry, canEditSchedule, canEditScheduleEntries } from "@/src/lib/write-capabilities";
 import { minutesOfDay, plural } from "@/src/lib/format";
 import { SyncNotice, syncProblem, useRosterFreshness } from "@/app/_components/live-page";
-import { StoppedLinesNotice } from "@/app/_components/line-notice";
+import { SignedOutFacebookNotice, StoppedLinesNotice } from "@/app/_components/line-notice";
+import { loadFacebookLines } from "@/app/channels/facebook-actions";
+import type { FacebookLine } from "@/src/lib/facebook-types";
 import { useLineAvailability } from "@/app/_components/use-line-availability";
 import { stoppedLines } from "@/src/domains/line-availability";
 import type { SummaryWarning } from "./entry-timeline";
@@ -53,6 +55,16 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
       .catch(() => { /* The schedule's own warnings do not depend on this. */ });
     return () => controller.abort();
   }, []);
+  /** Facebook accounts that are not posting. Read once: a sign-in changes only
+   *  when a check, a refresh or a post finds it gone, and Channels says more. */
+  const [facebookDown, setFacebookDown] = useState<FacebookLine[]>([]);
+  useEffect(() => {
+    let live = true;
+    loadFacebookLines()
+      .then((view) => { if (live && view.availability === "on") setFacebookDown(view.lines.filter((line) => !line.hasSession || !line.signedIn)); })
+      .catch(() => { /* Facebook is optional; the schedule never waits for it. */ });
+    return () => { live = false; };
+  }, []);
   useLivePoll(read, !editing);
   const gate = canEditSchedule(writable, data?.writes);
   const addGate = canAddScheduleEntry(writable, data?.writes);
@@ -70,6 +82,9 @@ export function LiveScheduleView({ initial, initialError, writable }: { initial:
   if (stopped.length) warnings.push({ key: `lines:${stopped.map(({ id }) => id).join(",")}`, count: stopped.length,
     name: `${plural(stopped.length, "line")} not posting`,
     render: (pager) => <StoppedLinesNotice compact state={availability} pager={pager} /> });
+  if (facebookDown.length) warnings.push({ key: `facebook:${facebookDown.map(({ line }) => line).join(",")}`, count: facebookDown.length,
+    name: `${plural(facebookDown.length, "Facebook account")} not posting`,
+    render: (pager) => <SignedOutFacebookNotice lines={facebookDown} pager={pager} /> });
   const timeline = Boolean(data?.slots && data.date && data.timezone);
   return <>{!timeline && <SyncNotice sync={data?.sync} error={error} />}{data?.slots && data.date && data.timezone ?
     <EntryTimeline slots={rosterExpired ? data.slots.map(slot => ({ ...slot, targetCount: 0, accounts: {} })) : data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}

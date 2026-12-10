@@ -12,7 +12,7 @@ export function groupLabel(group: Pick<Group, "name" | "jid">) {
 
 /** The JID's leading id, which is what the operator recognises in logs. */
 export function shortJid(jid: string) {
-  return jid.replace(/@g\.us$/, "");
+  return jid.replace(/@(?:g\.us|facebook)$/, "");
 }
 
 /** What an operator has to type to confirm a destructive action. `groupLabel`

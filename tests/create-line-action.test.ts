@@ -50,7 +50,7 @@ describe("createLineAction", () => {
     const create = await loadAction();
     expect(await create("default")).toEqual({ ok: true });
     expect(updateLine).toHaveBeenCalledWith("default", { number: "+263785632943" }, { by: TEST_ACTOR });
-    expect(revalidate).toHaveBeenCalledWith("/lines");
+    expect(revalidate).toHaveBeenCalledWith("/channels");
     expect(revalidate).toHaveBeenCalledWith("/groups", "layout");
   });
 

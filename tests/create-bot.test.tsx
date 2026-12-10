@@ -96,7 +96,7 @@ describe("creating a bot", () => {
     setup();
     await settled();
     expect(screen.getByRole("heading", { name: "Your bot is ready" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /link your whatsapp number/i }).getAttribute("href")).toBe("/lines");
+    expect(screen.getByRole("link", { name: /link your whatsapp number/i }).getAttribute("href")).toBe("/channels");
     expect(screen.queryByText(/simulated/i)).toBeNull();
   });
 

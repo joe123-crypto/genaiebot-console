@@ -100,7 +100,7 @@ function JoinGroupDialog({ close }: { close: () => void }) {
         </div>
         {statusError ? <div role="alert"><p>{statusError}</p><button type="button" className="btn" onClick={() => void read()}>Refresh</button></div>
           : accounts === null ? <p role="status">Loading lines…</p>
-          : accounts.length === 0 ? <p>No active lines. <Link href="/lines">Manage lines</Link></p> : null}
+          : accounts.length === 0 ? <p>No active lines. <Link href="/channels">Manage lines</Link></p> : null}
         <div className="join-group-field">
           <div className="heading-with-info">
             <label className="modal-label" htmlFor={`${id}-invite`}>Invite link</label>
