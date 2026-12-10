@@ -4,7 +4,7 @@
 
 export type GroupStatus = "active" | "on-hold" | "admin-only" | "not-a-member";
 export type ActivityTier = "busy" | "normal" | "quiet";
-export type GroupSource = "whatsapp" | "operator" | "git" | null;
+export type GroupSource = "whatsapp" | "facebook" | "operator" | "git" | null;
 
 /** Observations only: these never drive targeting or advertising caps. */
 export type GroupMetrics = {
@@ -171,6 +171,11 @@ export type Campaign = {
   targetCount: number;
   weeklyCount: number;
   accounts: Record<string, number>;
+  /** Facebook groups the campaign posts to, beside `targetCount`'s WhatsApp
+   *  ones, and how many each Facebook account posts. Absent from a bot without
+   *  Facebook groups, or with them switched off. */
+  facebookCount?: number;
+  facebookAccounts?: Record<string, number>;
   source: "git" | "console";
   error: string | null;
 };

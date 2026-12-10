@@ -54,7 +54,7 @@ function Modal({ title, children, close }: { title: string; children: ReactNode;
   );
 }
 
-export function AccountManager({ writesEnabled = false, configWrites = false, memberReadOnly = false }: {
+export function AccountManager({ writesEnabled = false, configWrites = false, memberReadOnly = false, children }: {
   /** Link, Unlink, Pause and Start: the gateway's account controls. */
   writesEnabled?: boolean;
   /** The line's configuration -- its number and the contact line -- which goes
@@ -63,6 +63,8 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
   /** Off because of this person's access rather than the console's switch: the
    *  page already says so, and the switch's banner would point at the wrong fix. */
   memberReadOnly?: boolean;
+  /** More channel bands under the WhatsApp ones (the Channels page's Facebook accounts). */
+  children?: ReactNode;
 }) {
   const displayZone = useDisplayTimezone();
   const [data, setData] = useState<AccountsPayload | null>(null);
@@ -312,7 +314,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
 
   return (
     <div className="lines-page">
-      <PageHead title="WhatsApp lines" subtitle="Connect WhatsApp accounts and control when each line runs."
+      <PageHead title="Channels" subtitle="Where your campaigns post: WhatsApp lines and Facebook accounts."
         actions={<div className="page-actions">
           <span className="live-indicator" role="status">
             <span className={`run-dot${liveTone}`} aria-hidden="true" />
@@ -331,7 +333,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
         {membershipError ? <p className="banner banner-slim banner-warning">Configured group and campaign counts are unavailable. Account controls remain independent.</p> : null}
       </div>
       <div className="settings-page">
-        <SettingsGroup id="lines" title="Lines"
+        <SettingsGroup id="lines" title="WhatsApp lines"
           description={<>Each line is a WhatsApp number your bot posts from. Groups are given a line on the Groups page, and their campaigns post from it. Counts are what is configured; what is delivered depends on the connection.</>}
           meta={data && lineCount ? (
             <dl className="lines-summary">
@@ -380,6 +382,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
                 : { kind: 'no-contact', id: current?.id ?? '' })} />
           </SettingsGroup>
         ) : null}
+        {children}
       </div>
       {reviewingRestriction ? <ConfirmDialog title={`Resume ${reviewingRestriction} after review?`}
         confirmLabel="I reviewed the restriction" pending={busy === reviewingRestriction}

@@ -87,3 +87,27 @@ The console UI for lines, group refresh and group picking comes in the next phas
 - **Signing in from the console:** sign-in currently happens in a visible window on the machine running the tool. A web flow could stream that window, or import the user's cookies.
 - **Records:** store per workspace in Firestore which driver and account (profile name or Unipile `acc_…`) each Facebook line uses.
 - **Posting jobs:** keep the pacing and stop rules from `post` in `scripts/facebook-groups.mjs`.
+
+## In the console
+
+The Lines page is now **Channels** (`/channels`; `/lines` redirects there). Below
+the WhatsApp lines, a **Facebook accounts** band lists each Facebook line on the
+workspace's bot with its sign-in state, group count, and when they were last
+read and checked.
+
+- **Connect a Facebook account** asks for a name and the account's `c_user`
+  and `xs` cookies (or a pasted Cookie header / cookie-extension export). The
+  console turns them into a storage state (`src/domains/facebook-cookies.ts`),
+  sends it to the bot (`op: "session"`), then runs `check` and `refresh`. The
+  cookies are never logged, stored in Firestore or returned to the browser.
+- **Check sign-in**, **Refresh groups**, **Reconnect** and **Disconnect** map to
+  the bot's `check`, `refresh`, `session` and `remove` operations. Check and
+  Refresh open Chromium on the bot, so the page allows them up to 5 minutes.
+- If the bot answers 503 "not enabled" the band says Facebook is off; if the
+  route is missing it asks for a bot update.
+
+Facebook groups (`<id>@facebook`) appear on Groups and in campaign pickers with
+a Facebook badge. They have no tier or daily cap (one post a day per group, 10
+per account), cannot be left from the console, and show "Signed out" when their
+account's sign-in stops working. Home stacks a warning for any Facebook account
+that is signed out or disconnected.

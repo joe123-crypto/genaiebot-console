@@ -72,7 +72,7 @@ function Steps({ state }: { state: ProvisionState }) {
   );
 }
 
-export function CreateBot({ workspace, enabled, next = { href: "/lines", label: "Link your WhatsApp number" }, autoContinue = false }: {
+export function CreateBot({ workspace, enabled, next = { href: "/channels", label: "Link your WhatsApp number" }, autoContinue = false }: {
   workspace: { id: string; name: string };
   /** Whether this console can create a bot at all. Unset, there is only the
    *  workspace ID to hand to whoever is setting one up. */

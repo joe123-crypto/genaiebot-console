@@ -19,7 +19,7 @@ import { READ_ONLY_OUTCOME, failedWrite, type WriteOutcome } from "@/src/lib/wri
 function refresh() {
   // The advertised number shows on the lines, on every campaign's rows, and in
   // the overview; which lines exist at all is a choice on every group.
-  revalidatePath("/lines");
+  revalidatePath("/channels");
   revalidatePath("/campaigns", "layout");
   revalidatePath("/groups", "layout");
   revalidatePath("/");

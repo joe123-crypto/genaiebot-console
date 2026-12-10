@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import { IconButton } from "@/app/_components/icon-button";
@@ -41,6 +42,10 @@ import {
   groupLine, lineReason, lineStopped, type LineAvailabilityMap,
 } from "@/src/domains/line-availability";
 import type { Group, GroupStatus } from "@/src/lib/types";
+import { ChannelBadge } from "@/app/_components/channel-badge";
+import { facebookGroupUrl, isFacebookGroupId } from "@/src/domains/group-id";
+
+const FACEBOOK_LEAVE: WriteGate = { allowed: false, reason: "Leave a Facebook group on Facebook itself; deleting here only removes its settings." };
 
 /** What the row actions may do, worked out on the server from the console's
  *  switch and the bot's own report, and the vocabulary the Edit form offers. */
@@ -416,7 +421,11 @@ export function GroupsTable({
           <tbody>
             {visible.map((group) => {
               const line = lineOf(group);
-              const stopped = lineStopped(line);
+              const facebook = isFacebookGroupId(group.jid);
+              // A Facebook group's line is an account on the bot, not a WhatsApp
+              // line: it stops when its sign-in does, which the bot reports as canPost.
+              const signedOut = facebook && group.canPost === false;
+              const stopped = facebook ? signedOut : lineStopped(line);
               return (
               <Fragment key={group.jid}>
                 <tr data-live-id={group.jid} className={stopped ? "row-line-off" : undefined}>
@@ -431,8 +440,10 @@ export function GroupsTable({
                     </td>
                   ) : null}
                   <td className="group-name-cell">
-                    <div className="cell-strong">{groupLabel(group)}</div>
-                    <div className="cell-mono">{shortJid(group.jid)}</div>
+                    <div className="cell-strong group-name-line">{groupLabel(group)}{facebook ? <ChannelBadge channel="facebook" /> : null}</div>
+                    <div className="cell-mono">{facebook
+                      ? <a className="link" href={facebookGroupUrl(group.jid) ?? undefined} target="_blank" rel="noreferrer">{shortJid(group.jid)}</a>
+                      : shortJid(group.jid)}</div>
                   </td>
                   <td>
                     <StatusPill status={group.status} />
@@ -444,7 +455,10 @@ export function GroupsTable({
                       a claim neither payload makes. */}
                   <td className="cell-muted">
                     {group.account}{stopped ? " " : null}
-                    {stopped ? (
+                    {signedOut ? (
+                      <Link prefetch={false} href="/channels" className="line-state-link" title="This Facebook account is signed out. Reconnect it on Channels.">
+                        <StatusLabel className=" pill-warning line-state">Signed out</StatusLabel></Link>
+                    ) : stopped ? (
                       <StatusLabel className={` ${line.tone} line-state`}
                         title={lineReason(group.account, line) ?? undefined}>{line.label}</StatusLabel>
                     ) : null}
@@ -453,7 +467,9 @@ export function GroupsTable({
                   <td><DmcValue metrics={group.metrics} /></td>
                   <td><MemberValue metrics={group.metrics} zone={displayZone} /></td>
                   <td>
-                    {group.cap === null ? (
+                    {facebook ? (
+                      <span className="cell-muted" title="Facebook groups get at most one post a day; each account makes at most 10 posts a day.">1 a day</span>
+                    ) : group.cap === null ? (
                       <span className="cell-muted">—</span>
                     ) : (
                       <>
@@ -565,7 +581,7 @@ export function GroupsTable({
                         account={group.account}
                         onIncomplete={(label, warnings) => setIncomplete({ label, warnings })}
                         gate={editing.delete}
-                        leaveGate={editing.leave}
+                        leaveGate={facebook ? FACEBOOK_LEAVE : editing.leave}
                         clearGate={editing.clearRecords}
                       />
                     </td>
@@ -582,7 +598,7 @@ export function GroupsTable({
                 <td colSpan={columns}>
                   <div className="empty">
                     {groups.length === 0
-                      ? "No groups discovered on your eligible WhatsApp lines."
+                      ? "No groups found on your WhatsApp lines or Facebook accounts."
                       : "No group matches these filters."}
                   </div>
                 </td>

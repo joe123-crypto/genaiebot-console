@@ -17,7 +17,7 @@ it('forwards only the server actor and clears registry records after confirmed d
   const response = await post(); expect(response.status).toBe(200); expect(await response.json()).toEqual(result);
   expect(mocks.request).toHaveBeenCalledWith('/test/delete', { actor: TEST_ACTOR });
   expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({ uid: 'test-operator' }), expect.objectContaining({ id: 'test-workspace' }), 'test');
-  expect(mocks.revalidate).toHaveBeenCalledWith('/lines', 'layout');
+  expect(mocks.revalidate).toHaveBeenCalledWith('/channels', 'layout');
 });
 it('rejects spoofed actors, cross-origin requests and oversized bodies', async () => {
   expect((await post('{"actor":"someone else"}')).status).toBe(400);

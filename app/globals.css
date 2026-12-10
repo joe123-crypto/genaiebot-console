@@ -3211,3 +3211,28 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 
 /* Expanded warning details stay in the timeline's bounded, unboxed list. */
 .schedule-warning-row .summary-warning-extra { position: static; padding: 6px 0 0; border: 0; border-radius: 0; background: transparent; }
+
+/* Channels: a group's or line's channel, and the Facebook accounts band.
+   The badge is quiet on purpose -- most rows are WhatsApp, and the badge is
+   there to make the Facebook ones findable, not to shout on every row. */
+.channel-badge {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px;
+  color: var(--text-muted); background: var(--surface); font-size: 11.5px; font-weight: 600; line-height: 18px; white-space: nowrap;
+}
+.channel-badge.channel-facebook { color: var(--primary-ink); border-color: var(--primary-border); background: var(--primary-soft); }
+.facebook-mark { flex: none; }
+.line-name .facebook-mark { color: var(--primary); }
+.facebook-add { display: grid; gap: 10px; justify-items: start; }
+.facebook-connect { display: grid; gap: 12px; }
+.facebook-connect .form-field + .form-field { margin-top: 0; }
+.facebook-connect .form-field { display: grid; gap: 5px; }
+.facebook-connect .form-field label { font-weight: 600; color: var(--text); }
+.facebook-connect textarea.modal-input { resize: vertical; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.form-field-hint { color: var(--text-muted); font-size: 12px; }
+.facebook-connect-steps { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 12.5px; }
+.facebook-connect-steps code, .facebook-connect-steps kbd { font-size: 11.5px; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-muted); }
+.facebook-connect-toggle { justify-self: start; }
+.group-name-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.line-state-link { text-decoration: none; }
+.facebook-times { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; }

@@ -32,6 +32,7 @@ import { canWrite, canSpreadDelivery } from "@/src/lib/write-capabilities";
 import type { DeliveryMode, Tracking } from "@/src/lib/types";
 import { READ_ONLY_OUTCOME, failedWrite, type WriteOutcome } from "@/src/lib/write-outcome";
 import { canDeleteCampaign, READ_ONLY_REASON } from "@/src/lib/write-capabilities";
+import { isGroupId } from "@/src/domains/group-id";
 
 /**
  * Every action here is guarded twice: in the UI, and again here. A server
@@ -209,7 +210,7 @@ export async function applyCampaignGroupsAction(
   if (jids.length > MAX_GROUPS_PER_APPLY) {
     return { ok: false, done: [], detail: `Apply at most ${MAX_GROUPS_PER_APPLY} groups at a time.` };
   }
-  if (jids.some((jid) => !jid.endsWith("@g.us"))) {
+  if (jids.some((jid) => !isGroupId(jid))) {
     return { ok: false, done: [], detail: "The draft names something that is not a group." };
   }
 

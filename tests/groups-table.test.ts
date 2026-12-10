@@ -206,7 +206,7 @@ describe("group observations and More", () => {
   it("spans empty results across the correct columns with and without actions", () => {
     for (const writesEnabled of [false, true]) {
       mount({ groups: [], writesEnabled });
-      expect(screen.getByText("No groups discovered on your eligible WhatsApp lines.").closest("td")?.colSpan).toBe(writesEnabled ? 10 : 9);
+      expect(screen.getByText("No groups found on your WhatsApp lines or Facebook accounts.").closest("td")?.colSpan).toBe(writesEnabled ? 10 : 9);
       cleanup();
     }
   });
@@ -235,7 +235,7 @@ describe("searching", () => {
 
   it("distinguishes an empty record from an empty result", () => {
     mount({ groups: [] });
-    expect(screen.getByText("No groups discovered on your eligible WhatsApp lines.")).toBeTruthy();
+    expect(screen.getByText("No groups found on your WhatsApp lines or Facebook accounts.")).toBeTruthy();
   });
 });
 
@@ -593,6 +593,6 @@ describe("a group whose WhatsApp line is not posting", () => {
 
   it("shows the discovery empty state when the bot supplies no members", () => {
     mount({ groups: [], lines: map("offline") });
-    expect(screen.getByText("No groups discovered on your eligible WhatsApp lines.")).toBeDefined();
+    expect(screen.getByText("No groups found on your WhatsApp lines or Facebook accounts.")).toBeDefined();
   });
 });
