@@ -11,6 +11,10 @@ name: Advance the bot fleet rollout
 # A run fails only on the tick that failed a bot and paused the fleet, so that
 # GitHub mails you once. While the fleet stays paused every run passes with a
 # warning naming why, until the next release or `workspace-admin.mjs fleet resume`.
+#
+# GitHub runs this schedule hours apart in practice, so the real clock is the
+# Cloudflare Worker in deploy/cron-worker, which calls the same two routes every
+# few minutes. This stays as the fallback, and as what mails you on a 409.
 
 on:
   schedule:
@@ -55,4 +59,20 @@ jobs:
             *)
               echo "::error::The console answered $status to the tick."
               exit 1 ;;
+          esac
+
+      - name: Take back unfinished bots
+        if: always()
+        env:
+          CONSOLE_URL: ${{ vars.CONSOLE_URL }}
+          FLEET_TICK_TOKEN: ${{ secrets.FLEET_TICK_TOKEN }}
+        run: |
+          if [ -z "$CONSOLE_URL" ] || [ -z "$FLEET_TICK_TOKEN" ]; then exit 0; fi
+          status=$(curl -sS --max-time 90 -o "$RUNNER_TEMP/sweep.json" -w '%{http_code}' -X POST \
+            "${CONSOLE_URL%/}/api/internal/onboarding/sweep" -H "Authorization: Bearer $FLEET_TICK_TOKEN") || status=000
+          cat "$RUNNER_TEMP/sweep.json" 2>/dev/null; echo
+          case "$status" in
+            200) ;;
+            503|504|000) echo "::warning::The console could not run the sweep this time ($status)." ;;
+            *) echo "::error::The console answered $status to the sweep."; exit 1 ;;
           esac

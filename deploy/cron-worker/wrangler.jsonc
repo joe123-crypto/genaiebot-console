@@ -1,0 +1,13 @@
+// The console's clock: see README.md. Deploy from this folder with
+// `npx wrangler deploy`, after `npx wrangler secret put FLEET_TICK_TOKEN`.
+{
+  "name": "genaie-console-cron",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Nothing to serve: it only calls out, on its schedule.
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": { "CONSOLE_URL": "https://www.genaie.site" },
+  "observability": { "enabled": true }
+}

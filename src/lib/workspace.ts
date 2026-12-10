@@ -10,6 +10,7 @@ import { BotUnavailableError } from "./bot-errors";
 import { firestoreAdmin } from "./firebase-admin";
 import { USERS_COLLECTION } from "./sign-in-alias";
 import { canManageMembers, memberOf, parseMembers, type Member } from "@/src/domains/workspace-access";
+import { SEEN_EVERY_MS, botRemovedAt, shouldNoteActivity } from "@/src/domains/abandoned-bot";
 
 /**
  * Whose data a request may see.
@@ -23,7 +24,12 @@ import { canManageMembers, memberOf, parseMembers, type Member } from "@/src/dom
  *
  *   consoleUsers/{uid}  { email, workspaceId, createdAt }
  *   workspaces/{id}     { name, ownerUid, createdAt, bot: { baseUrl } | null,
- *                         onboarding: { status, at } }
+ *                         onboarding: { status, at, botRemovedAt? },
+ *                         activatedAt?, lastSeenAt? }
+ *
+ * `activatedAt` and `lastSeenAt` are how a bot this console built is kept or
+ * taken back (`src/domains/abandoned-bot`): a workspace that never finished
+ * setting up and goes quiet loses its bot and starts onboarding again.
  *
  * The Firebase project, and its sign-in uids, are shared with other apps:
  * agent_genaie keeps its own profiles in a root `users/{uid}`. That is why the
@@ -53,8 +59,10 @@ import { canManageMembers, memberOf, parseMembers, type Member } from "@/src/dom
 
 /**
  * Whether the first-run wizard (`/onboarding`) is still in the way. `pending`
- * sends every console page there; `skipped` and `done` are both final, and
- * nothing ever sets a workspace back to `pending` after either.
+ * sends every console page there. `skipped` and `done` end it, and nothing a
+ * user does sets it back -- except that a workspace whose bot is taken back for
+ * never finishing setup (`src/lib/abandoned-bots`) is `pending` again, skipped
+ * or not, so its owner starts over at the bot step.
  */
 export type OnboardingStatus = "pending" | "skipped" | "done";
 const ONBOARDING_STATUSES: readonly OnboardingStatus[] = ["pending", "skipped", "done"];
@@ -78,6 +86,11 @@ export type Workspace = {
   /** Who linked each WhatsApp line, and who started each pairing attempt
    *  (`src/lib/line-registry`). Absent on a workspace that has recorded none. */
   lines?: LineRegistry;
+  /** Whether a request should write down that someone is here: true only for
+   *  a console-built bot not yet activated (`src/domains/abandoned-bot`). */
+  noteActivity?: boolean;
+  /** When this workspace's unfinished bot was last taken back, if ever. */
+  botRemovedAt?: string | null;
 };
 
 export type LineRegistry = {
@@ -195,6 +208,8 @@ function parseWorkspace(id: string, data: DocumentData | undefined): Workspace {
     createdAt: registryDate(data.createdAt),
     members: parseMembers(data.members, data.ownerUid, registryDate),
     lines: parseLineRegistry(data.lineLinkedBy, data.linkSessions),
+    noteActivity: shouldNoteActivity(data, Date.now()),
+    botRemovedAt: botRemovedAt(data.onboarding),
   };
 }
 
@@ -359,8 +374,40 @@ export function forgetCachedWorkspace(uid: string): void { cached.delete(uid); }
 /** Request-scoped, like getOperator. Null when nobody is signed in. */
 export const getWorkspace = cache(async (): Promise<Workspace | null> => {
   const operator = await getOperator();
-  return operator ? loadWorkspace(operator) : null;
+  if (!operator) return null;
+  const workspace = await loadWorkspace(operator);
+  await noteActivity(workspace);
+  return workspace;
 });
+
+const globalNoted = globalThis as typeof globalThis & { __genaieActivityNoted?: Map<string, number> };
+const noted = globalNoted.__genaieActivityNoted ??= new Map();
+
+/**
+ * Write down that somebody is using a workspace whose bot is still on trial,
+ * so the sweep (`src/lib/abandoned-bots`) does not take it while they are here.
+ * At most every `SEEN_EVERY_MS` per instance: the workspace itself is cached,
+ * so without this every request in that window would write. Awaited rather than
+ * left running, because a serverless function may be frozen as soon as it has
+ * answered; and a failure is only logged, because this must never cost anyone
+ * the page they asked for.
+ */
+export async function noteActivity(workspace: Workspace, now = Date.now()): Promise<void> {
+  if (!workspace.noteActivity) return;
+  const last = noted.get(workspace.id);
+  if (last !== undefined && now - last < SEEN_EVERY_MS) return;
+  noted.set(workspace.id, now);
+  try {
+    await firestoreAdmin().collection("workspaces").doc(workspace.id).update({ lastSeenAt: new Date(now).toISOString() });
+  } catch (error) {
+    noted.delete(workspace.id);
+    console.error("[workspace] could not note activity", {
+      workspace: workspace.id, error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+export function forgetNotedActivity(): void { noted.clear(); }
 
 /**
  * Where this request's bot calls go. Throws a BotUnavailableError subclass, so
@@ -435,8 +482,10 @@ export async function finishOnboarding(status: Exclude<OnboardingStatus, "pendin
     return;
   }
   if (workspace.onboarding !== "pending" || !runsWorkspace(workspace, operator.uid)) return;
+  // A finished wizard is what keeps a console-built bot (`src/domains/abandoned-bot`).
   await firestoreAdmin().collection("workspaces").doc(workspace.id)
-    .update({ onboarding: { status, at: FieldValue.serverTimestamp() } });
+    .update({ onboarding: { status, at: FieldValue.serverTimestamp() },
+              ...(status === "done" ? { activatedAt: new Date().toISOString() } : {}) });
   cached.delete(operator.uid);
 }
 

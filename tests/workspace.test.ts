@@ -125,7 +125,8 @@ describe("getWorkspace", () => {
     as(ALICE);
     expect(await getWorkspace()).toEqual({ id: "wk-alice1", name: "Alice's", ownerUid: ALICE.uid,
                                            bot: { baseUrl: "https://alice-bot.example" }, onboarding: "done",
-                                           createdAt: null, members: [], lines: { linkedBy: {}, sessions: {} } });
+                                           createdAt: null, members: [], lines: { linkedBy: {}, sessions: {} },
+                                           noteActivity: false, botRemovedAt: null });
     expect([...store.keys()].filter((key) => key.startsWith("workspaces/"))).toEqual(["workspaces/wk-alice1"]);
   });
 
