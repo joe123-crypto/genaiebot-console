@@ -8,8 +8,8 @@ vi.mock("@/src/config", async (importOriginal) => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import {
-  checkTelegramAction, disconnectTelegramAction, loadTelegramLines, refreshTelegramAction, startTelegramSignInAction,
-  submitTelegramCodeAction, submitTelegramPasswordAction,
+  checkTelegramAction, disconnectTelegramAction, loadTelegramLines, refreshTelegramAction, resendTelegramCodeAction,
+  startTelegramSignInAction, submitTelegramCodeAction, submitTelegramPasswordAction,
 } from "@/app/channels/telegram-actions";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -36,6 +36,33 @@ describe("Telegram account actions", () => {
       { op: "code", line: "tg-shop1", code: "12345", actor: TEST_ACTOR },
       { op: "refresh", line: "tg-shop1" },
     ]);
+  });
+
+  it("says where the code went and sends it another way when asked", async () => {
+    fetchMock
+      .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "code_sent", delivery: "app", nextDelivery: "sms", timeout: 60 }))
+      .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "code_sent", delivery: "sms", nextDelivery: "none", timeout: null }));
+    expect(await startTelegramSignInAction("shop1", "+263771111111")).toEqual({ ok: true, step: "code", line: "tg-shop1",
+      message: expect.stringMatching(/chat named Telegram/), next: "by SMS", wait: 60 });
+    expect(await resendTelegramCodeAction("tg-shop1")).toEqual({ ok: true, step: "code", line: "tg-shop1",
+      message: "Telegram sent a code by SMS.", next: null, wait: null });
+    expect(sent()[1]).toEqual({ op: "resend", line: "tg-shop1", actor: TEST_ACTOR });
+    expect((await resendTelegramCodeAction("../tg-x")).ok).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("explains a login email Telegram requires, and the bot's reasons for refusing a code", async () => {
+    fetchMock
+      .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "code_sent", delivery: "email_required", nextDelivery: "none" }))
+      .mockResolvedValueOnce(Response.json({ ok: false, status: 400,
+        error: "Telegram has no other way left to send the code. Start again later." }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ ok: false, status: 400, error: "op must be one of check, code." }, { status: 400 }));
+    expect(await startTelegramSignInAction("shop1", "+263771111111")).toEqual({ ok: false,
+      detail: expect.stringMatching(/Settings → Privacy and Security → Login Email/) });
+    expect(await resendTelegramCodeAction("tg-shop1")).toEqual({ ok: false,
+      detail: "Telegram has no other way left to send the code. Start again later." });
+    expect(await resendTelegramCodeAction("tg-shop1")).toEqual({ ok: false,
+      detail: "Your bot needs an update before it can send the code another way." });
   });
 
   it("asks for the two-step password with its hint, and never echoes it", async () => {

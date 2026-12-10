@@ -3229,6 +3229,7 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .facebook-connect .form-field + .form-field, .telegram-connect .form-field + .form-field { margin-top: 0; }
 .facebook-connect .form-field, .telegram-connect .form-field { display: grid; gap: 5px; }
 .facebook-connect .form-field label, .telegram-connect .form-field label { font-weight: 600; color: var(--text); }
+.telegram-resend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
 .facebook-connect textarea.modal-input { resize: vertical; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
 .form-field-hint { color: var(--text-muted); font-size: 12px; }
 .facebook-connect-steps { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 12.5px; }

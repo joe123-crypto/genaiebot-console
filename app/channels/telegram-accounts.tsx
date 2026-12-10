@@ -12,7 +12,8 @@ import { displayStamp } from '@/src/lib/timezone';
 import { plural } from '@/src/lib/format';
 import type { TelegramLine, TelegramLinesView } from '@/src/lib/telegram-types';
 import {
-  checkTelegramAction, disconnectTelegramAction, loadTelegramLines, refreshTelegramAction, startTelegramSignInAction,
+  checkTelegramAction, disconnectTelegramAction, loadTelegramLines, refreshTelegramAction, resendTelegramCodeAction,
+  startTelegramSignInAction,
   submitTelegramCodeAction, submitTelegramPasswordAction, type TelegramOutcome, type TelegramSignInOutcome,
 } from './telegram-actions';
 import { ConnectTelegramFields, EMPTY_TELEGRAM_CONNECT, connectRefusal, type TelegramConnectDraft } from './connect-telegram-dialog';
@@ -62,7 +63,11 @@ export function TelegramAccounts({ initial = null, writable }: {
 
   const advance = (draft: TelegramConnectDraft, outcome: TelegramSignInOutcome) => {
     if (!outcome.ok) { setConnectError(outcome.detail); return; }
-    if (outcome.step === 'code') { setConnecting({ ...draft, step: 'code', line: outcome.line, sent: outcome.message, code: '' }); return; }
+    if (outcome.step === 'code') {
+      setConnecting({ ...draft, step: 'code', line: outcome.line, sent: outcome.message, code: '', next: outcome.next,
+        resendAt: outcome.wait ? Date.now() + outcome.wait * 1000 : null });
+      return;
+    }
     if (outcome.step === 'password') { setConnecting({ ...draft, step: 'password', line: outcome.line, hint: outcome.hint, code: '', password: '' }); return; }
     setConnecting(null);
     setNotice({ ok: true, text: outcome.message });
@@ -88,6 +93,12 @@ export function TelegramAccounts({ initial = null, writable }: {
           : { ok: false, text: `${outcome.message} Reading its chats failed: ${read.detail} Use Refresh chats to try again.` });
       } finally { await reload(); setBusy(null); }
     });
+  };
+  const resend = () => {
+    const draft = connecting;
+    if (!draft || draft.step !== 'code' || !draft.line) return;
+    setConnectError(null);
+    startTransition(async () => advance(draft, await resendTelegramCodeAction(draft.line ?? '')));
   };
   const disconnect = () => {
     if (!disconnecting) return;
@@ -226,7 +237,7 @@ export function TelegramAccounts({ initial = null, writable }: {
           confirmLabel={step.label} pendingLabel={step.pending}
           pending={pending} error={connectError ? { detail: connectError } : null}
           onConfirm={connect} onClose={() => setConnecting(null)}>
-          <ConnectTelegramFields draft={connecting} onChange={setConnecting} disabled={pending} />
+          <ConnectTelegramFields draft={connecting} onChange={setConnecting} disabled={pending} onResend={resend} />
         </ConfirmDialog>
       ) : null}
       {disconnecting ? (

@@ -21,7 +21,12 @@ Telegram support says its version can't post to Telegram yet.
 
 1. Enter a name for the account (it becomes line `tg-<name>`) and its phone number with the country
    code. Telegram sends a code, usually into the Telegram app on the account's other devices.
-2. Enter the code.
+2. Enter the code. The dialog says where Telegram sent it (the "Telegram" chat in the app, SMS, a
+   call, the login email). Telegram sometimes claims it put the code in the app and delivers
+   nothing, holding codes back for new apps signing in from servers; **Send it by SMS instead**
+   (or by phone call: whatever Telegram offers next) appears once Telegram's wait is over and asks
+   for a new code that way. Each new code cancels the one before. When Telegram first wants the
+   account to have a login email, the dialog says so instead.
 3. If the account has two-step verification, enter its password. The hint is shown.
 
 Once signed in, the band reads every chat the account can post in, as a request of its own (it can
