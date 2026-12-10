@@ -314,7 +314,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
 
   return (
     <div className="lines-page">
-      <PageHead title="Channels" subtitle="Where your campaigns post: WhatsApp lines and Facebook accounts."
+      <PageHead title="Channels" subtitle="Where your campaigns post: WhatsApp lines, Facebook accounts and Telegram accounts."
         actions={<div className="page-actions">
           <span className="live-indicator" role="status">
             <span className={`run-dot${liveTone}`} aria-hidden="true" />

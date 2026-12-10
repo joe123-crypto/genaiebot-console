@@ -63,13 +63,30 @@ export function SignedOutFacebookNotice({ lines, pager }: {
   lines: { line: string; name: string; groupCount: number; hasSession: boolean }[];
   pager?: ReactNode;
 }) {
+  return <SignedOutAccountsNotice channel="Facebook" group="Facebook group" lines={lines} pager={pager} />;
+}
+
+/** The same for Telegram accounts and their chats. */
+export function SignedOutTelegramNotice({ lines, pager }: {
+  lines: { line: string; name: string; groupCount: number; hasSession: boolean }[];
+  pager?: ReactNode;
+}) {
+  return <SignedOutAccountsNotice channel="Telegram" group="Telegram chat" lines={lines} pager={pager} />;
+}
+
+function SignedOutAccountsNotice({ channel, group, lines, pager }: {
+  channel: string;
+  group: string;
+  lines: { line: string; name: string; groupCount: number; hasSession: boolean }[];
+  pager?: ReactNode;
+}) {
   if (lines.length === 0) return null;
   const rows = lines.map(({ line, name, groupCount, hasSession }) => (
     <span key={line} className="line-notice-item">
-      <strong>{name} is {hasSession ? "signed out of Facebook" : "disconnected"}.</strong>{" "}
-      {`${plural(groupCount, "Facebook group")} on it ${groupCount === 1 ? "is" : "are"} not being posted to.`}{" "}
+      <strong>{name} is {hasSession ? `signed out of ${channel}` : "disconnected"}.</strong>{" "}
+      {`${plural(groupCount, group)} on it ${groupCount === 1 ? "is" : "are"} not being posted to.`}{" "}
     </span>
   ));
-  return <SummaryWarningCard heading={`${plural(lines.length, "Facebook account")} not posting`} warning pager={pager}
+  return <SummaryWarningCard heading={`${plural(lines.length, `${channel} account`)} not posting`} warning pager={pager}
     rows={rows} footer={<span className="line-notice-item"><Link prefetch={false} className="link" href="/channels">Channels</Link> is where to reconnect {lines.length === 1 ? "it" : "them"}.</span>} />;
 }

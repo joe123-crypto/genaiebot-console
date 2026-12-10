@@ -16,7 +16,7 @@ import {
 import { STATUS_LABEL } from "@/app/_components/ui";
 import type { WriteGate } from "@/src/lib/write-capabilities";
 import type { Group } from "@/src/lib/types";
-import { isFacebookGroupId } from "@/src/domains/group-id";
+import { isSideChannelGroupId } from "@/src/domains/group-id";
 
 export const NEXT_RUN_NOTE = "Changes take effect from each campaign's next run.";
 
@@ -80,9 +80,9 @@ export function EditGroup({ group, label, lines, tiers, gate, editable, initiall
   const { form } = touchedFields(open ? opened : group, draft);
   const dirty = Object.keys(form).length > 0;
   const accepts = new Set(editable);
-  // Tiers and caps pace WhatsApp sends. A Facebook group gets one post a day
-  // and its account's own limits, so neither applies to it.
-  const facebook = isFacebookGroupId(group.jid);
+  // Tiers and caps pace WhatsApp sends. A Facebook group or Telegram chat gets
+  // one post a day and its account's own limits, so neither applies to it.
+  const facebook = isSideChannelGroupId(group.jid);
   const id = `edit-${group.jid}`;
 
   function openDialog() {

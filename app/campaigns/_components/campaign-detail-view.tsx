@@ -121,10 +121,12 @@ function CampaignDetailContent({ slug, detail, writable, captionUnavailableReaso
 
     {notice("Campaign preview", detail.preview, previewSnapshot?.receivedAt)}
     <div className="grid grid-stats" style={{ marginBottom: 16 }}>
-      <Stat label={campaign?.facebookCount ? "WhatsApp groups" : "Groups targeted"} value={campaign?.targetCount ?? "—"}
+      <Stat label={campaign?.facebookCount || campaign?.telegramCount ? "WhatsApp groups" : "Groups targeted"} value={campaign?.targetCount ?? "—"}
         note={campaign?.targetCount ? `Each run takes up to about ${Math.round(worstCaseRunSeconds(campaign.targetCount) / 60)} min` : undefined} />
       {campaign?.facebookCount ? <Stat label="Facebook groups" value={campaign.facebookCount}
         note={`Posted one at a time, 2–4 min apart, from ${plural(Object.keys(campaign.facebookAccounts ?? {}).length || 1, "account")}`} /> : null}
+      {campaign?.telegramCount ? <Stat label="Telegram chats" value={campaign.telegramCount}
+        note={`Posted one at a time, 1–3 min apart, from ${plural(Object.keys(campaign.telegramAccounts ?? {}).length || 1, "account")}`} /> : null}
       <Stat label="Posting today" value={sendingToday ?? "—"} note={preview
         ? `${heldBack} held back by caps${pausedRows > 0 ? ` · ${pausedRows} paused` : ""}` : "Preview unavailable"} />
       <Stat label="Caption variants" value={preview?.captions.length ?? "—"} />
