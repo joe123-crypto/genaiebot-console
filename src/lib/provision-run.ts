@@ -231,6 +231,42 @@ export async function beginDeletion(workspace: Workspace, now = Date.now()): Pro
   }
 }
 
+export type AbandonmentFence =
+  | { kind: "fenced"; run: ProvisionRun }
+  /** Left alone this time: someone came back, it finished setting up, a step
+   *  or a release holds a lease, or a deletion is already under way. */
+  | { kind: "skip"; reason: "gone" | "kept" | "busy" | "deleting" };
+
+/**
+ * The first step of taking an unfinished workspace's bot back
+ * (`./abandoned-bots`), and the same fence as `beginDeletion`.
+ *
+ * `stillAbandoned` is asked again of the document as it is inside this
+ * transaction, so a user who came back between the sweep's read and now keeps
+ * their bot. A deletion already fenced is left to finish: that is either the
+ * owner deleting their account, or an earlier sweep that failed part-way and
+ * carries on once its fence expires.
+ */
+export async function beginAbandonment(
+  workspaceId: string, stillAbandoned: (data: Record<string, unknown>) => boolean, now = Date.now(),
+): Promise<AbandonmentFence> {
+  const reference_ = firestoreAdmin().collection("workspaces").doc(workspaceId);
+  return firestoreAdmin().runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(reference_);
+    if (!snapshot.exists) return { kind: "skip", reason: "gone" } as AbandonmentFence;
+    const data = snapshot.data() ?? {};
+    if (deletionFenced(data.deletingAt, now)) return { kind: "skip", reason: "deleting" } as AbandonmentFence;
+    if (!stillAbandoned(data)) return { kind: "skip", reason: "kept" } as AbandonmentFence;
+    const run = parseRun(data.provisioning);
+    if (!run) return { kind: "skip", reason: "kept" } as AbandonmentFence;
+    if ((run.outcome === "running" && leaseHeld(run, now)) || releaseLeaseHeld(data.release, now)) {
+      return { kind: "skip", reason: "busy" } as AbandonmentFence;
+    }
+    transaction.update(reference_, { deletingAt: new Date(now).toISOString() });
+    return { kind: "fenced", run } as AbandonmentFence;
+  });
+}
+
 /**
  * The bot this workspace is pointed at, read fresh rather than from the cached
  * `Workspace`. The connecting step needs it to tell its own earlier success

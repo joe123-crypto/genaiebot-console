@@ -31,10 +31,41 @@ export function firestoreFake() {
     };
   }
 
+  /** The documents directly in a collection at `path`. */
+  const documentsIn = (path: string) => [...store.entries()]
+    .filter(([key]) => key.startsWith(`${path}/`) && !key.slice(path.length + 1).includes("/"))
+    .map(([key, data]) => ({ id: key.slice(path.length + 1), data: () => ({ ...data }),
+                             get: (field: string) => fieldAt(data, field) }));
+
+  /** A subcollection: its documents, read whole or capped. */
+  function subcollection(path: string) {
+    const read = async (limit = Infinity) => {
+      state.reads++;
+      if (state.failing) throw new Error("firestore down");
+      const docs = documentsIn(path).slice(0, limit);
+      return { docs, size: docs.length, empty: docs.length === 0 };
+    };
+    return {
+      path, id: path.slice(path.lastIndexOf("/") + 1),
+      doc: (id: string) => reference(`${path}/${id}`),
+      get: () => read(),
+      limit: (count: number) => ({ get: () => read(count) }),
+    };
+  }
+
   function reference(path: string) {
     return {
       path,
-      collection: (name: string) => ({ doc: (id: string) => reference(`${path}/${name}/${id}`) }),
+      collection: (name: string) => subcollection(`${path}/${name}`),
+      /** The subcollections that hold at least one document, as Firestore lists them. */
+      async listCollections() {
+        if (state.failing) throw new Error("firestore down");
+        const names = new Set<string>();
+        for (const key of store.keys()) {
+          if (key.startsWith(`${path}/`)) names.add(key.slice(path.length + 1).split("/")[0]);
+        }
+        return [...names].map((name) => subcollection(`${path}/${name}`));
+      },
       async get() {
         state.reads++;
         if (state.failing) throw new Error("firestore down");
@@ -72,16 +103,17 @@ export function firestoreFake() {
     path.split(".").reduce<unknown>((value, key) =>
       value && typeof value === "object" ? (value as Doc)[key] : undefined, data);
 
-  /** Equality queries on one top-level collection: all the code under test runs. */
+  /** Equality and `in` queries on one top-level collection: all the code under test runs. */
   function where(name: string, path: string, op: string, expected: unknown) {
-    if (op !== "==") throw new Error(`the fake supports == only, not ${op}`);
+    if (op !== "==" && op !== "in") throw new Error(`the fake supports == and in only, not ${op}`);
+    const matches = (value: unknown) => op === "in" ? (expected as unknown[]).includes(value) : value === expected;
     return {
       async get() {
         state.reads++;
         if (state.failing) throw new Error("firestore down");
         const docs = [...store.entries()]
           .filter(([key, data]) => key.startsWith(`${name}/`) && !key.slice(name.length + 1).includes("/")
-            && fieldAt(data, path) === expected)
+            && matches(fieldAt(data, path)))
           .map(([key, data]) => ({ id: key.slice(name.length + 1), data: () => ({ ...data }),
                                    get: (field: string) => fieldAt(data, field) }));
         return { docs, size: docs.length, empty: docs.length === 0 };
@@ -91,7 +123,7 @@ export function firestoreFake() {
 
   const db = {
     /** The document and everything beneath it, as Firestore's own does. */
-    async recursiveDelete(target: Reference) {
+    async recursiveDelete(target: { path: string }) {
       if (state.failing) throw new Error("firestore down");
       for (const key of [...store.keys()]) if (key === target.path || key.startsWith(`${target.path}/`)) store.delete(key);
     },

@@ -250,6 +250,50 @@ the tick does the Railway work:
 Until a side is set, it is off: the promote job warns and succeeds, the tick
 workflow notices and exits, and both routes answer 401.
 
+GitHub runs that schedule hours apart in practice. The real clock is the
+Cloudflare Worker in `deploy/cron-worker`, which calls the tick every ten
+minutes. Its README explains how to deploy it with the same `FLEET_TICK_TOKEN`.
+
+## Unfinished bots are taken back
+
+Sign-up is open and every console-built bot costs money. So a bot is kept only
+once its workspace is **activated**, meaning it has a connected WhatsApp line and
+a campaign. Finishing the wizard counts, and so does setting both up from the
+pages after skipping it. The rules are in `src/domains/abandoned-bot.ts`.
+
+- **Idle:** a workspace with no console request for 30 minutes loses its bot.
+  Each request from a workspace whose bot is not activated writes
+  `workspaces/{id}.lastSeenAt`, at most every 5 minutes.
+- **Cap:** a bot still not activated 24 hours after its run started is taken
+  back, even if a tab is still open.
+
+The Worker calls `POST /api/internal/onboarding/sweep` every five minutes, with
+the fleet tick's token. The workflow calls it too, as a fallback. Each call
+(`src/lib/abandoned-bots.ts`) does the following:
+
+1. It looks at every workspace with a `provisioning` record that is not
+   activated. A bot connected by hand has no record and is never touched.
+2. It checks once more for activation by another road: a doc in
+   `workspaces/{id}/campaigns` and at least one connected line on the bot. If
+   both are there, it stamps `activatedAt` and keeps that bot for good. If the
+   bot cannot answer, it waits for a later call.
+3. It fences the workspace (`deletingAt`). It re-reads the workspace inside that
+   transaction, so someone who just came back keeps their bot.
+4. It takes the bot back in the same order as account deletion:
+   - the Railway service, then the volume;
+   - the R2 pictures;
+   - everything under `workspaces/{id}/`.
+5. It resets the workspace document. `bot`, `provisioning`, `release`,
+   `lastSeenAt` and the line registry are removed, and onboarding goes back to
+   `pending` with `botRemovedAt`. This happens whether the wizard was skipped or
+   not. The account, its sign-in, members and invites all stay.
+6. The owner's next visit opens the wizard's bot step, which tells them why.
+
+Each call takes back at most one bot. A teardown that fails is retried once its
+10-minute fence expires. Removals are logged as `[abandoned-bots]` in Vercel.
+The response says what the call did: `checked`, `removed`, `activated`,
+`waiting` and `failed`.
+
 ## A new user's bot, by hand
 
 This is what `BOT_PROVISIONING=railway` automates, and the fallback when it is
