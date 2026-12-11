@@ -2920,6 +2920,92 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   text-align: left;
 }
 
+/* Only the combined landing page expands; join and error cards stay compact. */
+.login-landing-page { padding: 40px 28px; }
+.login-landing-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-areas: "brand sign-in" "message sign-in" "art sign-in";
+  max-width: 1080px;
+  padding: 0;
+  border-radius: 24px;
+  text-align: left;
+  overflow: hidden;
+}
+.login-landing-brand {
+  grid-area: brand;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 40px 24px;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.6px;
+}
+.login-landing-brand img { margin: 0; }
+.login-landing-message { grid-area: message; padding: 0 40px; }
+.login-landing-card h1 {
+  margin: 0;
+  max-width: 12ch;
+  font-size: clamp(34px, 3.8vw, 46px);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -1.8px;
+}
+.login-landing-emphasis { color: var(--primary-text); }
+.login-landing-message p { max-width: 36ch; margin: 20px 0 0; font-size: 16px; }
+.login-landing-sign-in {
+  grid-area: sign-in;
+  display: flex;
+  align-items: center;
+  padding: 44px 36px;
+  border-left: 1px solid var(--border);
+  background: var(--surface-muted);
+  text-align: center;
+  min-width: 0;
+}
+.login-landing-sign-in-content { width: 100%; overflow-wrap: anywhere; }
+.login-landing-sign-in h2 { margin: 0; font-size: 24px; font-weight: 650; line-height: 1.3; letter-spacing: -0.5px; }
+.login-landing-sign-in .heading-with-info { justify-content: center; }
+.login-landing-sign-in-content > p { margin: 12px 0 0; }
+.login-landing-sign-in .login-hint { color: var(--text-muted); }
+.login-landing-sign-in .login-error:empty { display: none; }
+.login-landing-art {
+  grid-area: art;
+  aspect-ratio: 1.9;
+  margin-top: 12px;
+  overflow: hidden;
+  /* Blend the supplied square's background into the marketing surface. */
+  mask-image: linear-gradient(transparent, black 20%, black 85%, transparent);
+}
+.login-landing-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  object-fit: cover;
+  object-position: center 67%;
+  filter: none;
+}
+@media (max-width: 799px) {
+  .login-landing-page { padding: 24px 16px; }
+  .login-landing-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "brand" "message" "sign-in" "art";
+    max-width: 560px;
+    border-radius: 20px;
+  }
+  .login-landing-brand { padding: 22px 24px 16px; }
+  .login-landing-brand img { width: 18px; height: 41px; }
+  .login-landing-message { padding: 0 24px; }
+  .login-landing-card h1 { max-width: 15ch; font-size: clamp(30px, 6vw, 38px); letter-spacing: -1px; }
+  .login-landing-message p { margin-top: 14px; font-size: 15px; }
+  .login-landing-sign-in { margin-top: 24px; padding: 24px; border-left: 0; border-block: 1px solid var(--border); }
+  .login-landing-sign-in h2 { font-size: 21px; }
+  .login-landing-sign-in .login-google { margin-top: 20px; }
+  .login-landing-art { margin-top: 0; aspect-ratio: 2; }
+}
+
 /* Sign-in alone gets a sky behind it; the session-loading flash keeps the plain canvas. */
 .login-page { position: relative; overflow: hidden; isolation: isolate; }
 .login-aurora { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background: #f3f5f4; }
