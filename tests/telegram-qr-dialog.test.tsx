@@ -83,3 +83,13 @@ it('renews an expired QR and cancels on close and unmount', async () => {
   cleanup();
   expect(actions.cancel).toHaveBeenCalledTimes(2);
 });
+
+it('cancels an attempt that finishes starting after the component unmounts', async () => {
+  let resolve!: (value: unknown) => void;
+  actions.start.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+  await openQr();
+  cleanup();
+  await act(async () => { resolve(qr()); });
+  expect(actions.cancel).toHaveBeenCalledWith('tg-shop', attemptId);
+  expect(actions.poll).not.toHaveBeenCalled();
+});

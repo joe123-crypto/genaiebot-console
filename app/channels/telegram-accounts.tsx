@@ -140,6 +140,9 @@ export function TelegramAccounts({ initial = null, writable }: {
         : draft.step === 'code' ? await submitTelegramCodeAction(draft.line ?? '', draft.code)
         : await submitTelegramPasswordAction(draft.line ?? '', draft.password, draft.attemptId ?? undefined);
       if (generation.current === current) await advance(draft, outcome);
+      else if (outcome.ok && outcome.step === 'qr') {
+        await cancelTelegramQrAction(outcome.line, outcome.attemptId).catch(() => {});
+      }
     });
   };
   const resend = () => {
