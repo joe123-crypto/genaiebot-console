@@ -10,6 +10,7 @@ import { SyncNotice, useLivePage } from "@/app/_components/live-page";
 import { liveFetch, LoadMore, useDebounced, useLivePoll, useVisibleIds } from "@/app/_components/use-live";
 import { useMobileLayout } from "@/app/_components/use-mobile-layout";
 import type { LineAvailabilityMap } from "@/src/domains/line-availability";
+import { isWhatsAppGroupId } from "@/src/domains/group-id";
 import { JoinGroup } from "./join-group";
 
 export function LiveGroups({ initial, initialError, filter: initialFilter, writable }: {
@@ -30,7 +31,7 @@ export function LiveGroups({ initial, initialError, filter: initialFilter, writa
         : { label: "Connected", tone: "pill-success", standing: "posting" as const }])) };
   const ids = useVisibleIds(root, groups.rows.map(row => row.jid).join(","));
   const [metrics, setMetrics] = useState<Record<string, GroupMetrics>>({});
-  const idsKey = ids.sort().join(",");
+  const idsKey = ids.filter(isWhatsAppGroupId).sort().join(",");
   const readMetrics = useCallback(async (signal?: AbortSignal) => {
     if (!idsKey) return;
     try {
