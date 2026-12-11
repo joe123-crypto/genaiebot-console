@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScheduleCounts } from "@/app/schedule/_components/schedule-counts";
 import { resetLineAvailability } from "@/app/_components/use-line-availability";
 
-const mock = vi.hoisted(() => ({ live: vi.fn(), poll: vi.fn() }));
+const mock = vi.hoisted(() => ({ live: vi.fn(), poll: vi.fn(), navigation: vi.fn() }));
 /** Partial: the card tells a refused read from a failed one by the real LiveError. */
 vi.mock("@/app/_components/use-live", async importOriginal => ({
   ...await importOriginal<typeof import("@/app/_components/use-live")>(),
   liveFetch: mock.live, useLivePoll: mock.poll,
 }));
+
+vi.mock("@/app/_components/live-shell", () => ({ useNavigationCounts: mock.navigation }));
 
 const lines = [{ id: "default", groupCount: 180 }, { id: "ads", groupCount: 132 }];
 const line = (id: string, extra: Record<string, unknown> = {}) =>
@@ -24,8 +26,8 @@ function serve({ membership = true, gateway = true } = {}) {
 const value = (label: string) => screen.getByText(label).parentElement?.querySelector(".stat-value")?.textContent;
 
 beforeEach(() => {
-  mock.live.mockImplementation((view: string) => Promise.resolve(view === "campaign-clicks"
-    ? { totalClicks: 120, todayClicks: 3, todayPartial: false } : { campaignTotal: 11 }));
+  mock.navigation.mockReturnValue({ campaigns: 11 });
+  mock.live.mockResolvedValue({ totalClicks: 120, todayClicks: 3, todayPartial: false });
   // The gateway read is shared between every screen that shows groups, so it
   // lives in a module store. A case that wants a cold console has to say so.
   resetLineAvailability();
@@ -60,6 +62,7 @@ describe("the counts beside the overlap card", () => {
 
   it("shows every source it did reach when one fails", async () => {
     mock.live.mockRejectedValue(new Error("Live updates unavailable."));
+    mock.navigation.mockReturnValue({});
     serve({ gateway: false });
     render(<ScheduleCounts campaignsToday={10} />);
     await waitFor(() => expect(value("Groups")).toBe("312"));
@@ -110,8 +113,7 @@ describe("the counts beside the overlap card", () => {
     let clicks: { totalClicks: number; todayClicks: number; todayPartial: boolean } | null = {
       totalClicks: 0, todayClicks: 0, todayPartial: true,
     };
-    mock.live.mockImplementation((view: string) => {
-      if (view !== "campaign-clicks") return Promise.resolve({ campaignTotal: 11 });
+    mock.live.mockImplementation(() => {
       return clicks ? Promise.resolve(clicks) : Promise.reject(new Error("Unavailable"));
     });
     render(<ScheduleCounts campaignsToday={10} />);

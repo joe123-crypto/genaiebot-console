@@ -3,7 +3,7 @@ import { authFetch } from "@/src/lib/auth-browser";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 export const LIVE_INTERVAL = 30_000;
-export function useLivePoll(read: (signal: AbortSignal) => Promise<void>, enabled = true) {
+export function useLivePoll(read: (signal: AbortSignal) => Promise<void>, enabled = true, interval = LIVE_INTERVAL) {
   const callback = useRef(read);
   callback.current = read;
   useEffect(() => {
@@ -12,7 +12,7 @@ export function useLivePoll(read: (signal: AbortSignal) => Promise<void>, enable
     let disposed = false;
     let rerun = false;
     const available = () => document.visibilityState === "visible" && navigator.onLine;
-    function schedule() { clearTimeout(timer); if (!disposed && enabled && available()) timer = setTimeout(run, LIVE_INTERVAL); }
+    function schedule() { clearTimeout(timer); if (!disposed && enabled && available()) timer = setTimeout(run, interval); }
     async function run() {
       clearTimeout(timer);
       if (disposed || !available() || active) return;
@@ -39,7 +39,7 @@ export function useLivePoll(read: (signal: AbortSignal) => Promise<void>, enable
       document.removeEventListener("visibilitychange", availability);
       window.removeEventListener("online", availability); window.removeEventListener("offline", availability);
       window.removeEventListener("genaie:changed", changed); };
-  }, [enabled]);
+  }, [enabled, interval]);
 }
 export function useDebounced<T>(value: T, delay: number) {
   const [settled, setSettled] = useState(value);
