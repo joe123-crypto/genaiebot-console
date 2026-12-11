@@ -27,7 +27,9 @@ export type TelegramOutcome =
 
 /** Where a sign-in stands after a step. */
 export type TelegramSignInOutcome =
-  | { ok: true; step: "code"; line: string; message: string }
+  /** `next` is how a resend would send the code ("by SMS"), or null when there is no other way;
+   *  `wait` is the seconds Telegram wants before a resend. */
+  | { ok: true; step: "code"; line: string; message: string; next: string | null; wait: number | null }
   | { ok: true; step: "password"; line: string; hint: string | null }
   | { ok: true; step: "done"; line: string; message: string }
   | { ok: false; detail: string };
@@ -84,12 +86,47 @@ export async function startTelegramSignInAction(name: string, phone: string, rec
   if (!number) return { ok: false, detail: "Enter the account's phone number with its country code, like +263 77 123 4567." };
   try {
     const answer = await telegramRequest({ op: "login", name: lineName, phone: number, actor: allowed.actor, reconnect });
-    const line = `tg-${lineName}`;
-    if (answer.line !== line || answer.step !== "code_sent") return invalidSignIn();
-    const where = answer.delivery === "app" || answer.delivery === "App"
-      ? "in the Telegram app on the account's phone or computer" : "by Telegram";
-    return { ok: true, step: "code", line, message: `Telegram sent a code ${where}.` };
+    return codeStep(`tg-${lineName}`, answer);
   } catch (error) { return failed(error); }
+}
+
+/** The code didn't arrive: Telegram sends a new one the next way it offers (usually SMS or a call). */
+export async function resendTelegramCodeAction(line: string): Promise<TelegramSignInOutcome> {
+  const allowed = await guard();
+  if (!("actor" in allowed)) return asFailure(allowed);
+  if (!validLine(line)) return { ok: false, detail: "No valid Telegram account was named." };
+  try {
+    return codeStep(line, await telegramRequest({ op: "resend", line, actor: allowed.actor }));
+  } catch (error) { return failed(error); }
+}
+
+/** Where Telegram says it sent a code, as the rest of "Telegram sent a code …". */
+const SENT: Record<string, string> = {
+  app: "as a message in the Telegram app. Open the chat named Telegram (blue tick) on the account's phone or computer",
+  sms: "by SMS", sms_word: "by SMS", sms_phrase: "by SMS", firebase: "by SMS",
+  call: "by a phone call that reads it out",
+  missed_call: "as a missed call: the code is the last digits of the number that called",
+  flash_call: "as a missed call: the code is the last digits of the number that called",
+  email: "to the account's login email",
+  fragment: "to the number's Fragment account (fragment.com)",
+};
+/** How a resend would send it, for "Send it … instead". */
+const NEXT: Record<string, string> = {
+  sms: "by SMS", call: "by phone call", missed_call: "by missed call", flash_call: "by missed call", fragment: "via Fragment",
+};
+
+function codeStep(line: string, answer: Record<string, unknown>): TelegramSignInOutcome {
+  if (answer.line !== line || answer.step !== "code_sent") return invalidSignIn();
+  const delivery = typeof answer.delivery === "string" ? answer.delivery : "";
+  if (delivery === "email_required") {
+    return { ok: false, detail: "Telegram wants this account to have a login email before it sends a code to a new app. "
+      + "In the Telegram app, add one under Settings → Privacy and Security → Login Email, then connect again." };
+  }
+  const next = typeof answer.nextDelivery === "string" && answer.nextDelivery !== "none"
+    ? NEXT[answer.nextDelivery] ?? "another way" : null;
+  const wait = typeof answer.timeout === "number" && Number.isFinite(answer.timeout) && answer.timeout > 0
+    ? Math.min(Math.round(answer.timeout), 600) : null;
+  return { ok: true, step: "code", line, message: `Telegram sent a code ${SENT[delivery] ?? "by Telegram"}.`, next, wait };
 }
 
 /**

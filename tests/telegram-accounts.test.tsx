@@ -35,6 +35,11 @@ describe("the Channels page's Telegram band", () => {
       <ConnectTelegramFields draft={{ ...EMPTY_TELEGRAM_CONNECT, step, ...extra }} onChange={() => {}} disabled={false} />);
     expect(fields("phone")).toContain("Phone number");
     expect(fields("code", { sent: "Telegram sent a code in the Telegram app." })).toContain("Telegram sent a code in the Telegram app.");
+    const resendable = (extra = {}) => render(<ConnectTelegramFields onResend={() => {}} onChange={() => {}} disabled={false}
+      draft={{ ...EMPTY_TELEGRAM_CONNECT, step: "code", sent: "Telegram sent a code.", ...extra }} />);
+    expect(resendable({ next: "by SMS" })).toContain("Send it by SMS instead");
+    expect(resendable({ next: "by SMS", resendAt: Date.now() + 30_000 })).toMatch(/You can ask in (29|30|31) s/);
+    expect(resendable({ next: null })).not.toContain("instead");
     const password = fields("password", { hint: "pet" });
     expect(password).toContain('type="password"');
     expect(password).toContain("Hint: pet");

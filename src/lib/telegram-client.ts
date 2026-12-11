@@ -17,12 +17,13 @@ type Op =
   | { op: "lines" }
   | { op: "check" | "refresh" | "groups" | "remove"; line: string }
   | { op: "login"; name: string; phone: string; actor: string; reconnect: boolean }
+  | { op: "resend"; line: string; actor: string }
   | { op: "code"; line: string; code: string; actor: string }
   | { op: "password"; line: string; password: string; actor: string };
 
 const TIMEOUT_MS: Record<Op["op"], number> = {
   // code/password: the bot gives Telegram 60 s, then may write the line (60 s more).
-  lines: 10_000, groups: 10_000, login: 75_000, code: 150_000, password: 150_000, remove: 75_000, check: 75_000, refresh: 240_000,
+  lines: 10_000, groups: 10_000, login: 75_000, resend: 75_000, code: 150_000, password: 150_000, remove: 75_000, check: 75_000, refresh: 240_000,
 };
 
 export const TELEGRAM_OFF = "Telegram posting isn't turned on for your bot.";
@@ -77,6 +78,12 @@ export async function telegramRequest(request: Op, explicit?: BotTarget): Promis
         ? "This Telegram account does not exist. Use Connect."
         : detail === "Another operator is signing in to this Telegram line."
           ? "Another operator is signing in to this Telegram account."
+          : status === 400 && request.op === "resend" && /^op must be one of/.test(detail)
+            ? "Your bot needs an update before it can send the code another way."
+          : (status === 400 || status === 429) && (request.op === "login" || request.op === "resend") && detail
+            // The bot's own words for a refused code request, from a fixed list
+            // ("Telegram has no other way left to send the code...").
+            ? detail
           : status === 400 && request.op === "code"
             ? "Telegram did not accept the code. Check it or start sign-in again."
             : status === 400 && request.op === "password"
