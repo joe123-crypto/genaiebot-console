@@ -66,3 +66,8 @@ Send-safety warnings and the timeline stay WhatsApp-only. The bot reports Telegr
 | `app/channels/telegram-accounts.tsx` | the Channels band |
 | `app/channels/connect-telegram-dialog.tsx` | the three-step sign-in fields |
 | `src/domains/group-id.ts` | `TELEGRAM_GROUP_ID`, `isTelegramGroupId`, `isSideChannelGroupId`, `channelOf` |
+
+Group activity and member metrics currently come from WhatsApp observations only.
+The Groups page requests these metrics for visible WhatsApp rows; Telegram and
+Facebook rows show unavailable observations rather than zero activity. Mixed-channel
+metrics requests are accepted by the bot, so they do not block WhatsApp refreshes.
