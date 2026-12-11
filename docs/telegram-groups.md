@@ -19,15 +19,18 @@ Telegram support says its version can't post to Telegram yet.
 
 **Channels → Telegram accounts → Connect a Telegram account:**
 
-1. Enter a name for the account (it becomes line `tg-<name>`) and its phone number with the country
-   code. Telegram sends a code, usually into the Telegram app on the account's other devices.
-2. Enter the code. The dialog says where Telegram sent it (the "Telegram" chat in the app, SMS, a
-   call, the login email). Telegram sometimes claims it put the code in the app and delivers
-   nothing, holding codes back for new apps signing in from servers; **Send it by SMS instead**
-   (or by phone call: whatever Telegram offers next) appears once Telegram's wait is over and asks
-   for a new code that way. Each new code cancels the one before. When Telegram first wants the
-   account to have a login email, the dialog says so instead.
+1. Enter a name for the account (it becomes line `tg-<name>`) and choose **Show QR code**.
+2. On a device already signed in to Telegram, open **Settings → Devices → Link Desktop Device**.
+   Scan the QR code and approve the sign-in. The console checks every five seconds and refreshes
+   expired codes automatically. A QR attempt expires after 15 minutes; close it to cancel.
 3. If the account has two-step verification, enter its password. The hint is shown.
+
+**Use a phone code** retains the phone-number flow. Telegram reports the delivery route; this is
+not confirmation that a code arrived. A resend is offered only when Telegram provides another
+route. If there is none or the code does not arrive, choose **Use a QR code instead**.
+
+QR images are generated inside the console. Login tokens and sessions are never logged or sent
+through an external QR-image service. Deploy the bot's QR support before the console.
 
 Once signed in, the band reads every chat the account can post in, as a request of its own (it can
 take minutes for a large account, and the sign-in step already used part of the page's 300 s). A

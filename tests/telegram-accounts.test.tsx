@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 vi.mock("@/app/channels/telegram-actions", () => ({
   checkTelegramAction: vi.fn(), disconnectTelegramAction: vi.fn(), loadTelegramLines: vi.fn(), refreshTelegramAction: vi.fn(),
+  startTelegramQrAction: vi.fn(), pollTelegramQrAction: vi.fn(), cancelTelegramQrAction: vi.fn(),
   startTelegramSignInAction: vi.fn(), submitTelegramCodeAction: vi.fn(), submitTelegramPasswordAction: vi.fn(),
 }));
 import { TelegramAccounts } from "@/app/channels/telegram-accounts";
@@ -39,7 +40,8 @@ describe("the Channels page's Telegram band", () => {
       draft={{ ...EMPTY_TELEGRAM_CONNECT, step: "code", sent: "Telegram sent a code.", ...extra }} />);
     expect(resendable({ next: "by SMS" })).toContain("Send it by SMS instead");
     expect(resendable({ next: "by SMS", resendAt: Date.now() + 30_000 })).toMatch(/You can ask in (29|30|31) s/);
-    expect(resendable({ next: null })).not.toContain("instead");
+    expect(resendable({ next: null })).not.toContain("Send it by SMS");
+    expect(resendable({ next: null })).toContain("no other code delivery route");
     const password = fields("password", { hint: "pet" });
     expect(password).toContain('type="password"');
     expect(password).toContain("Hint: pet");
