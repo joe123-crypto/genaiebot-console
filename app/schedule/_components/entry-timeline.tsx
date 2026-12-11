@@ -2,7 +2,7 @@
 
 import { InfoPopover } from "@/app/_components/info-popover";
 import { IconButton } from "@/app/_components/icon-button";
-import { RotateCcw, Save, Trash2, CalendarCheck, CalendarOff, CheckCircle2, ClipboardPaste, Copy, Pause, Play, Plus, X } from "lucide-react";
+import { RotateCcw, Save, Trash2, CalendarCheck, CalendarOff, ClipboardPaste, Copy, Pause, Play, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { DeliveryDetails } from "@/app/campaigns/_components/campaign-delivery";
@@ -15,7 +15,6 @@ import type { DaySlot } from "@/src/domains/schedule";
 import { campaignTitle, clockLabel, plural } from "@/src/lib/format";
 import { botMinutes, displayClock, displayTimelineClock, zoneShiftMinutes } from "@/src/lib/timezone";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
-import { Disclosure } from "@/app/_components/disclosure";
 import { SummaryWarningCard } from "@/app/_components/summary-warning";
 import type { StackCard } from "@/app/_components/card-stack";
 
@@ -26,6 +25,7 @@ import type { ScheduleEntriesRequest, ScheduleEntryChange } from "@/src/lib/type
 import { AddCampaignDialog } from "./add-campaign-dialog";
 import type { CampaignRow } from "@/src/lib/live-types";
 import { WEEKDAYS } from "@/src/domains/campaign-days";
+import { FloatingScheduleStatus } from "./floating-schedule-status";
 
 const POP_WIDTH = 270;
 /** Rough popover height, only used to decide whether it opens below or above its bar. */
@@ -44,6 +44,11 @@ const desired = (slot: DaySlot) => [slot.minutes, Boolean(slot.paused), Boolean(
 const baseline = (slot: DaySlot | undefined) => slot ? JSON.stringify([desired(slot), slot.scheduleEdit?.revision]) : null;
 const snap = (minutes: number) => Math.min(1435, Math.max(0, Math.round(minutes / 5) * 5));
 const label = (slot: DaySlot) => campaignTitle(slot.slug);
+
+function feedbackCard(key: string, heading: string, text: string, priority: number, alert = false, success = false): StackCard {
+  return { key, name: heading, priority, render: pager => <SummaryWarningCard heading={heading} rows={[text]} pager={pager}
+    alert={alert} tone={alert ? undefined : success ? "success" : "neutral"} /> };
+}
 
 /** Why a run that has lost every group to its lines posts nothing: "line
  *  disconnected" for one line, the general case for several. */
@@ -91,7 +96,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pending, setPending] = useState(false);
-  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string; schedulerPending?: boolean } | null>(null);
   const [accepted, setAccepted] = useState<{ base: string; slots: DaySlot[] } | null>(null);
   const [selection, setSelection] = useState<{ key: string; trigger?: HTMLElement } | null>(null);
   const selected = selection?.key;
@@ -173,7 +178,33 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   const cards: SummaryWarning[] = found.length
     ? [...warnings, { key: "overlaps", name: plural(found.length, "send-safety warning"), count: found.length, render: overlapCard }]
     : warnings;
-  const warningCount = cards.reduce((total, card) => total + (card.count ?? 1), 0);
+  const schedulerPending = slots.some(slot => slot.scheduleEdit?.status === "pending");
+  // Pending receipts stay until a live update confirms them. Only a confirmed success expires.
+  useEffect(() => {
+    if (!feedback || feedback.error) return;
+    if (feedback.schedulerPending) {
+      if (!schedulerPending) setFeedback({ error: false, text: "Changes saved and confirmed by the scheduler." });
+      return;
+    }
+    const timer = window.setTimeout(() => setFeedback(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [feedback, schedulerPending]);
+
+  const statuses: StackCard[] = cards.map(card => ({ ...card, priority: card.priority ?? (card.key === "sync" ? 80 : 60) }));
+  if (feedback?.error) statuses.push(feedbackCard("save-error", "Save needs attention", feedback.text, 100, true));
+  if (stale && !uncertain) statuses.push(feedbackCard("stale-edit", "The schedule changed", "The schedule changed while you were editing. Reset to load the latest times.", 100, true));
+  if (guardedNowhere && guarded) statuses.push(feedbackCard("no-space", "No safe time available",
+    `There is no time of day ${label(guarded)} can run without overlapping another campaign on a line they share. Move it to a line of its own, or take groups off the campaigns it collides with.`, 90, true));
+  const restriction = saveUnavailableReason ?? entriesUnavailableReason ?? addUnavailableReason;
+  if (restriction) statuses.push(feedbackCard("capability", "Schedule controls limited", restriction, saveUnavailableReason ? 90 : 50));
+  if (heldBy) statuses.push(feedbackCard("held-back", "Keeping runs apart",
+    `Kept clear of ${label(heldBy.because)}, which is on ${lineLabel(heldBy.line)} until ${displayTimelineClock(runEndsAt(heldBy.because), shift)}. Two runs sharing a line double its send rate.`, 50));
+  if (pending) statuses.push(feedbackCard("saving", "Saving schedule", "Saving your changes…", 40));
+  else if (dirty && !feedback?.error) statuses.push(feedbackCard("unsaved", "Unsaved changes", "Save to apply your changes. Live updates pause while you edit.", 30));
+  if (!pending && !dirty && schedulerPending) statuses.push(feedbackCard("scheduler-pending", "Scheduler updates pending",
+    "Changes saved. Scheduler updates are pending; the bot will retry automatically.", 45));
+  else if (!pending && feedback && !feedback.error && !feedback.schedulerPending) statuses.push(feedbackCard("save-success", dirty ? "Schedule adjusted" : "Schedule saved", feedback.text, dirty ? 40 : 20, false, !dirty));
+  statuses.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   const nowOffset = `${nowMinutes / 1440 * 100}%`;
 
   /** A poll that lands mid-draft replaces `serverSlots`, so the page holds it still while
@@ -347,7 +378,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
       }) });
       setDraft(null);
       closeOptions();
-      setFeedback({ error: false, text: outcome.campaigns.some((row) => row.scheduleEdit.status === "pending")
+      setFeedback({ error: false, schedulerPending: outcome.campaigns.some((row) => row.scheduleEdit.status === "pending"), text: outcome.campaigns.some((row) => row.scheduleEdit.status === "pending")
         ? "Times saved. Scheduler updates are pending; the bot will retry automatically." : "Times saved and confirmed by the scheduler." });
       notifyLiveChange();
     } catch {
@@ -383,7 +414,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
       setUncertain(null);
       setDraft(null);
       closeOptions();
-      setFeedback({ error: false, text: outcome.entries.some((entry) => entry.scheduleEdit?.status === "pending")
+      setFeedback({ error: false, schedulerPending: outcome.entries.some((entry) => entry.scheduleEdit?.status === "pending"), text: outcome.entries.some((entry) => entry.scheduleEdit?.status === "pending")
         ? "Changes saved. Scheduler updates are pending; the bot will retry automatically." : "Changes saved and confirmed by the scheduler." });
       notifyLiveChange();
     } catch {
@@ -434,13 +465,8 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   }
 
   return <>
-    <Disclosure className="home-summary" label={`Summary · ${plural(warningCount, "warning")}`}>
-      <div className="schedule-summary">
-        {cards.length === 0 ? <div className="banner banner-ok" role="status"><CheckCircle2 size={17} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
-              <span className="heading-with-info"><strong>No scheduling warnings</strong><InfoPopover label="Schedule checks">No line exceeds the estimated volume or rate limits, and no runs overlap on a shared line. These checks use worst-case estimates.</InfoPopover></span></div> : null}
-        {summary}
-      </div>
-    </Disclosure>
+    <FloatingScheduleStatus cards={statuses} />
+    {summary && <div className="schedule-summary">{summary}</div>}
     {adding && <AddCampaignDialog timezone={timezone} close={() => setAdding(false)} add={addCampaign} />}
     <section className="card day-timeline" aria-labelledby="day-timeline-title">
       <div className="card-head"><div className="heading-with-info"><h2 className="card-title" id="day-timeline-title">Day timeline</h2>
@@ -449,17 +475,6 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
           <IconButton type="button" label={uncertain ? "Retry original request" : "Save changes"} tooltip={(saveUnavailableReason ?? (uncertain ? "Retry original request" : "Save changes")) ?? (uncertain ? "Retry original request" : "Save changes")} icon={Save} variant="primary" pending={pending} disabled={pending || Boolean(saveUnavailableReason) || !date || (!uncertain && (!dirty || stale))} onClick={save} />
           <IconButton type="button" label="Add campaign" tooltip={addUnavailableReason ?? entriesUnavailableReason ?? "Add campaign"} icon={Plus}
             disabled={locked || stale || !entriesEnabled || Boolean(addUnavailableReason)} onClick={event => { closeOptions(); event.currentTarget.focus(); setAdding(true); }} /></div>
-      </div>
-      {cards.length > 0 ? <div className="schedule-warnings" role="group" aria-label="Warnings">{cards.map(card => <div key={card.key} className="schedule-warning-row">{card.render(null)}</div>)}</div> : null}
-      <div className="timeline-feedback" tabIndex={0} role="group" aria-label="Schedule feedback">
-        {saveUnavailableReason && <p className="card-note">{saveUnavailableReason}</p>}
-        {!saveUnavailableReason && entriesUnavailableReason && <p className="card-note">{entriesUnavailableReason}</p>}
-        {!saveUnavailableReason && !entriesUnavailableReason && addUnavailableReason && <p className="card-note">{addUnavailableReason}</p>}
-        {feedback && <p className={feedback.error ? "caption-error" : "card-note"} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
-        {stale && !uncertain && <p className="caption-error" role="alert">The schedule changed while you were editing. Reset to load the latest times.</p>}
-        {heldBy && <p className="card-note" role="status">Kept clear of {label(heldBy.because)}, which is on {lineLabel(heldBy.line)} until {displayTimelineClock(runEndsAt(heldBy.because), shift)}. Two runs sharing a line double its send rate.</p>}
-        {guardedNowhere && guarded && <p className="caption-error" role="alert">There is no time of day {label(guarded)} can run without overlapping another campaign on a line they share. Move it to a line of its own, or take groups off the campaigns it collides with.</p>}
-        <p className="timeline-save-state" role="status">{dirty ? "Unsaved changes" : "Saved schedule"}{pending ? " · Saving…" : ""}</p>
       </div>
       {offDayEntries.length > 0 && <div className="timeline-feedback" role="region" tabIndex={0} aria-label="Schedules outside this day">
         <strong>{dirty ? "Pending additions outside this day" : "Saved schedules outside this day"}</strong>

@@ -1,25 +1,29 @@
 "use client";
 
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { plural } from "@/src/lib/format";
 
 /** Home keeps a bounded preview; the full warning list opens over the timeline. */
-export function SummaryWarningCard({ heading, rows, pager, footer, warning = false }: {
+export function SummaryWarningCard({ heading, rows, pager, footer, warning = false, tone, alert = false }: {
   heading: string; rows: ReactNode[]; pager?: ReactNode; footer?: ReactNode; warning?: boolean;
+  tone?: "neutral" | "success"; alert?: boolean;
 }) {
-  return <div className={`banner summary-warning${warning ? " banner-warning" : ""}`}>
+  const [expanded, setExpanded] = useState(false);
+  return <div className={`banner summary-warning${warning ? " banner-warning" : ""}`} data-tone={tone}>
     <div className="card-stack-head"><strong>{heading}</strong>{pager}</div>
-    <div className="summary-warning-preview" role="status">{rows[0]}</div>
-    <details className="summary-warning-disclosure" onKeyDown={(event) => {
+    <div className="summary-warning-preview" role={alert ? "alert" : "status"}>{rows[0]}</div>
+    <details className="summary-warning-disclosure" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)} onKeyDown={(event) => {
       if (event.key !== "Escape" || !event.currentTarget.open) return;
       event.stopPropagation();
-      event.currentTarget.open = false;
+      setExpanded(false);
       event.currentTarget.querySelector("summary")?.focus();
     }}>
-      <summary><span>{rows.length > 1 ? `Show all ${plural(rows.length, "warning")}` : "Show details"}</span><span>Show fewer</span></summary>
+      <summary aria-expanded={expanded} aria-label={`${expanded ? "Collapse" : "Expand"} ${heading}`}
+        onClick={event => { event.preventDefault(); setExpanded(!expanded); }}><span>{rows.length > 1 ? `Show all ${plural(rows.length, "warning")}` : "Show details"}</span><span>Show fewer</span></summary>
       <div className="summary-warning-extra" role="region" aria-label="All warnings" tabIndex={0}>
-        {rows}
-        {footer}
+        {expanded ? rows : null}
+        {expanded ? footer : null}
       </div>
     </details>
   </div>;

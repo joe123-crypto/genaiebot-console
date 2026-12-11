@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
+import { SummaryWarningCard } from "@/app/_components/summary-warning";
 import { EntryTimeline } from "@/app/schedule/_components/entry-timeline";
 import type { DaySlot } from "@/src/domains/schedule";
 import { lineAvailability } from "@/src/domains/line-availability";
@@ -43,7 +44,7 @@ beforeEach(() => {
       minutes: Number(change.time.slice(0, 2)) * 60 + Number(change.time.slice(3)),
       scheduleEdit: { revision: "b".repeat(64), editable: true, status: "ready", confirmedMinutes: Number(change.time.slice(0, 2)) * 60 + Number(change.time.slice(3)) } })) }));
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); });
 
 describe("a bot without entry support", () => {
   it("offers only the start time, not the entry actions", () => {
@@ -269,11 +270,11 @@ describe("a bot without entry support", () => {
     expect(overlap).toMatch(/one message on the line about every \d+ s/);
   });
 
-  it("says so in the same place when the lines are clear", () => {
-    const view = mount({ slots: [basic("alpha", 540), basic("beta", 780)] });
-    expect(screen.getByText("No scheduling warnings")).toBeDefined();
-    view.rerender(<EntryTimeline {...props} slots={[basic("alpha", 540), basic("beta", 550)]} />);
-    expect(screen.queryByText("No scheduling warnings")).toBeNull();
+  it("hides the floating deck when healthy and shows it when a warning arrives", () => {
+    const view = mount({ entriesUnavailableReason: undefined, slots: [basic("alpha", 540), basic("beta", 780)] });
+    expect(screen.queryByRole("group", { name: "Schedule statuses" })).toBeNull();
+    view.rerender(<EntryTimeline {...props} entriesUnavailableReason={undefined} slots={[basic("alpha", 540), basic("beta", 550)]} />);
+    expect(screen.getByRole("group", { name: "Schedule statuses" })).toBeDefined();
     expect(within(document.querySelector<HTMLElement>(".summary-warning-preview")!).getByText(/can still be sending at/)).toBeDefined();
   });
 
@@ -284,23 +285,69 @@ describe("a bot without entry support", () => {
     expect(screen.getByText("Show all 5 warnings").closest("details")?.open).toBe(false);
   });
 
-  it("shows line and overlap warnings together and counts them all", () => {
+  it("stacks line and overlap warnings outside the timeline and pages through them", () => {
     const lines = { key: "lines:ads", name: "1 line not posting", count: 1,
-      render: () => <div className="banner banner-warning">ads is paused.</div> };
-    mount({ slots: overlappingSlots(3), warnings: [lines] });
-    const stack = screen.getByRole("group", { name: "Warnings" });
-    const [front, back] = stack.querySelectorAll<HTMLElement>(".schedule-warning-row");
+      render: (pager: React.ReactNode) => <SummaryWarningCard heading="1 line not posting" rows={["ads is paused."]} pager={pager} /> };
+    mount({ entriesUnavailableReason: undefined, slots: overlappingSlots(3), warnings: [lines] });
+    const stack = screen.getByRole("group", { name: "Schedule statuses" });
+    const [front, back] = stack.querySelectorAll<HTMLElement>(".card-stack-item");
     expect(front.textContent).toContain("ads is paused.");
     expect(back.textContent).toContain("This schedule puts a WhatsApp line at risk.");
-    expect(back.hasAttribute("aria-hidden")).toBe(false);
-    expect(screen.getByRole("button", { name: "Summary · 3 warnings" })).toBeDefined();
-    expect(screen.queryByText("No scheduling warnings")).toBeNull();
+    expect(back.getAttribute("aria-hidden")).toBe("true");
+    expect(stack.closest(".day-timeline")).toBeNull();
+    expect(screen.getByText("1 of 2")).toBeDefined();
+    fireEvent.click(back);
+    expect(back.dataset.depth).toBe("0");
+    expect(screen.getByText("2 of 2")).toBeDefined();
   });
 
-  it("says there are no overlaps only when there is no warning at all", () => {
-    mount();
-    expect(screen.getByText("No scheduling warnings")).toBeDefined();
-    expect(screen.queryByRole("group", { name: "Warnings" })).toBeNull();
+  it("does not reserve timeline space for a healthy saved status", () => {
+    const view = mount({ entriesUnavailableReason: undefined });
+    expect(screen.queryByRole("group", { name: "Schedule statuses" })).toBeNull();
+    expect(view.container.querySelector(".timeline-feedback, .schedule-warnings")).toBeNull();
+  });
+
+  it("shows unsaved and saving states, then expires a confirmed save after five seconds", async () => {
+    vi.useFakeTimers();
+    let finish!: (value: unknown) => void;
+    mock.save.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mount({ entriesUnavailableReason: undefined });
+    fireEvent.keyDown(bar(), { key: "ArrowRight" });
+    expect(screen.getByText("Unsaved changes")).toBeDefined();
+    click("Save changes");
+    expect(screen.getByText("Saving schedule")).toBeDefined();
+    await act(async () => finish({ ok: true, entries: [{ ...props.slots[0], minutes: 545, time: "09:05" }] }));
+    expect(screen.getByText("Schedule saved")).toBeDefined();
+    act(() => vi.advanceTimersByTime(4999));
+    expect(screen.getByText("Schedule saved")).toBeDefined();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByRole("group", { name: "Schedule statuses" })).toBeNull();
+  });
+
+  it("keeps scheduler confirmation pending until a live update confirms the saved run", async () => {
+    vi.useFakeTimers();
+    const updated = { ...props.slots[0], minutes: 545, time: "09:05" };
+    mock.save.mockResolvedValueOnce({ ok: true, entries: [{ ...updated, scheduleEdit: { ...updated.scheduleEdit!, status: "pending" } }] });
+    const view = mount({ entriesUnavailableReason: undefined });
+    fireEvent.keyDown(bar(), { key: "ArrowRight" });
+    await act(async () => click("Save changes"));
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(screen.getByText("Scheduler updates pending")).toBeDefined();
+    view.rerender(<EntryTimeline {...props} entriesUnavailableReason={undefined} slots={[updated, props.slots[1]]} />);
+    expect(screen.queryByText("Scheduler updates pending")).toBeNull();
+    expect(screen.getByText("Schedule saved")).toBeDefined();
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.queryByRole("group", { name: "Schedule statuses" })).toBeNull();
+  });
+
+  it("keeps save errors visible beyond the success timeout", async () => {
+    vi.useFakeTimers();
+    mock.save.mockResolvedValueOnce({ ok: false, detail: "Conflict" });
+    mount({ entriesUnavailableReason: undefined });
+    fireEvent.keyDown(bar(), { key: "ArrowRight" });
+    await act(async () => click("Save changes"));
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(screen.getByRole("alert").textContent).toBe("Conflict");
   });
 
   it("discloses the remaining warnings and closes with Escape", () => {
@@ -328,18 +375,18 @@ describe("a bot without entry support", () => {
 
   it("keeps the disclosure open through warning updates and resets after the warnings clear", () => {
     const slots = overlappingSlots(9);
-    const view = mount({ slots });
+    const view = mount({ slots, entriesUnavailableReason: undefined });
     fireEvent.click(screen.getByText("Show all 9 warnings").closest("summary")!);
 
-    view.rerender(<EntryTimeline {...props} slots={slots.slice(0, 8)} />);
+    view.rerender(<EntryTimeline {...props} entriesUnavailableReason={undefined} slots={slots.slice(0, 8)} />);
     const extra = screen.getByRole("region", { name: "All warnings" });
     expect(extra.closest("details")?.open).toBe(true);
     expect(within(extra).getAllByText(/can still be sending at/)).toHaveLength(7);
 
-    view.rerender(<EntryTimeline {...props} slots={props.slots} />);
+    view.rerender(<EntryTimeline {...props} entriesUnavailableReason={undefined} slots={props.slots} />);
     expect(view.container.querySelector("summary")).toBeNull();
 
-    view.rerender(<EntryTimeline {...props} slots={slots} />);
+    view.rerender(<EntryTimeline {...props} entriesUnavailableReason={undefined} slots={slots} />);
     expect(screen.getByText("Show all 9 warnings").closest("details")?.open).toBe(false);
   });
 

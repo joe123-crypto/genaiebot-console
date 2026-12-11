@@ -3182,13 +3182,9 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .icon-control::after { transition: none; }
 }
 .line-state { margin-inline-start: 6px; }
-.schedule-warnings { display: grid; gap: 8px; min-width: 0; flex: 1 1 400px; }
-.schedule-warning-row > .banner { margin: 0; border: 0; border-radius: 0; border-inline-start: 2px solid var(--warning); box-shadow: none; background: transparent; padding: 6px 12px; }
 .cap-tier-badge { background: transparent; border: 0; border-radius: 0; padding: 0; color: var(--text-muted); }
 .tag-turn { display: inline-flex; vertical-align: middle; }
 .login-card > .heading-with-info { justify-content: center; }
-.day-timeline > .schedule-warnings { flex: 0 0 auto; padding: 8px 18px; max-height: 180px; overflow-y: auto; }
-@media (max-width: 760px) { .day-timeline > .schedule-warnings { max-height: none; } }
 @media (max-width: 640px) {
   .line-card .setting-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .line-card .line-controls { justify-content: flex-end; }
@@ -3209,8 +3205,85 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 }
 .setting-fields[data-read-only] .setting-row.is-toggle { cursor: default; }
 
-/* Expanded warning details stay in the timeline's bounded, unboxed list. */
-.schedule-warning-row .summary-warning-extra { position: static; padding: 6px 0 0; border: 0; border-radius: 0; background: transparent; }
+/* Home statuses float above the schedule instead of consuming its row space. */
+.console-app-home > .console-content { position: relative; }
+.console-app-home > .console-content > .page-head {
+  min-height: 84px;
+}
+.console-app-home > .console-content:has(> .floating-schedule-status) > .page-head > .page-heading {
+  max-width: calc((100% - 360px) / 2 - 20px);
+}
+.floating-schedule-status {
+  position: absolute;
+  z-index: 45;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, calc(100% - 32px));
+  transition: width .18s ease;
+  font-size: 12px;
+}
+.floating-schedule-status:has(.card-stack-item[data-depth="0"] details[open]) {
+  width: min(560px, calc(100% - 32px));
+  z-index: 60;
+}
+.floating-schedule-status .summary-warning {
+  --summary-background: var(--surface);
+  color: var(--text);
+  padding: 10px 14px;
+  gap: 4px;
+  border: 1px solid var(--summary-border);
+  border-radius: 14px;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--summary-border) 12%, var(--surface)), var(--surface) 65%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 12%, transparent), 0 2px 4px rgb(0 0 0 / .15), 0 14px 32px rgb(0 0 0 / .22);
+}
+.floating-schedule-status .summary-warning[data-tone="neutral"] { --summary-border: var(--border-strong); }
+.floating-schedule-status .summary-warning[data-tone="success"] { --summary-border: var(--success-border); }
+.floating-schedule-status .card-stack[data-edges] > .card-stack-item > .card-stack-face > .banner {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 12%, transparent), 0 2px 4px rgb(0 0 0 / .15), 0 14px 32px rgb(0 0 0 / .22);
+}
+.floating-schedule-status .card-stack-head { line-height: 20px; block-size: 20px; align-items: center; }
+.floating-schedule-status .card-stack-head > strong { font-size: 12.5px; }
+.floating-schedule-status .summary-warning-preview { min-block-size: 18px; line-height: 18px; -webkit-line-clamp: 1; color: var(--text-muted); }
+.floating-schedule-status .summary-warning-disclosure > summary { line-height: 20px; color: var(--text); }
+.floating-schedule-status .summary-warning-disclosure > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 3px; }
+.floating-schedule-status .card-stack-pager { align-self: center; margin-block: 0; }
+.floating-schedule-status .card-stack-step { width: 26px; height: 26px; }
+.floating-schedule-status .summary-warning:has(details[open]) { border-bottom-color: transparent; border-radius: 14px 14px 0 0; }
+.floating-schedule-status .summary-warning:has(details[open]) .card-stack-head { block-size: auto; align-items: flex-start; }
+.floating-schedule-status .summary-warning:has(details[open]) .card-stack-head > strong { white-space: normal; overflow-wrap: anywhere; }
+.floating-schedule-status .summary-warning:has(details[open]) .summary-warning-preview { display: none; }
+.floating-schedule-status .summary-warning-extra {
+  top: calc(100% - 1px);
+  max-block-size: min(24rem, 55dvh, var(--status-details-space, 55dvh));
+  overscroll-behavior: contain;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 28px rgb(0 0 0 / .18);
+  border-radius: 0 0 14px 14px;
+  padding: 8px 14px 14px;
+}
+@media (max-width: 1100px), (max-height: 740px) {
+  .console-app-home > .console-content > .page-head { min-height: 0; }
+  .console-app-home > .console-content:has(> .floating-schedule-status) > .page-head > .page-heading { max-width: none; }
+  .floating-schedule-status,
+  .floating-schedule-status:has(.card-stack-item[data-depth="0"] details[open]) {
+    position: relative;
+    z-index: 45;
+    top: auto;
+    left: auto;
+    transform: none;
+    width: min(360px, 100%);
+    height: 106px;
+    margin: 0 auto 12px;
+  }
+  .floating-schedule-status:has(.card-stack-item[data-depth="0"] details[open]) { width: min(560px, 100%); }
+  .floating-schedule-status .card-stack { position: absolute; inset: 0 0 auto; }
+}
+@media (prefers-reduced-motion: reduce) { .floating-schedule-status { transition: none; } }
+@media (forced-colors: active) {
+  .floating-schedule-status .summary-warning { border-color: CanvasText; background: Canvas; }
+}
 
 /* Channels: a group's or line's channel, and the Facebook and Telegram bands.
    The badge is quiet on purpose -- most rows are WhatsApp, and the badge is

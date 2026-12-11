@@ -6,7 +6,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 
 /** `render` gets the pager to place on the card's own heading line, or null
  *  when the card is behind or alone, so no card reserves room it may not use. */
-export type StackCard = { key: string; name: string; render: (pager: ReactNode) => ReactNode };
+export type StackCard = { key: string; name: string; priority?: number; render: (pager: ReactNode) => ReactNode };
 
 /** Edges past this many are not drawn: a deck reads as a deck at two. */
 const MAX_EDGES = 2;
@@ -16,36 +16,48 @@ const MAX_EDGES = 2;
  * only their bottom edges. Home bounds the preview height so new warnings
  * and paging never move what sits below it.
  *
- * The card in front is the reader's choice only for as long as the same cards
- * are on the table: once one arrives or leaves, the top-priority card is shown
- * again, so a new and more urgent warning can never be left behind another.
+ * By default a changed deck resets to its first card. Status decks can keep
+ * the reader's choice until it disappears or a higher-priority card arrives.
  */
-export function CardStack({ cards, label }: { cards: StackCard[]; label: string }) {
-  const keys = cards.map((card) => card.key).join("\n");
-  const [choice, setChoice] = useState<{ keys: string; key: string } | null>(null);
-  const chosen = choice?.keys === keys ? cards.findIndex((card) => card.key === choice.key) : -1;
+export function CardStack({ cards, label, preserveChoice = false, itemLabel = "warning", onFrontChange }: {
+  cards: StackCard[]; label: string; preserveChoice?: boolean; itemLabel?: "warning" | "status";
+  onFrontChange?: (key: string | null) => void;
+}) {
+  const signature = JSON.stringify(cards.map(card => [card.key, card.priority ?? 0]));
+  const [choice, setChoice] = useState(() => ({ signature, key: cards[0]?.key,
+    priorities: Object.fromEntries(cards.map(card => [card.key, card.priority ?? 0])) }));
+  let selectedKey = choice.key;
+  if (choice.signature !== signature) {
+    const current = cards.find(card => card.key === choice.key);
+    const urgent = current && cards.find(card => (card.priority ?? 0) > (current.priority ?? 0)
+      && (!(card.key in choice.priorities) || (card.priority ?? 0) > choice.priorities[card.key]));
+    selectedKey = preserveChoice ? urgent?.key ?? current?.key ?? cards[0]?.key : cards[0]?.key;
+    setChoice({ signature, key: selectedKey, priorities: Object.fromEntries(cards.map(card => [card.key, card.priority ?? 0])) });
+  }
+  const chosen = cards.findIndex((card) => card.key === selectedKey);
   const front = Math.max(0, chosen);
   const count = cards.length;
   const stack = useRef<HTMLDivElement>(null);
   /** Paging re-renders the pager inside a different card, so the button that
    *  had focus is gone; this puts focus back on its twin. */
   const refocus = useRef<"previous" | "next" | null>(null);
+  const frontKey = cards[front]?.key ?? null;
 
   useEffect(() => {
     const direction = refocus.current;
     refocus.current = null;
-    if (!direction) return;
-    stack.current?.querySelector<HTMLButtonElement>(`.card-stack-item[data-depth="0"] [data-step="${direction}"]`)
-      ?.focus({ preventScroll: true });
-  }, [front]);
+    const root = stack.current;
+    if (direction) root?.querySelector<HTMLButtonElement>(`.card-stack-item[data-depth="0"] [data-step="${direction}"]`)?.focus({ preventScroll: true });
+    else if (root?.contains(document.activeElement) && document.activeElement?.closest('.card-stack-item[aria-hidden="true"]')) {
+      root.querySelector<HTMLElement>('.card-stack-item[data-depth="0"] summary, .card-stack-item[data-depth="0"] button')?.focus({ preventScroll: true });
+    }
+  }, [frontKey]);
+
+  useEffect(() => { onFrontChange?.(frontKey); }, [frontKey, onFrontChange]);
 
   if (count === 0) return null;
-  if (count === 1) return <div className="card-stack" aria-label={label} role="group">
-    <div className="card-stack-item" data-depth={0}><div className="card-stack-face">{cards[0].render(null)}</div></div>
-  </div>;
-
   function show(index: number) {
-    setChoice({ keys, key: cards[(index + count) % count].key });
+    setChoice({ ...choice, signature, key: cards[(index + count) % count].key });
   }
   function step(direction: "previous" | "next") {
     refocus.current = direction;
@@ -58,15 +70,15 @@ export function CardStack({ cards, label }: { cards: StackCard[]; label: string 
   }
 
   const pager = <span className="card-stack-pager" onKeyDown={keyDown}>
-    <button type="button" className="card-stack-step" data-step="previous" aria-label="Previous warning" title="Previous warning"
+    <button type="button" className="card-stack-step" data-step="previous" aria-label={`Previous ${itemLabel}`} title={`Previous ${itemLabel}`}
       onClick={() => step("previous")}><ChevronLeft size={14} aria-hidden /></button>
     <span className="card-stack-count">{front + 1} of {count}</span>
-    <button type="button" className="card-stack-step" data-step="next" aria-label="Next warning" title="Next warning"
+    <button type="button" className="card-stack-step" data-step="next" aria-label={`Next ${itemLabel}`} title={`Next ${itemLabel}`}
       onClick={() => step("next")}><ChevronRight size={14} aria-hidden /></button>
   </span>;
 
   return <div className="card-stack" ref={stack} role="group" aria-roledescription="card stack" aria-label={label}
-    data-edges={Math.min(count - 1, MAX_EDGES)}>
+    data-edges={count > 1 ? Math.min(count - 1, MAX_EDGES) : undefined}>
     {cards.map((card, index) => {
       const depth = (index - front + count) % count;
       const behind = depth > 0;
@@ -76,9 +88,9 @@ export function CardStack({ cards, label }: { cards: StackCard[]; label: string 
       return <div key={card.key} className="card-stack-item" data-depth={Math.min(depth, MAX_EDGES + 1)}
         aria-hidden={behind || undefined} title={behind ? `Show: ${card.name}` : undefined}
         onClick={behind ? () => show(index) : undefined}>
-        <div className="card-stack-face" inert={behind || undefined}>{card.render(behind ? null : pager)}</div>
+        <div className="card-stack-face" inert={behind || undefined}>{card.render(behind || count === 1 ? null : pager)}</div>
       </div>;
     })}
-    <p className="sr-only" aria-live="polite">{chosen >= 0 ? `Warning ${front + 1} of ${count}: ${cards[front].name}` : ""}</p>
+    <p className="sr-only" aria-live="polite">{`${itemLabel === "warning" ? "Warning" : "Status"} ${front + 1} of ${count}: ${cards[front].name}`}</p>
   </div>;
 }
