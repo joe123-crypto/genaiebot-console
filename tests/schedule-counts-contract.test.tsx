@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ScheduleCounts } from "@/app/schedule/_components/schedule-counts";
+import type { ReactNode } from "react";
+import { LiveShell } from "@/app/_components/live-shell";
 import { resetLineAvailability } from "@/app/_components/use-line-availability";
 
 /** Deliberately does NOT mock use-live. The sibling suite does, which is why the
  *  Home card once shipped asking the bot for a read it does not serve: the URL and
  *  the refusal behind it were never exercised. These go through the real liveFetch. */
+
+vi.mock("@/app/_components/console-shell", () => ({
+  ConsoleShell: ({ children, counts }: { children: ReactNode; counts: { campaigns?: number } }) =>
+    <><output aria-label="Sidebar campaigns">{counts.campaigns}</output>{children}</>,
+}));
 
 const CLICKS = "/api/live/campaign-clicks?";
 const totals = { totalClicks: 120, todayClicks: 3, todayPartial: false };
@@ -25,9 +32,50 @@ function serve(clicks: Response) {
   return fetch;
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetLineAvailability(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); resetLineAvailability(); });
 
 describe("the Home click totals against the live route", () => {
+  it("shares navigation polling and refreshes click totals every three minutes or on return", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const fetch = serve(Response.json(totals));
+    const calls = (prefix: string) => fetch.mock.calls.filter(([url]) => url.startsWith(prefix)).length;
+    const navigationCalls = () => calls("/api/live/navigation");
+    const clickCalls = () => calls(CLICKS);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+    try {
+      render(<LiveShell operator={{ name: "Joe", meta: "" }}><ScheduleCounts campaignsToday={10} /></LiveShell>);
+      await advance(0);
+      expect(screen.getByLabelText("Sidebar campaigns").textContent).toBe("11");
+      expect(screen.getByText("Campaigns").parentElement?.querySelector(".stat-value")?.textContent).toBe("11");
+      expect(navigationCalls()).toBe(1);
+      expect(clickCalls()).toBe(1);
+
+      await advance(30_000);
+      expect(navigationCalls()).toBe(2);
+      expect(clickCalls()).toBe(1);
+      await advance(150_000);
+      expect(navigationCalls()).toBe(7);
+      expect(clickCalls()).toBe(2);
+
+      await act(async () => { window.dispatchEvent(new Event("genaie:changed")); });
+      expect(navigationCalls()).toBe(8);
+      visibility.mockReturnValue("hidden");
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      const before = clickCalls();
+      await advance(180_000);
+      expect(clickCalls()).toBe(before);
+      visibility.mockReturnValue("visible");
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(clickCalls()).toBe(before + 1);
+    } finally {
+      visibility.mockRestore();
+      online.mockRestore();
+    }
+  });
+
   it("asks for totals with no slug, and shows them", async () => {
     const fetch = serve(Response.json(totals));
     render(<ScheduleCounts campaignsToday={10} />);
