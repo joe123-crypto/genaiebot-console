@@ -2,6 +2,7 @@
 import { InfoPopover } from "@/app/_components/info-popover";
 import { useEffect, useState } from "react";
 import { LiveError, liveFetch, useLivePoll } from "@/app/_components/use-live";
+import { useNavigationCounts } from "@/app/_components/live-shell";
 import { useLineAvailability } from "@/app/_components/use-line-availability";
 import { plural } from "@/src/lib/format";
 import { lineIds, stoppedLines } from "@/src/domains/line-availability";
@@ -9,6 +10,7 @@ import { lineIds, stoppedLines } from "@/src/domains/line-availability";
 /** Each source answers for one card, so a failing one leaves the others standing. */
 type ClickTotals = { totalClicks: number; todayClicks: number; todayPartial: boolean };
 const formatCount = new Intl.NumberFormat();
+const CLICK_TOTALS_INTERVAL = 180_000;
 
 /** The numbers beside the overlap card come from independent live sources. */
 export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
@@ -16,32 +18,24 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
      and a campaign's assignments cost one gateway call between them -- and all
      three answer the question with the same function. */
   const availability = useLineAvailability();
-  const [campaigns, setCampaigns] = useState<number | null>(null);
+  const { campaigns } = useNavigationCounts();
   const [clicks, setClicks] = useState<ClickTotals | null>(null);
   /** The status of the last failed read, 0 when it never reached the route. */
   const [clicksFailed, setClicksFailed] = useState<number | null>(null);
 
   async function load(signal?: AbortSignal) {
-    const readClicks = liveFetch<ClickTotals>("campaign-clicks", new URLSearchParams(), signal)
-      .then(totals => {
-        if (signal?.aborted) return;
-        setClicks(totals);
-        setClicksFailed(null);
-      })
-      .catch((error: unknown) => {
-        if (!signal?.aborted) setClicksFailed(error instanceof LiveError ? error.status : 0);
-      });
-    const [navigation] = await Promise.allSettled([
-      liveFetch<{ campaignTotal: number }>("navigation", new URLSearchParams(), signal),
-    ]);
-    if (signal?.aborted) return;
-    // Known counts survive a failed read; the card shows the last good number.
-    if (navigation.status === "fulfilled") setCampaigns(navigation.value.campaignTotal);
-    await readClicks;
+    try {
+      const totals = await liveFetch<ClickTotals>("campaign-clicks", new URLSearchParams(), signal);
+      if (signal?.aborted) return;
+      setClicks(totals);
+      setClicksFailed(null);
+    } catch (error: unknown) {
+      if (!signal?.aborted) setClicksFailed(error instanceof LiveError ? error.status : 0);
+    }
   }
 
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, []);
-  useLivePoll(load);
+  useLivePoll(load, true, CLICK_TOTALS_INTERVAL);
 
   /** Totals are the one read a bot can refuse outright: a companion predating them
    *  rejects the slugless form rather than failing. That is a missing update, not an
