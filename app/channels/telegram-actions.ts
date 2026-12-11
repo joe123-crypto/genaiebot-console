@@ -99,7 +99,7 @@ async function qrStep(line: string, answer: Record<string, unknown>): Promise<Te
   if (answer.step !== "qr_ready") return afterStep(line, answer, true);
   if (!validAttempt(answer.attemptId) || typeof answer.url !== "string"
       || !/^tg:\/\/login\?token=[A-Za-z0-9_-]{1,1024}$/.test(answer.url)
-      || typeof answer.expiresAt !== "number" || !Number.isSafeInteger(answer.expiresAt) || answer.expiresAt <= Date.now()) return invalidSignIn();
+      || typeof answer.expiresAt !== "number" || !Number.isSafeInteger(answer.expiresAt) || answer.expiresAt <= 0) return invalidSignIn();
   return { ok: true, step: "qr", line, attemptId: answer.attemptId,
     qrDataUrl: await QRCode.toDataURL(answer.url, { width: 280, margin: 4 }), expiresAt: answer.expiresAt };
 }

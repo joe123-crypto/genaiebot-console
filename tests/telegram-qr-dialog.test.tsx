@@ -70,9 +70,14 @@ it('pauses polling on error, retries explicitly, and carries QR identity into 2F
   expect(actions.password).toHaveBeenCalledWith('tg-shop', 'secret', attemptId);
 });
 it('renews an expired QR and cancels on close and unmount', async () => {
-  actions.poll.mockResolvedValue(qr());
+  actions.start.mockResolvedValueOnce({ ...qr(), expiresAt: Date.now() + 1000 });
+  actions.poll.mockImplementation(async () => qr());
   await openQr();
-  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(screen.queryByAltText('Scan with Telegram to connect this account')).toBeNull();
+  expect(screen.getByText('Refreshing QR code…')).toBeDefined();
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(screen.getByAltText('Scan with Telegram to connect this account')).toBeDefined();
   expect(actions.poll).toHaveBeenCalledWith('tg-shop', attemptId);
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(actions.cancel).toHaveBeenCalledWith('tg-shop', attemptId);

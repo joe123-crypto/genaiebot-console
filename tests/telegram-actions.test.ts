@@ -137,10 +137,12 @@ describe("Telegram QR server actions", () => {
     expect(sent()[2]).toMatchObject({ attemptId, op: "qr_cancel" });
   });
   it("rejects expired or malformed tokens, stale attempts and old bots", async () => {
-    for (const patch of [{ url: "https://evil.example" }, { expiresAt: Date.now() - 1 }, { attemptId: "bad" }]) {
+    for (const patch of [{ url: "https://evil.example" }, { expiresAt: -1 }, { attemptId: "bad" }]) {
       fetchMock.mockResolvedValueOnce(ok({ ...ready(), ...patch }));
       expect((await startTelegramQrAction("shop1")).ok).toBe(false);
     }
+    fetchMock.mockResolvedValueOnce(ok({ ...ready(), expiresAt: Date.now() - 1 }));
+    expect(await startTelegramQrAction("shop1")).toMatchObject({ ok: true, step: "qr" });
     fetchMock.mockResolvedValueOnce(ok({ ...ready(), attemptId: "b".repeat(32) }));
     expect((await pollTelegramQrAction("tg-shop1", attemptId)).ok).toBe(false);
     fetchMock.mockResolvedValueOnce(Response.json({ ok: false, error: "op must be one of login, code." }, { status: 400 }));
