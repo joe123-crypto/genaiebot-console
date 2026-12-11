@@ -3238,3 +3238,5 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .group-name-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .line-state-link { text-decoration: none; }
 .facebook-times { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; }
+
+.telegram-login-qr { display: block; margin: 0 auto; max-width: 100%; height: auto; background: white; border-radius: 8px; }

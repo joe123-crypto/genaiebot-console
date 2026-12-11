@@ -1,5 +1,6 @@
 "use server";
 
+import QRCode from "qrcode";
 import { revalidatePath } from "next/cache";
 import { requireOperator, auditActor } from "@/src/lib/auth";
 import { writeDenial } from "@/src/lib/workspace-guard";
@@ -27,6 +28,7 @@ export type TelegramOutcome =
 
 /** Where a sign-in stands after a step. */
 export type TelegramSignInOutcome =
+  | { ok: true; step: "qr"; line: string; attemptId: string; qrDataUrl: string; expiresAt: number }
   /** `next` is how a resend would send the code ("by SMS"), or null when there is no other way;
    *  `wait` is the seconds Telegram wants before a resend. */
   | { ok: true; step: "code"; line: string; message: string; next: string | null; wait: number | null }
@@ -90,6 +92,49 @@ export async function startTelegramSignInAction(name: string, phone: string, rec
   } catch (error) { return failed(error); }
 }
 
+const validAttempt = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+
+async function qrStep(line: string, answer: Record<string, unknown>): Promise<TelegramSignInOutcome> {
+  if (answer.line !== line) return invalidSignIn();
+  if (answer.step !== "qr_ready") return afterStep(line, answer, true);
+  if (!validAttempt(answer.attemptId) || typeof answer.url !== "string"
+      || !/^tg:\/\/login\?token=[A-Za-z0-9_-]{1,1024}$/.test(answer.url)
+      || typeof answer.expiresAt !== "number" || !Number.isSafeInteger(answer.expiresAt) || answer.expiresAt <= Date.now()) return invalidSignIn();
+  return { ok: true, step: "qr", line, attemptId: answer.attemptId,
+    qrDataUrl: await QRCode.toDataURL(answer.url, { width: 280, margin: 4 }), expiresAt: answer.expiresAt };
+}
+
+export async function startTelegramQrAction(name: string, reconnect = false): Promise<TelegramSignInOutcome> {
+  const allowed = await guard();
+  if (!("actor" in allowed)) return asFailure(allowed);
+  const lineName = typeof name === "string" ? name.trim().toLowerCase() : "";
+  if (!TELEGRAM_LINE_NAME.test(lineName) || typeof reconnect !== "boolean") return { ok: false, detail: "Enter a valid Telegram account name." };
+  try {
+    return await qrStep(`tg-${lineName}`, await telegramRequest({ op: "qr_start", name: lineName, reconnect, actor: allowed.actor }));
+  } catch (error) { return failed(error); }
+}
+
+export async function pollTelegramQrAction(line: string, attemptId: string): Promise<TelegramSignInOutcome> {
+  const allowed = await guard();
+  if (!("actor" in allowed)) return asFailure(allowed);
+  if (!validLine(line) || !validAttempt(attemptId)) return invalidSignIn();
+  try {
+    const answer = await telegramRequest({ op: "qr_poll", line, attemptId, actor: allowed.actor });
+    if (answer.step === "qr_ready" && answer.attemptId !== attemptId) return invalidSignIn();
+    return await qrStep(line, answer);
+  } catch (error) { return failed(error); }
+}
+
+export async function cancelTelegramQrAction(line: string, attemptId: string): Promise<TelegramOutcome> {
+  const allowed = await guard();
+  if (!("actor" in allowed)) return asFailure(allowed);
+  if (!validLine(line) || !validAttempt(attemptId)) return { ok: false, detail: "No valid QR sign-in was named." };
+  try {
+    await telegramRequest({ op: "qr_cancel", line, attemptId, actor: allowed.actor });
+    return { ok: true, message: "QR sign-in cancelled." };
+  } catch (error) { return failed(error); }
+}
+
 /** The code didn't arrive: Telegram sends a new one the next way it offers (usually SMS or a call). */
 export async function resendTelegramCodeAction(line: string): Promise<TelegramSignInOutcome> {
   const allowed = await guard();
@@ -126,7 +171,7 @@ function codeStep(line: string, answer: Record<string, unknown>): TelegramSignIn
     ? NEXT[answer.nextDelivery] ?? "another way" : null;
   const wait = typeof answer.timeout === "number" && Number.isFinite(answer.timeout) && answer.timeout > 0
     ? Math.min(Math.round(answer.timeout), 600) : null;
-  return { ok: true, step: "code", line, message: `Telegram sent a code ${SENT[delivery] ?? "by Telegram"}.`, next, wait };
+  return { ok: true, step: "code", line, message: `Telegram reports sending a code ${SENT[delivery] ?? "to your account"}.`, next, wait };
 }
 
 /**
@@ -161,13 +206,14 @@ export async function submitTelegramCodeAction(line: string, code: string): Prom
 }
 
 /** Step three, for accounts with two-step verification. */
-export async function submitTelegramPasswordAction(line: string, password: string): Promise<TelegramSignInOutcome> {
+export async function submitTelegramPasswordAction(line: string, password: string, attemptId?: string): Promise<TelegramSignInOutcome> {
   const allowed = await guard();
   if (!("actor" in allowed)) return asFailure(allowed);
   if (!validLine(line)) return { ok: false, detail: "No valid Telegram account was named." };
+  if (attemptId !== undefined && !validAttempt(attemptId)) return invalidSignIn();
   if (typeof password !== "string" || !password || password.length > 256) return { ok: false, detail: "Enter the two-step verification password." };
   try {
-    return afterStep(line, await telegramRequest({ op: "password", line, password, actor: allowed.actor }), false);
+    return afterStep(line, await telegramRequest({ op: "password", line, password, actor: allowed.actor, ...(attemptId ? { attemptId } : {}) }), false);
   } catch (error) { return failed(error); }
 }
 

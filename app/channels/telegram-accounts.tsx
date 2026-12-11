@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, useTransition } from 'react';
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import { Plus, RefreshCw, ShieldCheck, Unplug } from 'lucide-react';
 import { TelegramMark } from '@/app/_components/channel-badge';
 import { SettingsGroup } from '@/app/_components/settings-group';
@@ -13,7 +13,7 @@ import { plural } from '@/src/lib/format';
 import type { TelegramLine, TelegramLinesView } from '@/src/lib/telegram-types';
 import {
   checkTelegramAction, disconnectTelegramAction, loadTelegramLines, refreshTelegramAction, resendTelegramCodeAction,
-  startTelegramSignInAction,
+  startTelegramSignInAction, startTelegramQrAction, pollTelegramQrAction, cancelTelegramQrAction,
   submitTelegramCodeAction, submitTelegramPasswordAction, type TelegramOutcome, type TelegramSignInOutcome,
 } from './telegram-actions';
 import { ConnectTelegramFields, EMPTY_TELEGRAM_CONNECT, connectRefusal, type TelegramConnectDraft } from './connect-telegram-dialog';
@@ -21,6 +21,8 @@ import { ConnectTelegramFields, EMPTY_TELEGRAM_CONNECT, connectRefusal, type Tel
 type Busy = { line: string; what: 'check' | 'refresh' | 'disconnect' } | null;
 
 const CONFIRM: Record<TelegramConnectDraft['step'], { label: string; pending: string }> = {
+  name: { label: 'Show QR code', pending: 'Preparing QR code…' },
+  qr: { label: 'Check sign-in', pending: 'Checking sign-in…' },
   phone: { label: 'Send code', pending: 'Asking Telegram for a code…' },
   code: { label: 'Sign in', pending: 'Signing in… (up to a minute)' },
   password: { label: 'Sign in', pending: 'Signing in… (up to a minute)' },
@@ -45,6 +47,28 @@ export function TelegramAccounts({ initial = null, writable }: {
   const [connectError, setConnectError] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState<TelegramLine | null>(null);
   const [pending, startTransition] = useTransition();
+  const generation = useRef(0);
+  const activeQr = useRef<{ line: string; attemptId: string } | null>(null);
+  const qrRequest = useRef<{ attemptId: string; promise: Promise<TelegramSignInOutcome> } | null>(null);
+  const pollQr = useCallback((line: string, attemptId: string) => {
+    if (qrRequest.current?.attemptId === attemptId) return qrRequest.current.promise;
+    const promise = pollTelegramQrAction(line, attemptId).finally(() => {
+      if (qrRequest.current?.promise === promise) qrRequest.current = null;
+    });
+    qrRequest.current = { attemptId, promise };
+    return promise;
+  }, []);
+  const cancelQr = () => {
+    generation.current += 1;
+    const attempt = activeQr.current;
+    activeQr.current = null;
+    if (attempt) void cancelTelegramQrAction(attempt.line, attempt.attemptId).catch(() => {});
+  };
+  useEffect(() => () => {
+    generation.current += 1;
+    const attempt = activeQr.current;
+    if (attempt) void cancelTelegramQrAction(attempt.line, attempt.attemptId).catch(() => {});
+  }, []);
 
   const reload = useCallback(async () => {
     try { setView(await loadTelegramLines()); }
@@ -61,17 +85,47 @@ export function TelegramAccounts({ initial = null, writable }: {
     });
   };
 
-  const advance = (draft: TelegramConnectDraft, outcome: TelegramSignInOutcome) => {
+  const advance = useCallback(async (draft: TelegramConnectDraft, outcome: TelegramSignInOutcome) => {
     if (!outcome.ok) { setConnectError(outcome.detail); return; }
+    if (outcome.step === 'qr') {
+      activeQr.current = { line: outcome.line, attemptId: outcome.attemptId };
+      setConnecting({ ...draft, step: 'qr', line: outcome.line, attemptId: outcome.attemptId,
+        qrDataUrl: outcome.qrDataUrl, expiresAt: outcome.expiresAt, code: '', password: '' });
+      return;
+    }
     if (outcome.step === 'code') {
       setConnecting({ ...draft, step: 'code', line: outcome.line, sent: outcome.message, code: '', next: outcome.next,
         resendAt: outcome.wait ? Date.now() + outcome.wait * 1000 : null });
       return;
     }
     if (outcome.step === 'password') { setConnecting({ ...draft, step: 'password', line: outcome.line, hint: outcome.hint, code: '', password: '' }); return; }
+    activeQr.current = null;
     setConnecting(null);
     setNotice({ ok: true, text: outcome.message });
-  };
+    await reload();
+    setBusy({ line: outcome.line, what: 'refresh' });
+    try {
+      const read = await refreshTelegramAction(outcome.line);
+      setNotice(read.ok ? { ok: true, text: `${outcome.message} ${read.message}` }
+        : { ok: false, text: `${outcome.message} Reading its chats failed: ${read.detail} Use Refresh chats to try again.` });
+    } finally { await reload(); setBusy(null); }
+  }, [reload]);
+
+  useEffect(() => {
+    if (connecting?.step !== 'qr' || !connecting.line || !connecting.attemptId || connectError || pending) return;
+    const draft = connecting;
+    const current = generation.current;
+    let stopped = false;
+    const timer = setTimeout(async () => {
+      try {
+        const outcome = await pollQr(draft.line!, draft.attemptId!);
+        if (!stopped && generation.current === current) await advance(draft, outcome);
+      } catch {
+        if (!stopped && generation.current === current) setConnectError('Could not check Telegram sign-in. Try Check sign-in again.');
+      }
+    }, 5000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [connecting, connectError, pending, advance, pollQr]);
   const connect = () => {
     const draft = connecting;
     if (!draft) return;
@@ -79,19 +133,13 @@ export function TelegramAccounts({ initial = null, writable }: {
     const refusal = connectRefusal(draft, view?.lines ?? []);
     if (refusal) { setConnectError(refusal); return; }
     startTransition(async () => {
-      const outcome = draft.step === 'phone' ? await startTelegramSignInAction(draft.name, draft.phone, draft.fixedName)
+      const current = generation.current;
+      const outcome = draft.step === 'name' ? await startTelegramQrAction(draft.name, draft.fixedName)
+        : draft.step === 'qr' ? await pollQr(draft.line ?? '', draft.attemptId ?? '')
+        : draft.step === 'phone' ? await startTelegramSignInAction(draft.name, draft.phone, draft.fixedName)
         : draft.step === 'code' ? await submitTelegramCodeAction(draft.line ?? '', draft.code)
-        : await submitTelegramPasswordAction(draft.line ?? '', draft.password);
-      advance(draft, outcome);
-      if (!outcome.ok || outcome.step !== 'done') return;
-      // Signed in: read its chats as a request of its own (it can take minutes).
-      await reload();
-      setBusy({ line: outcome.line, what: 'refresh' });
-      try {
-        const read = await refreshTelegramAction(outcome.line);
-        setNotice(read.ok ? { ok: true, text: `${outcome.message} ${read.message}` }
-          : { ok: false, text: `${outcome.message} Reading its chats failed: ${read.detail} Use Refresh chats to try again.` });
-      } finally { await reload(); setBusy(null); }
+        : await submitTelegramPasswordAction(draft.line ?? '', draft.password, draft.attemptId ?? undefined);
+      if (generation.current === current) await advance(draft, outcome);
     });
   };
   const resend = () => {
@@ -236,8 +284,11 @@ export function TelegramAccounts({ initial = null, writable }: {
         <ConfirmDialog title={connecting.fixedName ? `Reconnect ${connecting.name}` : 'Connect a Telegram account'}
           confirmLabel={step.label} pendingLabel={step.pending}
           pending={pending} error={connectError ? { detail: connectError } : null}
-          onConfirm={connect} onClose={() => setConnecting(null)}>
-          <ConnectTelegramFields draft={connecting} onChange={setConnecting} disabled={pending} onResend={resend} />
+          onConfirm={connect} confirmDisabled={connecting.step === 'qr' && !connectError}
+          onClose={() => { cancelQr(); setConnecting(null); }}>
+          <ConnectTelegramFields draft={connecting} onChange={setConnecting} disabled={pending} onResend={resend}
+            onMethod={(method) => { cancelQr(); setConnectError(null); setConnecting({ ...connecting,
+              step: method, line: null, attemptId: null, qrDataUrl: null, expiresAt: null, code: '', password: '', hint: null }); }} />
         </ConfirmDialog>
       ) : null}
       {disconnecting ? (

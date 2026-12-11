@@ -10,6 +10,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import {
   checkTelegramAction, disconnectTelegramAction, loadTelegramLines, refreshTelegramAction, resendTelegramCodeAction,
   startTelegramSignInAction, submitTelegramCodeAction, submitTelegramPasswordAction,
+  startTelegramQrAction, pollTelegramQrAction, cancelTelegramQrAction,
 } from "@/app/channels/telegram-actions";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -45,7 +46,7 @@ describe("Telegram account actions", () => {
     expect(await startTelegramSignInAction("shop1", "+263771111111")).toEqual({ ok: true, step: "code", line: "tg-shop1",
       message: expect.stringMatching(/chat named Telegram/), next: "by SMS", wait: 60 });
     expect(await resendTelegramCodeAction("tg-shop1")).toEqual({ ok: true, step: "code", line: "tg-shop1",
-      message: "Telegram sent a code by SMS.", next: null, wait: null });
+      message: "Telegram reports sending a code by SMS.", next: null, wait: null });
     expect(sent()[1]).toEqual({ op: "resend", line: "tg-shop1", actor: TEST_ACTOR });
     expect((await resendTelegramCodeAction("../tg-x")).ok).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -109,5 +110,51 @@ describe("Telegram account actions", () => {
   it("reads Telegram as off rather than failing the page", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ ok: false, status: 503, error: "Telegram groups are not enabled on this bot." }, { status: 503 }));
     expect(await loadTelegramLines()).toEqual({ availability: "off", lines: [] });
+  });
+});
+
+describe("Telegram QR server actions", () => {
+  const attemptId = "a".repeat(32);
+  const ready = () => ({ line: "tg-shop1", step: "qr_ready", attemptId, url: "tg://login?token=dGVzdA", expiresAt: Date.now() + 30_000 });
+  it("renders QR locally, polls, and finishes without exposing the raw token or session", async () => {
+    fetchMock.mockResolvedValueOnce(ok({ ...ready(), session: "private-session" }))
+      .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "signed_in", telegramUserId: "777" }));
+    const started = await startTelegramQrAction("Shop1");
+    expect(started).toMatchObject({ ok: true, step: "qr", line: "tg-shop1", attemptId, qrDataUrl: expect.stringMatching(/^data:image\/png;base64,/) });
+    expect(JSON.stringify(started)).not.toContain("tg://");
+    expect(JSON.stringify(started)).not.toContain("private-session");
+    expect(await pollTelegramQrAction("tg-shop1", attemptId)).toMatchObject({ ok: true, step: "done" });
+    expect(sent()).toEqual([{ op: "qr_start", name: "shop1", reconnect: false, actor: TEST_ACTOR },
+      { op: "qr_poll", line: "tg-shop1", attemptId, actor: TEST_ACTOR }]);
+  });
+  it("carries the attempt through the password and cancellation requests", async () => {
+    fetchMock.mockResolvedValueOnce(ok({ line: "tg-shop1", step: "password_needed", hint: "pet" }))
+      .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "signed_in" })).mockResolvedValueOnce(ok({ cancelled: true }));
+    expect(await pollTelegramQrAction("tg-shop1", attemptId)).toMatchObject({ ok: true, step: "password", hint: "pet" });
+    await submitTelegramPasswordAction("tg-shop1", "secret", attemptId);
+    await cancelTelegramQrAction("tg-shop1", attemptId);
+    expect(sent()[1]).toMatchObject({ attemptId, op: "password" });
+    expect(sent()[2]).toMatchObject({ attemptId, op: "qr_cancel" });
+  });
+  it("rejects expired or malformed tokens, stale attempts and old bots", async () => {
+    for (const patch of [{ url: "https://evil.example" }, { expiresAt: Date.now() - 1 }, { attemptId: "bad" }]) {
+      fetchMock.mockResolvedValueOnce(ok({ ...ready(), ...patch }));
+      expect((await startTelegramQrAction("shop1")).ok).toBe(false);
+    }
+    fetchMock.mockResolvedValueOnce(ok({ ...ready(), attemptId: "b".repeat(32) }));
+    expect((await pollTelegramQrAction("tg-shop1", attemptId)).ok).toBe(false);
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: false, error: "op must be one of login, code." }, { status: 400 }));
+    expect(await startTelegramQrAction("shop1")).toEqual({ ok: false, detail: expect.stringMatching(/needs an update.*QR code/) });
+    const count = fetchMock.mock.calls.length;
+    expect((await pollTelegramQrAction("tg-shop1", "bad")).ok).toBe(false);
+    expect((await startTelegramQrAction("../bad")).ok).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(count);
+  });
+  it("applies the write gate to every QR action", async () => {
+    config.writes = false;
+    expect((await startTelegramQrAction("shop1")).ok).toBe(false);
+    expect((await pollTelegramQrAction("tg-shop1", attemptId)).ok).toBe(false);
+    expect((await cancelTelegramQrAction("tg-shop1", attemptId)).ok).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
