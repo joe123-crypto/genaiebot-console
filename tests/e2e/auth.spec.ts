@@ -1,6 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
+import { safeReturnTo } from "../../src/lib/auth-types";
+
+// Session checks keep navigation visible across reloads; responsive layouts
+// and keyboard help are covered separately by login-landing.spec.ts.
+const sessionContext = { viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" as const };
+test.use(sessionContext);
 
 function emulatorAdmin() {
   if (process.env.FIREBASE_AUTH_EMULATOR_HOST !== "127.0.0.1:9099") throw new Error("These tests require the local Auth Emulator.");
@@ -9,8 +15,9 @@ function emulatorAdmin() {
 }
 
 async function signIn(page: Page, email = `console-${Date.now()}@example.com`, { console = true } = {}) {
+  const returnTo = safeReturnTo(new URL(page.url()).searchParams.get("returnTo"));
   const popupPromise = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Continue with Google" }).click();
+  await page.getByRole("button", { name: "Continue with Google", exact: true }).click();
   const popup = await popupPromise;
   // The emulator's form is visible before its external UI script attaches the
   // click handlers. Wait for that script before selecting/adding an account.
@@ -23,9 +30,18 @@ async function signIn(page: Page, email = `console-${Date.now()}@example.com`, {
     await popup.locator("#display-name-input").fill("Console Tester");
     await popup.locator("#sign-in").click();
   }
-  await expect(page).not.toHaveURL(/\/login(?:\?|$)/);
+  // The first destination may need a cold compilation on the emulator server.
+  await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 60_000 });
+  await page.waitForLoadState("load");
   // An invite link lands outside the console frame: there is no sidebar to find.
   if (!console) return email;
+  // Fresh accounts now enter onboarding before the console. These session
+  // tests exercise the console after deliberately skipping that setup.
+  if (new URL(page.url()).pathname.startsWith("/onboarding")) {
+    await page.getByRole("button", { name: "Skip setup", exact: true }).click();
+    await expect(page).not.toHaveURL(/\/onboarding/);
+    await page.goto(returnTo);
+  }
   await expect(page.getByRole("complementary")).toBeVisible();
   const menu = page.getByRole("button", { name: "Menu", exact: true });
   if (await menu.isVisible()) await menu.click();
@@ -76,13 +92,15 @@ test("direct APIs refuse anonymous requests and external return paths stay local
   for (const path of ["/api/live/groups", "/api/accounts", "/api/account-membership"]) expect((await page.request.get(path)).status()).toBe(401);
   expect((await page.request.post("/api/campaigns/uploads", { data: {} })).status()).toBe(401);
   await page.goto("/login?returnTo=https%3A%2F%2Fevil.example"); await signIn(page);
-  // Home, then on to /setup: a new account's workspace has no bot yet.
-  await expect(page).toHaveURL("http://127.0.0.1:3100/setup");
+  await expect(page).toHaveURL("http://127.0.0.1:3100/");
+  await expect(page.getByRole("heading", { name: "Nothing scheduled yet" })).toBeVisible();
 });
 
 test("a new account gets its own empty workspace and reaches no bot", async ({ page }) => {
   await page.goto("/groups"); await signIn(page);
-  await expect(page).toHaveURL(/\/setup$/);
+  await expect(page).toHaveURL(/\/groups$/);
+  await expect(page.getByRole("heading", { name: "No groups yet" })).toBeVisible();
+  await page.goto("/setup");
   await expect(page.getByRole("heading", { name: "No bot connected yet" })).toBeVisible();
   const first = await page.getByText(/^w[A-Za-z0-9_-]{16}$/).textContent();
   const live = await page.request.get("/api/live/groups");
@@ -116,8 +134,7 @@ test("a forged session cookie never authenticates an API request", async ({ page
 });
 
 test("deleting an account erases its workspace and its sign-in", async ({ page }) => {
-  // A new account has no bot, so it lands on /setup -- which is why the card is
-  // offered there as well as on Settings, which /setup is standing in front of.
+  // An account without a bot can still delete itself from the setup page.
   await page.goto("/setup"); const email = await signIn(page);
   const workspace = await page.getByText(/^w[A-Za-z0-9_-]{16}$/).textContent();
   const { operator } = await (await page.request.get("/api/auth/session")).json();
@@ -142,7 +159,7 @@ test("an invite link brings a second person in, and removing them sends them hom
   const { getFirestore } = await import("firebase-admin/firestore");
   const app = getApps().find(each => each.name === "genaie-auth-tests") ?? initializeApp({ projectId: "demo-genaie-console" }, "genaie-auth-tests");
   const db = getFirestore(app);
-  const owner = await (await browser.newContext()).newPage();
+  const owner = await (await browser.newContext(sessionContext)).newPage();
   const ownerEmail = await (async () => { await owner.goto("/members"); return signIn(owner, `owner-${Date.now()}@example.com`); })();
   // The owner's new workspace is still in its wizard; end it, as skipping would.
   const ownerUid = (await emulatorAdmin().getUserByEmail(ownerEmail)).uid;
@@ -155,7 +172,7 @@ test("an invite link brings a second person in, and removing them sends them hom
   const link = await owner.getByLabel("Invite link").inputValue();
   expect(link).toMatch(/\/join\/[A-Za-z0-9_-]{43}$/);
 
-  const guest = await (await browser.newContext()).newPage();
+  const guest = await (await browser.newContext(sessionContext)).newPage();
   await guest.goto(link);
   const guestEmail = await signIn(guest, `guest-${Date.now()}@example.com`, { console: false });
   await expect(guest).toHaveURL(/\/join\//);
@@ -168,7 +185,7 @@ test("an invite link brings a second person in, and removing them sends them hom
   await expect(guest.getByText(/^Member · /)).toBeVisible();
   await expect(guest.getByText("Invite someone")).toHaveCount(0);
   // A used link does not work twice.
-  const third = await (await browser.newContext()).newPage();
+  const third = await (await browser.newContext(sessionContext)).newPage();
   await third.goto(link); await signIn(third, `third-${Date.now()}@example.com`, { console: false });
   await expect(third.getByRole("heading", { name: "Invite closed" })).toBeVisible();
 

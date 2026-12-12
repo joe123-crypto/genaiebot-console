@@ -10,7 +10,7 @@ import { LoginForm } from "./sign-in";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Genaie — Built for commission marketers.",
-  description: "Manage your WhatsApp groups, campaigns, and schedules in one place. Sign in to Genaie with Google.",
+  description: "Find customers, post ads, schedule campaigns across multiple social media platforms. Sign in to Genaie with Google.",
 };
 /**
  * Who is inviting, when sign-in was reached from an invite link, so the person
@@ -46,16 +46,18 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     </div>
     <div className="login-landing-message">
       <h1 id="landing-title">Built for <span className="login-landing-emphasis">commission marketers.</span></h1>
-      <p>Manage your WhatsApp groups, campaigns, and schedules in one place.</p>
+      <p>Find customers, post ads, schedule campaigns across multiple social media platforms</p>
     </div>
     <section className="login-landing-sign-in" aria-labelledby="login-title">
       <div className="login-landing-sign-in-content">
-        {invite ? <>
-          <h2 id="login-title">Sign in to join {invite.workspaceName}</h2>
-          <p>{invite.inviterName} invited you. Sign in with Google to accept.</p>
-        </> : <>
-          <div className="heading-with-info"><h2 id="login-title">Sign in to your console</h2><InfoPopover label="Your console">Manage your WhatsApp groups, campaigns and lines.</InfoPopover></div>
-        </>}
+        <div className="heading-with-info">
+          <h2 id="login-title">{invite ? `Sign in to join ${invite.workspaceName}` : "Sign in to start marketing"}</h2>
+          <InfoPopover label={invite ? "Joining a workspace" : "Signing in"}>
+            <p>Use Continue with Google to sign in. New users get an account automatically; existing users are signed in.</p>
+            {invite ? <p>Sign in with Google to continue to the invitation and accept it.</p> : null}
+          </InfoPopover>
+        </div>
+        {invite ? <p>{invite.inviterName} invited you.</p> : null}
         <LoginForm returnTo={returnTo} unavailable={unavailable} />
       </div>
     </section>

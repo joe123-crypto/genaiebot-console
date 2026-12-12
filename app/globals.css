@@ -2909,7 +2909,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   animation: login-spin 700ms linear infinite;
 }
 @keyframes login-spin { to { transform: rotate(360deg); } }
-.login-card .login-hint { font-size: 13px; color: var(--text-faint); margin-top: 10px; }
 .login-redirect { display: block; width: 100%; min-height: 44px; margin-top: 10px; }
 .login-card .login-error { color: var(--danger-ink); font-size: 13px; line-height: 1.45; min-height: 18px; margin-top: 16px; }
 .login-card .login-error:not(:empty) {
@@ -2968,7 +2967,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .login-landing-sign-in h2 { margin: 0; font-size: 24px; font-weight: 650; line-height: 1.3; letter-spacing: -0.5px; }
 .login-landing-sign-in .heading-with-info { justify-content: center; }
 .login-landing-sign-in-content > p { margin: 12px 0 0; }
-.login-landing-sign-in .login-hint { color: var(--text-muted); }
 .login-landing-sign-in .login-error:empty { display: none; }
 .login-landing-art {
   grid-area: art;
