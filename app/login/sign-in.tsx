@@ -121,7 +121,6 @@ export function LoginForm({ returnTo, unavailable }: { returnTo: string; unavail
   return <><button className="btn login-google" type="button" disabled={pending || !ready} onClick={signIn}>
     {pending ? <span className="login-spinner" aria-hidden="true" /> : <GoogleMark />}
     <span>{pending ? "Signing in…" : ready ? "Continue with Google" : setupFailed ? "Sign-in unavailable" : "Preparing sign-in…"}</span></button>
-    {offerRedirect && !pending ? <button className="btn login-redirect" type="button" onClick={signInOnPage}>Sign in on this page instead</button>
-      : <p className="login-hint">A Google window will open. Pick your account there.</p>}
+    {offerRedirect && !pending ? <button className="btn login-redirect" type="button" onClick={signInOnPage}>Sign in on this page instead</button> : null}
     <p role="alert" className="login-error">{error}</p></>;
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("the landing page keeps sign-in visible and selects the saved artwork", async ({ page, context }) => {
+test("the landing page keeps sign-in visible and selects the saved artwork", async ({ page, context }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const theme of ["light", "dark"]) {
     await context.addCookies([{ name: "genaie_console_theme", value: theme, url: "http://127.0.0.1:3100" }]);
@@ -8,12 +8,26 @@ test("the landing page keeps sign-in visible and selects the saved artwork", asy
       await page.setViewportSize({ width, height: 812 });
       await page.goto("/login");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Built for commission marketers.");
-      const panel = page.getByRole("region", { name: "Sign in to your console", exact: true });
+      const panel = page.getByRole("region", { name: "Sign in to start marketing", exact: true });
       await expect(panel.getByRole("button", { name: "Continue with Google", exact: true })).toBeInViewport();
+      await expect(panel.getByRole("button", { name: "Sign up", exact: true })).toHaveCount(0);
+      await expect(page.getByText("Find customers, post ads, schedule campaigns across multiple social media platforms", { exact: true })).toBeVisible();
+      await expect(page.getByText("A Google window will open. Pick your account there.")).toHaveCount(0);
+      const info = panel.getByRole("button", { name: "More about Signing in", exact: true });
+      await info.focus();
+      await page.keyboard.press("Enter");
+      const help = page.getByRole("dialog", { name: "About Signing in", exact: true });
+      await expect(help).toBeVisible();
+      await expect(help).toContainText("New users get an account automatically; existing users are signed in.");
+      await expect(help).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(help).toBeHidden();
+      await expect(info).toBeFocused();
       const image = page.locator(".login-landing-art img");
       await expect(image).toHaveAttribute("src", new RegExp(`social-stack-${theme}\\.png`));
       await expect(image).toHaveCSS("filter", "none");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (width !== 820) await page.screenshot({ path: testInfo.outputPath(`login-${theme}-${width}.png`), fullPage: true });
     }
   }
 });
