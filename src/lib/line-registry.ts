@@ -118,6 +118,14 @@ export async function recordUnlinked(operator: Operator, workspace: Workspace, a
   });
 }
 
+/** Attribute a verified Facebook or Telegram sign-in without storing its credentials. */
+export async function recordChannelLinked(operator: Operator, workspace: Workspace, accountId: string): Promise<void> {
+  await change(operator, workspace, (registry) => {
+    registry.linkedBy[accountId] = { uid: operator.uid, name: operator.name.slice(0, 120) };
+    return true;
+  }, true);
+}
+
 /** A completed deletion also retires old pairing attempts, including expired ones. */
 export async function recordDeleted(operator: Operator, workspace: Workspace, accountId: string): Promise<void> {
   await change(operator, workspace, (registry) => {

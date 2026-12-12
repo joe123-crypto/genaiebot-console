@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
+import { initialChannelName, type ChannelOnboarding } from '@/src/domains/onboarding-channel';
 import { Plus, RefreshCw, ShieldCheck, Unplug } from 'lucide-react';
 import { TelegramMark } from '@/app/_components/channel-badge';
 import { SettingsGroup } from '@/app/_components/settings-group';
@@ -33,11 +34,12 @@ const CONFIRM: Record<TelegramConnectDraft['step'], { label: string; pending: st
  * `tg-<name>` on the bot), and the Connect dialog, which signs the account in
  * on the bot in up to three steps.
  */
-export function TelegramAccounts({ initial = null, writable }: {
+export function TelegramAccounts({ initial = null, writable, onboarding }: {
   /** Tests pass one; the page loads it after rendering, so a slow bot never holds up the WhatsApp lines. */
   initial?: TelegramLinesView | null;
   /** Console writes on and this person may change lines. */
   writable: boolean;
+  onboarding?: ChannelOnboarding;
 }) {
   const zone = useDisplayTimezone();
   const [view, setView] = useState<TelegramLinesView | null>(initial);
@@ -50,6 +52,7 @@ export function TelegramAccounts({ initial = null, writable }: {
   const generation = useRef(0);
   const activeQr = useRef<{ line: string; attemptId: string } | null>(null);
   const qrRequest = useRef<{ attemptId: string; promise: Promise<TelegramSignInOutcome> } | null>(null);
+  const initialized = useRef(false);
   const pollQr = useCallback((line: string, attemptId: string) => {
     if (qrRequest.current?.attemptId === attemptId) return qrRequest.current.promise;
     const promise = pollTelegramQrAction(line, attemptId).finally(() => {
@@ -100,6 +103,18 @@ export function TelegramAccounts({ initial = null, writable }: {
     }
     if (outcome.step === 'password') { setConnecting({ ...draft, step: 'password', line: outcome.line, hint: outcome.hint, code: '', password: '' }); return; }
     activeQr.current = null;
+    if (onboarding) {
+      setConnecting(null);
+      setBusy({ line: outcome.line, what: 'refresh' });
+      let warning: string | undefined;
+      try {
+        const refreshed = await refreshTelegramAction(outcome.line);
+        if (!refreshed.ok) warning = `Telegram is connected, but reading its chats failed: ${refreshed.detail} You can refresh chats from Channels later.`;
+      } catch { warning = 'Telegram is connected, but its chats could not be read. You can refresh chats from Channels later.'; }
+      finally { setBusy(null); }
+      await onboarding.onConnected(outcome.line, warning);
+      return;
+    }
     setConnecting(null);
     setNotice({ ok: true, text: outcome.message });
     await reload();
@@ -109,7 +124,27 @@ export function TelegramAccounts({ initial = null, writable }: {
       setNotice(read.ok ? { ok: true, text: `${outcome.message} ${read.message}` }
         : { ok: false, text: `${outcome.message} Reading its chats failed: ${read.detail} Use Refresh chats to try again.` });
     } finally { await reload(); setBusy(null); }
-  }, [reload]);
+  }, [reload, onboarding]);
+
+  useEffect(() => {
+    if (!onboarding || initialized.current || !writable || view?.availability !== 'on') return;
+    // Defer the mutation until after effect cleanup, so a development Strict
+    // Mode mount cannot start and immediately cancel the only QR attempt.
+    const timer = setTimeout(() => {
+      initialized.current = true;
+      const draft = { ...EMPTY_TELEGRAM_CONNECT, name: initialChannelName(view.lines, 'tg', onboarding.defaultName) };
+      setConnecting(draft);
+      const current = generation.current;
+      startTransition(async () => {
+        try {
+          const outcome = await startTelegramQrAction(draft.name);
+          if (generation.current === current) await advance(draft, outcome);
+          else if (outcome.ok && outcome.step === 'qr') await cancelTelegramQrAction(outcome.line, outcome.attemptId).catch(() => {});
+        } catch { if (generation.current === current) setConnectError('Could not start Telegram sign-in. Try again.'); }
+      });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [onboarding, writable, view, advance]);
 
   useEffect(() => {
     if (connecting?.step !== 'qr' || !connecting.line || !connecting.attemptId || connectError || pending) return;
@@ -185,6 +220,21 @@ export function TelegramAccounts({ initial = null, writable }: {
   const signedIn = lines.filter((line) => line.signedIn && line.hasSession).length;
   const anyBusy = pending || busy !== null;
   const step = connecting ? CONFIRM[connecting.step] : null;
+  if (onboarding) return (
+    <section className="card card-pad onboarding-channel-connect">
+      <h2 className="card-title">Connect Telegram</h2>
+      {view.availability === 'error' ? <p role="alert">{view.detail} <button type="button" className="btn" onClick={() => void reload()}>Retry connection</button></p> : null}
+      {connectError ? <p role="alert" className="banner">{connectError}</p> : null}
+      {connecting && step ? <form onSubmit={(event) => { event.preventDefault(); if (!pending && writable) connect(); }}>
+        <ConnectTelegramFields draft={connecting} onChange={setConnecting} disabled={pending || !writable} hideName onResend={resend}
+          onMethod={(method) => { cancelQr(); setConnectError(null); setConnecting({ ...connecting, step: method,
+            line: null, attemptId: null, qrDataUrl: null, expiresAt: null, code: '', password: '', hint: null }); }} />
+        <div className="setup-actions"><button type="submit" className="btn btn-primary"
+          disabled={pending || !writable || connecting.step === 'qr' && !connectError}>
+          {pending ? step.pending : step.label}</button></div>
+      </form> : <p role="status">{busy?.what === 'refresh' ? 'Reading your Telegram chats…' : 'Getting Telegram ready…'}</p>}
+    </section>
+  );
   return (
     <SettingsGroup id="telegram" title="Telegram accounts"
       description={<>Each account posts your campaigns into the Telegram groups it can write in, and the channels it runs:

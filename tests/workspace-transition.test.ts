@@ -13,6 +13,8 @@ vi.mock("next/navigation", () => ({
   redirect: (path: string) => { throw new Error(`REDIRECT ${path}`); },
 }));
 vi.mock("@/src/lib/account-client", () => ({ connectedAccounts: vi.fn(async () => []) }));
+vi.mock("@/src/lib/facebook-client", async (original) => ({ ...await original<typeof import("@/src/lib/facebook-client")>(), facebookRequest: vi.fn(async () => ({ lines: [] })) }));
+vi.mock("@/src/lib/telegram-client", async (original) => ({ ...await original<typeof import("@/src/lib/telegram-client")>(), telegramRequest: vi.fn(async () => ({ lines: [] })) }));
 
 const { forgetCachedWorkspaces, getWorkspace, loadWorkspace, requireWorkspace, botTarget, NoBotError } =
   await import("@/src/lib/workspace");

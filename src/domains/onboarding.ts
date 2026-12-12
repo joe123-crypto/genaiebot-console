@@ -1,5 +1,5 @@
 /**
- * The first-run wizard: create the bot, link a WhatsApp number, make the first
+ * The first-run wizard: create the bot, connect a channel, make the first
  * campaign. Signing up is the Google sign-in that made the workspace, so it is
  * always done by the time anyone is here.
  *
@@ -13,11 +13,12 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 export const ONBOARDING_STEP_LABEL: Record<OnboardingStep, string> = {
   bot: "Create your bot",
-  whatsapp: "Connect WhatsApp",
+  whatsapp: "Connect a channel",
   campaign: "Create a campaign",
 };
 
-export const onboardingPath = (step: OnboardingStep) => `/onboarding/${step}`;
+/** Keep the stored step key compatible; new navigation uses the channel selector. */
+export const onboardingPath = (step: OnboardingStep) => `/onboarding/${step === "whatsapp" ? "channels" : step}`;
 
 /** What the workspace has. `connectedLines` is null when the bot could not say. */
 export type OnboardingFacts = { hasBot: boolean; connectedLines: number | null };

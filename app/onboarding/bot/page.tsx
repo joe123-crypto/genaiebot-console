@@ -15,7 +15,7 @@ export default async function OnboardingBotPage() {
         <p className="banner banner-warning banner-slim" role="note">{BOT_REMOVED_NOTE}</p>
       ) : null}
       <CreateBot workspace={{ id: workspace.id, name: workspace.name }} enabled={BOT_PROVISIONING !== "none"}
-        next={{ href: "/onboarding/whatsapp", label: "Continue" }} autoContinue />
+        next={{ href: "/onboarding/channels", label: "Continue" }} autoContinue />
     </OnboardingFrame>
   );
 }

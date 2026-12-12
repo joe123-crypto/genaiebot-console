@@ -25,10 +25,11 @@ export function connectInput(draft: ConnectDraft): CookieInput {
  * its `c_user` and `xs` cookies, or a cookie-extension export. The fields are
  * plain inputs with autocomplete off; nothing is remembered between openings.
  */
-export function ConnectFacebookFields({ draft, onChange, disabled }: {
+export function ConnectFacebookFields({ draft, onChange, disabled, hideName = false }: {
   draft: ConnectDraft;
   onChange: (next: ConnectDraft) => void;
   disabled: boolean;
+  hideName?: boolean;
 }) {
   const id = useId();
   const set = (patch: Partial<ConnectDraft>) => onChange({ ...draft, ...patch });
@@ -40,13 +41,13 @@ export function ConnectFacebookFields({ draft, onChange, disabled }: {
         <li><strong>Close the tab without logging out.</strong> Logging out ends the session your bot would use.</li>
       </ol>
 
-      <div className="form-field">
+      {!hideName ? <div className="form-field">
         <label htmlFor={`${id}-name`}>Account name</label>
         <input id={`${id}-name`} className="modal-input" value={draft.name} disabled={disabled || draft.fixedName} maxLength={40}
           autoComplete="off" spellCheck={false} placeholder="shop1"
           onChange={(event) => set({ name: event.target.value.toLowerCase() })} />
         <span className="form-field-hint">Only you see this. Lowercase letters, digits, - and _.</span>
-      </div>
+      </div> : null}
 
       {draft.mode === 'pair' ? (
         <>

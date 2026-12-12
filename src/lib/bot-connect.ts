@@ -1,4 +1,5 @@
 import "server-only";
+import { checkAccounts } from "./account-client";
 import { firestoreAdmin } from "./firebase-admin";
 import {
   botOrigin,
@@ -51,11 +52,25 @@ export async function checkBot(origin: string, workspace: Workspace): Promise<vo
   }
 }
 
+/** The console API can serve capabilities before the WhatsApp gateway starts. */
+export async function checkBotAccountControls(origin: string, workspace: Workspace): Promise<void> {
+  try {
+    const response = await fetch(`${origin}/internal/console/accounts`, {
+      headers: { accept: "application/json", authorization: `Bearer ${deriveBotToken(workspace.id)}` },
+      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Account controls are not ready.");
+    checkAccounts(await response.json());
+  } catch {
+    throw new BotConnectError("Your bot's WhatsApp controls are still starting.");
+  }
+}
+
 /**
- * Save the bot's address, once it has said it is this workspace's. The cached
- * workspace is dropped straight after: every page decides whether to send the
- * user to `/setup` from that cache, and a run that has just finished must not
- * keep landing them back on it.
+ * Save the bot's address once it has said it is this workspace's. Explicit
+ * cached loads are invalidated too; page requests already read the registry
+ * fresh through getWorkspace.
  */
 export async function connectBot(workspace: Workspace, url: string): Promise<void> {
   const origin = botOrigin(url);
@@ -71,7 +86,5 @@ export async function connectBot(workspace: Workspace, url: string): Promise<voi
     if (snapshot.get("bot")) throw new BotConnectError("Your workspace already has a bot connected.");
     transaction.update(ref, { bot: { baseUrl: origin } });
   });
-  // Per process, so another instance can still serve a stale /setup for up to
-  // its 30 seconds. That is already true of every other workspace change.
   forgetCachedWorkspaces();
 }
