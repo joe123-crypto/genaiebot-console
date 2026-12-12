@@ -111,11 +111,98 @@ describe('the onboarding WhatsApp step', () => {
 
   it('holds the QR code\'s place while it is fetched, so nothing jumps when it arrives', async () => {
     step();
-    expect(screen.getByText('Preparing your QR code…')).toBeTruthy();
+    expect(screen.getByText('Getting WhatsApp ready')).toBeTruthy();
+    expect(screen.queryByText('Preparing your QR code…')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Show QR code' })).toBeNull();
     await settle();
     expect(screen.queryByText('Preparing your QR code…')).toBeNull();
     expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
+  });
+
+  it('recovers from startup failures before automatically creating the first line', async () => {
+    accounts = [invented()];
+    createLine.mockResolvedValue({ ok: true });
+    const fetch = vi.mocked(globalThis.fetch);
+    fetch.mockResolvedValueOnce(Response.json({ error: 'Gateway connection timed out.' }, { status: 503 }));
+    step({ autoCreateFirstLine: true }); await settle();
+    expect(screen.getByText('Getting WhatsApp ready')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry connection' })).toBeTruthy();
+    expect(screen.queryByLabelText('Line name')).toBeNull();
+    expect(posts).toEqual([]);
+
+    await advance(5000); await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(posts).toEqual([{ url: '/api/accounts', body: '{"id":"default"}' }]);
+    expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
+    scanned = true;
+    await advance(2000); await settle();
+    expect(createLine).toHaveBeenCalledExactlyOnceWith('default');
+    await advance(1500);
+    expect(replace).toHaveBeenCalledWith('/onboarding/campaign');
+  });
+
+  it('keeps a failed automatic first-line request retryable without repeated mutations', async () => {
+    accounts = [invented()];
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => init?.method === 'POST'
+      ? Response.json({ error: 'Gateway operation could not be confirmed.' }, { status: 504 })
+      : original(input, init));
+    step({ autoCreateFirstLine: true }); await settle();
+    expect(screen.getByRole('alert').textContent).toContain('Gateway operation could not be confirmed.');
+    expect(screen.queryByLabelText('Line name')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Generate QR code' })).toBeTruthy();
+    await advance(10000); await settle();
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+
+    vi.mocked(fetch).mockImplementation(original);
+    fireEvent.click(screen.getByRole('button', { name: 'Generate QR code' })); await settle();
+    expect(posts).toEqual([{ url: '/api/accounts', body: '{"id":"default"}' }]);
+    expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
+  });
+
+  it('resumes a pairing created before a request timed out instead of starting another', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      return init?.method === 'POST'
+        ? Response.json({ error: 'Gateway operation could not be confirmed.' }, { status: 504 }) : response;
+    });
+    step(); await settle();
+    await advance(5000); await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate QR code' })); await settle();
+    expect(posts).toHaveLength(1);
+    expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
+  });
+
+  it.each([
+    { linked: null }, { linked: true }, { pairingBy: 'A teammate' },
+    { deletionPending: true }, { startBlockedReason: 'WhatsApp is disabled' },
+  ])('does not auto-create over an unavailable implicit slot: %j', async (overrides) => {
+    accounts = [invented(overrides)];
+    step({ autoCreateFirstLine: true }); await settle();
+    expect(posts).toEqual([]);
+  });
+
+  it('keeps the line-name choice for invitees even when automatic first-line creation is enabled', async () => {
+    accounts = [invented()];
+    step({ autoCreateFirstLine: true, linkedAccountIds: [] }); await settle();
+    expect(screen.getByLabelText('Line name')).toBeTruthy();
+    expect(posts).toEqual([]);
+  });
+
+  it('creates an invitee\'s initial account without a name field or replacing a teammate\'s line', async () => {
+    accounts = [invented({ configured: true, connected: true, linked: true })];
+    step({ autoCreateFirstLine: true, initialAccountName: 'default-invitee', linkedAccountIds: [] }); await settle();
+    expect(screen.queryByLabelText('Line name')).toBeNull();
+    expect(posts).toEqual([{ url: '/api/accounts', body: '{"id":"default-invitee"}' }]);
+    expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
+  });
+
+  it('creates default when the bot reports no accounts at all', async () => {
+    accounts = [];
+    step({ autoCreateFirstLine: true }); await settle();
+    expect(screen.queryByLabelText('Line name')).toBeNull();
+    expect(posts).toEqual([{ url: '/api/accounts', body: '{"id":"default"}' }]);
   });
 
   it('asks for a new code by click once one expires, rather than making them unattended', async () => {

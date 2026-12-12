@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState, useTransition } from 'react';
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
+import { initialChannelName, type ChannelOnboarding } from '@/src/domains/onboarding-channel';
 import { Plus, RefreshCw, ShieldCheck, Unplug } from 'lucide-react';
 import { FacebookMark } from '@/app/_components/channel-badge';
 import { SettingsGroup } from '@/app/_components/settings-group';
@@ -24,11 +25,12 @@ type Busy = { line: string; what: 'check' | 'refresh' | 'disconnect' } | null;
  * `fb-<name>` on the bot), and the Connect dialog. Check and Refresh open a
  * browser on the bot, so they take up to a minute or two and say so.
  */
-export function FacebookAccounts({ initial = null, writable }: {
+export function FacebookAccounts({ initial = null, writable, onboarding }: {
   /** Tests pass one; the page loads it after rendering, so a slow bot never holds up the WhatsApp lines. */
   initial?: FacebookLinesView | null;
   /** Console writes on and this person may change lines. */
   writable: boolean;
+  onboarding?: ChannelOnboarding;
 }) {
   const zone = useDisplayTimezone();
   const [view, setView] = useState<FacebookLinesView | null>(initial);
@@ -38,12 +40,18 @@ export function FacebookAccounts({ initial = null, writable }: {
   const [connectError, setConnectError] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState<FacebookLine | null>(null);
   const [pending, startTransition] = useTransition();
+  const initialized = useRef(false);
 
   const reload = useCallback(async () => {
     try { setView(await loadFacebookLines()); }
     catch { setView({ availability: 'error', lines: [], detail: 'Facebook accounts could not be loaded. Refresh the page to try again.' }); }
   }, []);
   useEffect(() => { if (!initial) void reload(); }, [initial, reload]);
+  useEffect(() => {
+    if (!onboarding || initialized.current || view?.availability !== 'on') return;
+    initialized.current = true;
+    setConnecting({ ...EMPTY_CONNECT, name: initialChannelName(view.lines, 'fb', onboarding.defaultName) });
+  }, [onboarding, view]);
   const report = (outcome: FacebookOutcome) => setNotice(outcome.ok ? { ok: true, text: outcome.message } : { ok: false, text: outcome.detail });
 
   const run = (line: string, what: 'check' | 'refresh') => {
@@ -58,6 +66,7 @@ export function FacebookAccounts({ initial = null, writable }: {
     setConnectError(null); setNotice(null);
     startTransition(async () => {
       const outcome = await connectFacebookAction(connecting.name, connectInput(connecting));
+      if (outcome.ok && onboarding) { setConnecting(null); await onboarding.onConnected(`fb-${connecting.name}`); return; }
       await reload();
       if (outcome.ok) { setConnecting(null); report(outcome); } else setConnectError(outcome.detail);
     });
@@ -93,6 +102,18 @@ export function FacebookAccounts({ initial = null, writable }: {
   }
 
   const lines = view.lines;
+  if (onboarding) return (
+    <section className="card card-pad onboarding-channel-connect">
+      <h2 className="card-title">Connect Facebook</h2>
+      {view.availability === 'error' ? <p role="alert">{view.detail} <button type="button" className="btn" onClick={() => void reload()}>Retry connection</button></p> : null}
+      {connectError ? <p role="alert" className="banner">{connectError}</p> : null}
+      {connecting ? <form onSubmit={(event) => { event.preventDefault(); if (!pending && writable) connect(); }}>
+        <ConnectFacebookFields draft={connecting} onChange={setConnecting} disabled={pending || !writable} hideName />
+        <div className="setup-actions"><button type="submit" className="btn btn-primary" disabled={pending || !writable}>
+          {pending ? 'Connecting Facebook…' : 'Connect Facebook'}</button></div>
+      </form> : null}
+    </section>
+  );
   const signedIn = lines.filter((line) => line.signedIn && line.hasSession).length;
   const anyBusy = pending || busy !== null;
   return (

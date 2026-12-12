@@ -14,8 +14,9 @@ import type { WriteCapabilities } from '@/src/lib/types';
 import { canCreateLine } from '@/src/lib/write-capabilities';
 
 /**
- * Link an available empty slot, or ask only for a name to make one. Invitees
- * finish this step with their own connection, even on a bot with other lines.
+ * Link an available empty slot, creating the first default for a new owner.
+ * Otherwise ask for a name. Invitees finish with their own connection, even
+ * on a bot with other lines.
  *
  * An empty slot's QR code is asked for as soon as the step opens. Only once:
  * a code that expires or fails waits for a click before another is made, so an
@@ -35,7 +36,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Long enough to see that it worked before the next step replaces it. */
 const CONTINUE_AFTER_MS = 1500;
 
-export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAccountIds }: {
+export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAccountIds, autoCreateFirstLine = false, initialAccountName = 'default' }: {
   /** The gateway's account controls (`ACCOUNT_WRITES_ENABLED`). */
   writesEnabled: boolean;
   /** The bot's config writer (`WRITES_ENABLED`), for the line's document. */
@@ -43,6 +44,9 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
   nextHref: string;
   /** Invitees may proceed only with a line they linked, never a teammate's. */
   linkedAccountIds?: readonly string[];
+  /** A new workspace's owner can pair its first line without naming a slot. */
+  autoCreateFirstLine?: boolean;
+  initialAccountName?: string;
 }) {
   const router = useRouter();
   const [accounts, setAccounts] = useState<WhatsAppAccount[] | null>(null);
@@ -118,10 +122,24 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
     account.connected !== true && !account.startBlockedReason && !account.deletionPending && !account.pairingBy);
   const empty = availableSlots?.find((account) => account.pairingSessionId) ??
     availableSlots?.find((account) => account.linked === false);
+  // Only a known empty, implicit default may be created without a name.
+  // Unknown/saved logins and a teammate's accounts are never replaced.
+  const first = autoCreateFirstLine && linkedAccountIds === undefined && accounts
+    ? accounts.length === 0 ? { id: 'default', configured: false, pairingSessionId: null }
+    : accounts.length === 1 ? accounts.find((account) => account.id === 'default' && account.configured === false &&
+      account.linked === false && account.connected !== true && !account.startBlockedReason &&
+      !account.deletionPending && !account.pairingBy) : undefined : undefined;
   const connecting = !empty && !session && accounts?.some((account) => account.configured !== false &&
     account.linked === true && account.connected !== true && !account.deletionPending &&
     (linkedAccountIds === undefined || linkedAccountIds.includes(account.id)));
   const placeholderBlocked = accounts?.find((account) => account.configured === false)?.startBlockedReason;
+  let inviteeSlot: Pick<WhatsAppAccount, 'id' | 'configured' | 'pairingSessionId'> | undefined;
+  if (autoCreateFirstLine && initialAccountName !== 'default' && accounts && !empty && !connected && !connecting && !placeholderBlocked) {
+    let name = initialAccountName;
+    for (let suffix = 2; accounts.some((account) => account.id === name); suffix += 1) name = `${initialAccountName}-${suffix}`;
+    inviteeSlot = { id: name, configured: false, pairingSessionId: null };
+  }
+  const slot = empty ?? first ?? inviteeSlot;
 
   const link = useCallback(async (id: string, create = false, resumeSessionId?: string | null) => {
     if (starting.current || !writesEnabled) return;
@@ -137,14 +155,14 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
 
   const blocked = placeholderBlocked ?? null;
   /** Nothing stands between opening the step and its QR code. */
-  const autoStart = !autoTried && Boolean(empty) && !connected && !session && !readError && writesEnabled;
+  const autoStart = !autoTried && Boolean(slot) && !connected && !session && !readError && writesEnabled;
   useEffect(() => {
-    if (!autoStart || !empty) return;
+    if (!autoStart || !slot) return;
     setAutoTried(true);
-    void link(empty.id, false, empty.pairingSessionId);
-  }, [autoStart, empty, link]);
-  /** Still on the way to the first code: the read, or the request for it. */
-  const preparing = !session && !error && !readError && (accounts === null ? writesEnabled : busy || autoStart);
+    void link(slot.id, slot.configured === false, slot.pairingSessionId);
+  }, [autoStart, slot, link]);
+  /** Account status is known; the request for a pairing code is starting. */
+  const preparing = !session && !error && !readError && (busy || autoStart);
   const pairing = preparing || session?.state === 'waiting';
 
   // A status read can observe the scan before its pairing poll does. Either
@@ -208,7 +226,14 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
     <>
       {error || readError ? <div className="banner" role="alert"><AlertTriangle size={17} aria-hidden /><span>{error ?? readError}</span></div> : null}
       <section className="card card-pad">
-        {pairing ? (
+        {accounts === null && !session ? (
+          <div role="status">
+            <h2 className="card-title">Getting WhatsApp ready</h2>
+            <p className="card-note"><Loader2 size={17} aria-hidden className="setup-spinner" />
+              {' '}Waiting for your bot to finish starting…</p>
+            {readError ? <button type="button" className="btn" onClick={() => void refresh()}>Retry connection</button> : null}
+          </div>
+        ) : pairing ? (
           <div className="account-pairing" role="status">
             <div className="heading-with-info"><h2 className="card-title">Scan this code with WhatsApp</h2><InfoPopover label="Scan this code with WhatsApp">On your phone, open WhatsApp → Linked devices → Link a device, then scan this code.</InfoPopover></div>
 
@@ -228,10 +253,11 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
             {blocked ? <p className="card-note">{blocked}</p> : null}
             {connecting ? (
               <p className="card-note" role="status">Your number is linked and connecting. We’ll continue automatically once it connects.</p>
-            ) : session || empty ? (
+            ) : session || slot ? (
               <div className="setup-actions">
                 <button type="button" className="btn btn-primary"
-                  onClick={() => void link(session?.accountId ?? empty!.id)}
+                  onClick={() => void link(session?.accountId ?? slot!.id,
+                    !session && slot?.configured === false, !session ? slot?.pairingSessionId : undefined)}
                   disabled={!writesEnabled || busy || !accounts || Boolean(readError)}>
                   {busy ? 'Preparing QR code…' : session ? 'Generate new QR code' : 'Generate QR code'}
                 </button>

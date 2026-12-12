@@ -158,11 +158,10 @@ describe("getWorkspace", () => {
       await expect(getWorkspace()).rejects.toBeInstanceOf(WorkspaceUnavailableError);
     });
 
-  it("reads the registry once per user per cache window", async () => {
-    as(ALICE);
-    await getWorkspace();
+  it("lets explicit cached loads reuse the registry read within the cache window", async () => {
+    await loadWorkspace(ALICE);
     const after = reads;
-    await getWorkspace();
+    await loadWorkspace(ALICE);
     expect(reads).toBe(after);
   });
 

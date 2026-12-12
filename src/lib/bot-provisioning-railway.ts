@@ -11,7 +11,7 @@ import {
   withResources,
   type ProvisionRun,
 } from "@/src/domains/provision-run";
-import { BotConnectError, checkBot, connectBot } from "./bot-connect";
+import { BotConnectError, checkBot, checkBotAccountControls, connectBot } from "./bot-connect";
 import { BotUnavailableError } from "./bot-errors";
 import {
   claimRun,
@@ -322,6 +322,9 @@ async function start(workspace: Workspace, run: ProvisionRun, now: number): Prom
   // handshake `connect-bot` makes -- so "Starting it up" means it answers.
   try {
     await checkBot(`https://${domain}`, workspace);
+    // Capabilities answer as soon as the HTTP API starts; the gateway may
+    // still be loading. Do not hand onboarding a bot that cannot pair yet.
+    await checkBotAccountControls(`https://${domain}`, workspace);
   } catch {
     // Not yet. The deadline is what ends this, not a guess about how long a
     // first boot takes.

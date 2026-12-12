@@ -24,7 +24,7 @@ describe('OnboardingLayout', () => {
   it('omits bot creation from an invited member’s progress', () => {
     render(createElement(OnboardingLayout, { operator, step: 'whatsapp', steps: ['whatsapp', 'campaign'], children: 'Link your phone' }));
     expect(screen.queryByText('Create your bot')).toBeNull();
-    expect(screen.getByText('Step 2 of 3 · Connect WhatsApp')).toBeTruthy();
+    expect(screen.getByText('Step 2 of 3 · Connect a channel')).toBeTruthy();
   });
   it('leaves the console out: no sidebar and no section links', () => {
     const { container } = frame('whatsapp');
@@ -35,7 +35,7 @@ describe('OnboardingLayout', () => {
 
   it.each([
     ['bot', 1, 'Create your bot'],
-    ['whatsapp', 2, 'Connect WhatsApp'],
+    ['whatsapp', 2, 'Connect a channel'],
     ['campaign', 3, 'Create a campaign'],
   ] as const)('marks %s as the step in hand, with every step before it done', (step, at, label) => {
     frame(step);

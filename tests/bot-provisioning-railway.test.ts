@@ -31,6 +31,7 @@ vi.mock("@/src/lib/railway-bot", () => ({
 
 const bot = vi.hoisted(() => ({
   checkBot: vi.fn(async () => {}),
+  checkBotAccountControls: vi.fn(async () => {}),
   connectBot: vi.fn(async () => {}),
 }));
 vi.mock("@/src/lib/bot-connect", async (original) => ({
@@ -117,6 +118,7 @@ beforeEach(() => {
   railway.readDeploymentStatus.mockResolvedValue("SUCCESS");
   seeded.mockResolvedValue("written");
   bot.checkBot.mockResolvedValue(undefined);
+  bot.checkBotAccountControls.mockResolvedValue(undefined);
   bot.connectBot.mockImplementation(async () => {
     fake.put(PATH, { ...fake.read(PATH), bot: { baseUrl: ORIGIN } });
   });
@@ -299,6 +301,23 @@ describe("a run that goes wrong", () => {
     const seen = await drive(6);
     expect(seen[seen.length - 1]).toMatchObject({ status: "running", stage: "starting" });
     expect(bot.checkBot).not.toHaveBeenCalled();
+  });
+
+  it("waits for WhatsApp controls even after capabilities are serving", async () => {
+    const { startProvisioning, readProvisionState } = await provisioner();
+    bot.checkBotAccountControls.mockRejectedValue(new Error("Gateway is still starting"));
+    await startProvisioning(WORKSPACE);
+    expect((await drive(6)).pop()).toMatchObject({ status: "running", stage: "starting" });
+    expect(bot.checkBot).toHaveBeenCalledWith(ORIGIN, WORKSPACE);
+    expect(bot.checkBotAccountControls).toHaveBeenCalledWith(ORIGIN, WORKSPACE);
+    expect(seeded).not.toHaveBeenCalled();
+    expect(bot.connectBot).not.toHaveBeenCalled();
+    expect(fake.read(PATH)?.bot).toBeNull();
+
+    bot.checkBotAccountControls.mockResolvedValue(undefined);
+    expect(await readProvisionState(WORKSPACE)).toMatchObject({ status: "running", stage: "seeding" });
+    expect((await drive()).pop()).toMatchObject({ status: "ready" });
+    expect(bot.connectBot).toHaveBeenCalledTimes(1);
   });
 
   it("treats a status it does not know as still working, never as success", async () => {

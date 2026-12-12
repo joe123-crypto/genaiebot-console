@@ -1,6 +1,13 @@
 import { MessageCircle } from "lucide-react";
 import { channelOf, type GroupChannel } from "@/src/domains/group-id";
 
+export function WhatsAppMark({ size = 14 }: { size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18a8 8 0 0 1-4.1-1.1l-.5-.3-2.7.7.7-2.6-.3-.5A8 8 0 1 1 12 20Z" />
+    <path fill="currentColor" d="M8.2 6.8c-.4 0-1.2.7-1.2 1.8 0 2 3.2 6.2 6.8 7.2 1 .3 2.2-.4 2.5-1.1.2-.4.2-.8.1-.9l-2.2-1.1c-.3-.1-.5 0-.7.3l-.7.8c-.2.2-.4.1-.7 0a8.2 8.2 0 0 1-3.4-3c-.2-.3-.2-.5 0-.7l.6-.7c.2-.2.2-.5.1-.7l-.9-2c-.1-.2-.2-.3-.5-.3Z" />
+  </svg>;
+}
+
 /** Facebook's "f", drawn here: lucide no longer ships brand icons. */
 export function FacebookMark({ size = 14 }: { size?: number }) {
   return (

@@ -2153,6 +2153,14 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .onboarding-main { width: 100%; display: flex; flex-direction: column; gap: 16px; }
 .onboarding-main.is-narrow { max-width: 560px; }
 .onboarding-main.is-wide { max-width: 1040px; }
+.onboarding-channel-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 24px 0 16px; }
+.onboarding-channel-option { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 20px 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.onboarding-channel-option[aria-pressed="true"] { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary); }
+.onboarding-channel-option:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.onboarding-channel-option.channel-facebook svg { color: #1877f2; }
+.onboarding-channel-option.channel-telegram svg { color: #229ed9; }
+.onboarding-channel-option.channel-whatsapp svg { color: #128c7e; }
+.onboarding-main.is-narrow > .card.onboarding-channel-connect { text-align: left; }
 .onboarding-main > .card { min-width: 0; box-shadow: var(--shadow-pop); }
 /* One card, one thing to do: its title, words and button read down the middle. */
 .onboarding-main.is-narrow > .card { padding: 28px; text-align: center; }

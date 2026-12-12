@@ -6,6 +6,8 @@ import { FULL_ACCESS, READ_ACCESS } from "@/src/domains/workspace-access";
 
 vi.mock("next/navigation", () => ({ redirect: (path: string) => { throw new Error(`REDIRECT ${path}`); } }));
 vi.mock("@/src/lib/account-client", () => ({ connectedAccounts: vi.fn() }));
+vi.mock("@/src/lib/facebook-client", async (original) => ({ ...await original<typeof import("@/src/lib/facebook-client")>(), facebookRequest: vi.fn(async () => ({ lines: [] })) }));
+vi.mock("@/src/lib/telegram-client", async (original) => ({ ...await original<typeof import("@/src/lib/telegram-client")>(), telegramRequest: vi.fn(async () => ({ lines: [] })) }));
 
 const member = { uid: "test-operator", name: "New member", email: "member@example.com", role: "member" as const,
   access: FULL_ACCESS, joinedAt: null };
@@ -22,10 +24,10 @@ beforeEach(() => {
 
 describe("invited member onboarding", () => {
   it("starts with linking their own account, even when a teammate is connected", async () => {
-    await expect(requireOnboarding()).rejects.toThrow("REDIRECT /onboarding/whatsapp");
+    await expect(requireOnboarding()).rejects.toThrow("REDIRECT /onboarding/channels");
     await expect(requireOnboarding("whatsapp")).resolves.toMatchObject({ facts: { connectedLines: 0 }, steps: ["whatsapp", "campaign"] });
-    await expect(requireOnboarding("bot")).rejects.toThrow("REDIRECT /onboarding/whatsapp");
-    await expect(requireOnboarding("campaign")).rejects.toThrow("REDIRECT /onboarding/whatsapp");
+    await expect(requireOnboarding("bot")).rejects.toThrow("REDIRECT /onboarding/channels");
+    await expect(requireOnboarding("campaign")).rejects.toThrow("REDIRECT /onboarding/channels");
   });
 
   it("resumes at campaign creation once their own account is connected", async () => {
@@ -37,7 +39,7 @@ describe("invited member onboarding", () => {
   it("never creates a bot for an invited admin", async () => {
     workspace.members = [{ ...member, role: "admin" }];
     workspace.bot = null;
-    await expect(requireOnboarding("bot")).rejects.toThrow("REDIRECT /onboarding/whatsapp");
+    await expect(requireOnboarding("bot")).rejects.toThrow("REDIRECT /onboarding/channels");
     await expect(requireOnboarding("whatsapp")).resolves.toMatchObject({ facts: { hasBot: false } });
     expect(connectedAccounts).not.toHaveBeenCalled();
   });

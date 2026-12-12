@@ -48,10 +48,11 @@ export function connectRefusal(draft: TelegramConnectDraft, lines: { line: strin
  * has one. The fields are plain inputs with autocomplete off; nothing is
  * remembered between openings, and the password goes to the bot and no further.
  */
-export function ConnectTelegramFields({ draft, onChange, disabled, onResend, onMethod }: {
+export function ConnectTelegramFields({ draft, onChange, disabled, onResend, onMethod, hideName = false }: {
   draft: TelegramConnectDraft;
   onChange: (next: TelegramConnectDraft) => void;
   disabled: boolean;
+  hideName?: boolean;
   /** Asks Telegram to send the code the next way; shown when there is one. */
   onResend?: () => void;
   onMethod?: (method: 'name' | 'phone') => void;
@@ -105,13 +106,13 @@ export function ConnectTelegramFields({ draft, onChange, disabled, onResend, onM
     <div className="telegram-connect">
       <p className="card-note">Your bot signs in to Telegram as this account and posts your campaigns into the groups it is in,
         and into channels it runs. Telegram tells the account&apos;s other devices about the new sign-in.</p>
-      <div className="form-field">
+      {!hideName ? <div className="form-field">
         <label htmlFor={`${id}-name`}>Account name</label>
         <input id={`${id}-name`} className="modal-input" value={draft.name} disabled={disabled || draft.fixedName} maxLength={40}
           autoComplete="off" spellCheck={false} placeholder="shop1"
           onChange={(event) => set({ name: event.target.value.toLowerCase() })} />
         <span className="form-field-hint">Only you see this. Lowercase letters, digits, - and _.</span>
-      </div>
+      </div> : null}
       {draft.step === 'phone' ? <div className="form-field">
         <label htmlFor={`${id}-phone`}>Phone number</label>
         <input id={`${id}-phone`} className="modal-input" type="tel" value={draft.phone} disabled={disabled}

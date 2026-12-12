@@ -371,11 +371,18 @@ export async function loadWorkspace(operator: Operator, { fresh = false } = {}):
 /** After a change to someone's membership, so this instance reads it at once. */
 export function forgetCachedWorkspace(uid: string): void { cached.delete(uid); }
 
-/** Request-scoped, like getOperator. Null when nobody is signed in. */
+/**
+ * Request-scoped, like getOperator. Null when nobody is signed in.
+ * Read the registry fresh on each request: leaving or being removed on another
+ * instance cannot evict this process's cache. Routing and provisioning must
+ * agree on the current workspace or a cached bot can advance onboarding into
+ * a step that the new workspace sends straight back. React cache still shares
+ * this read with every consumer in the same request.
+ */
 export const getWorkspace = cache(async (): Promise<Workspace | null> => {
   const operator = await getOperator();
   if (!operator) return null;
-  const workspace = await loadWorkspace(operator);
+  const workspace = await loadWorkspace(operator, { fresh: true });
   await noteActivity(workspace);
   return workspace;
 });
