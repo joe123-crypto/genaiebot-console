@@ -6,6 +6,11 @@ export function slotLabel(campaign: Pick<Campaign, "hour" | "minute">) {
   return `${String(campaign.hour).padStart(2, "0")}:${String(campaign.minute).padStart(2, "0")}`;
 }
 
+/** targetCount remains WhatsApp-only on the bot; campaign summaries span all channels. */
+export function campaignTargetCount(campaign: Pick<Campaign, "targetCount" | "facebookCount" | "telegramCount">) {
+  return campaign.targetCount + (campaign.facebookCount ?? 0) + (campaign.telegramCount ?? 0);
+}
+
 export function groupLabel(group: Pick<Group, "name" | "jid">) {
   return group.name ?? "Unnamed group";
 }

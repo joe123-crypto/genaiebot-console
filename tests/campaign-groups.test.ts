@@ -499,3 +499,69 @@ describe("a campaign group whose WhatsApp line is not posting", () => {
     expect(screen.queryByText(/on a line that is not posting/)).toBeNull();
   });
 });
+
+describe("campaign assignments across channels", () => {
+  const facebook: CampaignGroupRow = { ...live[0], jid: "market@facebook", name: "Facebook Market", account: "fb-shop",
+    sendsToday: false, allowedToday: [], weekly: ["fri"], capRemaining: null };
+  const telegram: CampaignGroupRow = { ...facebook, jid: "-100123@telegram", name: "Telegram Market", account: "tg-shop" };
+  const channelKnown: KnownCampaignGroup[] = [facebook, telegram].map(group => ({ ...group, status: "active" }));
+
+  it("lists mixed channels with their badges and avoids WhatsApp cap labels for side channels", () => {
+    mount({ liveGroups: [live[0], facebook, telegram], knownGroups: [...known, ...channelKnown] });
+    expect(within(row(facebook.name!)).getByText("Facebook")).toBeTruthy();
+    expect(within(row(telegram.name!)).getByText("Telegram")).toBeTruthy();
+    for (const group of [facebook, telegram]) {
+      const scope = within(row(group.name!));
+      expect(scope.getByText("Not posting today")).toBeTruthy();
+      expect(scope.queryByText(/At cap|Group full/)).toBeNull();
+      expect(scope.getByText(group.account)).toBeTruthy();
+      expect(scope.getByText("fri")).toBeTruthy();
+    }
+    expect(within(row("Market One")).getByText("Posts")).toBeTruthy();
+    expect(screen.getByText(/3 groups in draft · 3 participating/)).toBeTruthy();
+  });
+
+  it.each([facebook, telegram])("preserves $jid through pause, remove, resume and Apply", async (group) => {
+    apply.mockResolvedValue({ ok: true, done: [group.jid] });
+    const view = render(createElement(CampaignGroups, { ...props, liveGroups: [group], knownGroups: channelKnown,
+      gate: { allowed: true } }));
+    click(`Pause ${group.name} in this campaign`);
+    expect(stored().paused).toEqual([group.jid]);
+    click(`Resume ${group.name} in this campaign`);
+    expect(stored()).toBeNull();
+    remove(group.name!);
+    expect(stored().removed).toEqual([group.jid]);
+    click("Reset draft");
+    view.rerender(createElement(CampaignGroups, { ...props, liveGroups: [{ ...group, paused: true }],
+      knownGroups: channelKnown, gate: { allowed: true } }));
+    expect(within(row(group.name!)).getByText("Paused")).toBeTruthy();
+    click(`Resume ${group.name} in this campaign`);
+    expect(stored().resumed).toEqual([group.jid]);
+    click("Apply 1 change");
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Apply changes" }));
+    });
+    expect(apply).toHaveBeenCalledWith(props.slug, { version: 1, added: [], removed: [], paused: [], resumed: [group.jid] });
+    expect(stored()).toBeNull();
+  });
+
+  it("adds Facebook and Telegram assignments with their full IDs", () => {
+    mount({ knownGroups: [...known, ...channelKnown] });
+    const dialog = picker();
+    select(dialog, facebook.name!); select(dialog, telegram.name!); click("Add selected");
+    expect(stored().added).toEqual([facebook.jid, telegram.jid]);
+    expect(within(row(facebook.name!)).getByText("Draft addition")).toBeTruthy();
+    expect(within(row(telegram.name!)).getByText("Draft addition")).toBeTruthy();
+  });
+
+  it("does not use a WhatsApp account's state for another channel", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => Response.json(path === "/api/account-membership"
+      ? { lines: [{ id: "ads", groupCount: 1 }] }
+      : { observedAt: "now", accounts: [{ id: "ads", enabled: false, linked: true, running: false, connected: false }] })));
+    mount({ liveGroups: [live[1], { ...facebook, account: "ads", sendsToday: true }], knownGroups: [...known, ...channelKnown] });
+    await waitFor(() => expect(within(row("Market Two")).getByText(/Not posting · line paused/)).toBeTruthy());
+    expect(within(row(facebook.name!)).getByText("Posts")).toBeTruthy();
+    expect(within(row(facebook.name!)).queryByText("Paused")).toBeNull();
+    expect(screen.getByText(/1 on a line that is not posting/)).toBeTruthy();
+  });
+});

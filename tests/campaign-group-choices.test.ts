@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { loadCampaignGroupChoices } from "@/app/campaigns/_components/group-choices";
 afterEach(() => vi.unstubAllGlobals());
 it("looks up draft additions in batches of ten using read-only live requests", async () => {
-  const ids = Array.from({ length: 12 }, (_, i) => `${i + 1}@g.us`);
+  const ids = [...Array.from({ length: 10 }, (_, i) => `${i + 1}@g.us`), "market@facebook", "-100123@telegram"];
   const fetch = vi.fn(async (url: string) => {
     const jids = new URL(url, "http://localhost").searchParams.get("ids")!.split(",");
     expect(jids.length).toBeLessThanOrEqual(10);

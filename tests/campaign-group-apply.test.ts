@@ -194,6 +194,25 @@ describe("applyCampaignGroupsAction", () => {
     expect(updateGroup).not.toHaveBeenCalled();
   });
 
+  it("keeps channel IDs intact when adding, removing, pausing and resuming assignments", async () => {
+    const { applyCampaignGroupsAction } = await loadActions();
+    const ids = ["new@facebook", "old@facebook", "-100123@telegram", "-100456@telegram"];
+    getGroups.mockResolvedValue({ groups: [
+      group(ids[0]), group(ids[1], { promos: [SLUG] }), group(ids[2], { promos: [SLUG] }),
+      group(ids[3], { promos: [SLUG], pausedPromos: [SLUG] }),
+    ] });
+    updateGroupBatch.mockResolvedValue({ done: ids, changed: ids.length });
+    expect(await applyCampaignGroupsAction(SLUG, draft({ added: [ids[0]], removed: [ids[1]], paused: [ids[2]], resumed: [ids[3]] })))
+      .toEqual({ ok: true, done: ids });
+    expect(getGroups).toHaveBeenCalledWith(undefined, { fresh: true, jids: ids });
+    expect(updateGroupBatch).toHaveBeenCalledExactlyOnceWith([
+      { id: ids[0], fields: { promos: [SLUG] }, expected: { promos: [] } },
+      { id: ids[1], fields: { promos: [] }, expected: { promos: [SLUG] } },
+      { id: ids[2], fields: { paused_promos: [SLUG] }, expected: { paused_promos: [] } },
+      { id: ids[3], fields: { paused_promos: [] }, expected: { paused_promos: [SLUG] } },
+    ], { by: TEST_ACTOR });
+  });
+
   it("does not fall back to individual writes after an uncertain batch outcome", async () => {
     const { applyCampaignGroupsAction, refused } = await loadActions();
     getGroups.mockResolvedValue({ groups: GROUPS });
