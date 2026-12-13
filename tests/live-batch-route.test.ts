@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/live/batch/route";
 import { apiOperator } from "@/src/lib/auth";
-import { loadWorkspace, targetForWorkspace } from "@/src/lib/workspace";
+import { loadWorkspace, targetForWorkspace, NoBotError } from "@/src/lib/workspace";
 import type { Workspace } from "@/src/lib/workspace";
 vi.mock("@/src/lib/workspace", async original => ({ ...await original<object>(),
   loadWorkspace: vi.fn(), targetForWorkspace: vi.fn((workspace: Workspace) => ({
@@ -31,6 +31,14 @@ it("does not reuse old access after membership is removed", async () => {
   vi.mocked(loadWorkspace).mockRejectedValueOnce(new Error("removed"));
   expect((await POST(request([{ id: "a", view: "groups", query: "" }]))).status).toBe(503);
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+it("preserves the empty-workspace response without making a bot request", async () => {
+  vi.mocked(targetForWorkspace).mockImplementationOnce(() => { throw new NoBotError(); });
+  const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
+  const response = await POST(request([{ id: "a", view: "groups", query: "" }]));
+  expect(response.status).toBe(409);
+  expect((await response.json()).error).toBe("No bot is connected to your workspace yet.");
+  expect(fetch).not.toHaveBeenCalled();
 });
 it("keeps concurrent workspaces separate", async () => {
   vi.mocked(loadWorkspace).mockResolvedValueOnce(alice).mockResolvedValueOnce({ ...alice, id: "wk-bobbb1", bot: { baseUrl: "https://bob.example" } });

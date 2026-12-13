@@ -46,13 +46,15 @@ export async function POST(request: Request) {
         return { id: q.id, status: 200, data: await work };
       } catch (error) {
         const upstream = error instanceof BotUnavailableError ? error.status : error instanceof AccountApiError ? error.status : 503;
-        const status = upstream === 401 || upstream === 403 ? 502 : upstream ?? 503;
+        const status = upstream === 401 || upstream === 403 ? 502 : upstream === 404 ? 503 : upstream ?? 503;
         return { id: q.id, status, error: error instanceof BotUnavailableError ? error.detail :
           error instanceof AccountApiError ? error.message : "Live updates are unavailable." };
       }
     }));
     return json({ results });
   } catch (error) {
-    return json({ error: error instanceof BotUnavailableError ? error.detail : "Workspace access is unavailable." }, 503);
+    const upstream = error instanceof BotUnavailableError ? error.status : 503;
+    const status = upstream === 401 || upstream === 403 ? 502 : upstream === 404 ? 503 : upstream ?? 503;
+    return json({ error: error instanceof BotUnavailableError ? error.detail : "Workspace access is unavailable." }, status);
   }
 }
