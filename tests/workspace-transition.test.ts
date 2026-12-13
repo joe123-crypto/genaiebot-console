@@ -98,14 +98,19 @@ describe("workspace transitions with an old workspace still cached", () => {
     expect(fake.read(userPath)).toMatchObject({ workspaceId: home!.id, joined: null, previousWorkspaceId: null });
   });
 
-  it("preserves a restored home's skipped setup instead of reopening onboarding", async () => {
+  it.each(["done", "skipped"] as const)("restores a home with %s setup using its current completion policy", async (status) => {
     expect((await getWorkspace())!.id).toBe(SHARED);
-    fake.put(`workspaces/${HOME}`, { ...fake.read(`workspaces/${HOME}`), onboarding: { status: "skipped" } });
+    fake.put(`workspaces/${HOME}`, { ...fake.read(`workspaces/${HOME}`), onboarding: { status } });
     removeFromShared();
     fake.put(userPath, { workspaceId: HOME, joined: null, previousWorkspaceId: null });
 
-    await expect(requireWorkspace()).resolves.toMatchObject({ id: HOME, onboarding: "skipped" });
-    await expect(requireOnboarding("bot")).rejects.toThrow("REDIRECT /");
-    expect(await (await provision()).json()).toEqual({ status: "idle" });
+    if (status === "done") {
+      await expect(requireWorkspace()).resolves.toMatchObject({ id: HOME, onboarding: "done" });
+      await expect(requireOnboarding("bot")).rejects.toThrow("REDIRECT /");
+      expect(await (await provision()).json()).toEqual({ status: "idle" });
+    } else {
+      await expectBotStep(HOME);
+      expect((await getWorkspace())!.onboarding).toBe("pending");
+    }
   });
 });

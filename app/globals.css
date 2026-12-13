@@ -2172,17 +2172,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 /* The caption step brings its own header; the sky is already behind it. */
 .onboarding-main .page-head::before { display: none; }
 
-.onboarding-skip {
-  display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 4px;
-  margin-top: 32px; color: var(--text-muted); font-size: 13px; text-align: center;
-}
-.onboarding-skip-button {
-  padding: 0; border: 0; background: none; font: inherit; font-weight: 600;
-  color: var(--primary-ink); cursor: pointer; text-decoration: underline; text-underline-offset: 3px;
-}
-.onboarding-skip-button:hover { color: var(--text); }
-.onboarding-skip-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 2px; }
-
 @media (max-width: 600px) {
   .onboarding-top { padding: 14px 16px; }
   .onboarding-body { padding: 8px 16px 32px; }

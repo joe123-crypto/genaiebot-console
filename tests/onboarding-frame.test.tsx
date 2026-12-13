@@ -3,8 +3,6 @@ import { createElement } from 'react';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const { skip } = vi.hoisted(() => ({ skip: vi.fn() }));
-vi.mock('@/app/onboarding/actions', () => ({ skipOnboardingAction: skip }));
 vi.mock('next/image', () => ({ default: (props: Record<string, unknown>) => createElement('img', { alt: props.alt, src: props.src }) }));
 
 import { OnboardingLayout } from '@/app/onboarding/_components/onboarding-frame';
@@ -57,11 +55,11 @@ describe('OnboardingLayout', () => {
     expect(frame('bot').container.querySelector('.onboarding-main.is-narrow')).not.toBeNull();
   });
 
-  it('keeps a way out and a way to sign out', () => {
-    const { container } = frame('bot');
-    const skipButton = screen.getByRole('button', { name: 'Skip setup' });
-    expect(skipButton.getAttribute('type')).toBe('submit');
-    expect(skipButton.closest('form')).not.toBeNull();
+  it.each(['bot', 'whatsapp', 'campaign'] as const)('requires the %s step while keeping sign-out available', (step) => {
+    const { container } = frame(step);
+    expect(screen.queryByRole('button', { name: 'Skip setup' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More about Skipping setup' })).toBeNull();
+    expect(screen.queryByText('You can finish setup later from the console.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
     expect(container.querySelector('.onboarding-sign-out')).not.toBeNull();
     expect(screen.getByText(/Signed in as Ada Lovelace, ada@example.com/)).toBeTruthy();

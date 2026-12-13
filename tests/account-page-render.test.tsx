@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   workspace: {
     id: "wk-alice1", name: "Alice's workspace", ownerUid: "test-operator",
     bot: { baseUrl: "https://alice-bot.example" } as { baseUrl: string } | null,
-    onboarding: "done" as "done" | "skipped",
+    onboarding: "done" as const,
     createdAt: "2026-11-04T08:30:00.000Z" as string | null,
   },
   signUpDate: vi.fn(async () => null as string | null),

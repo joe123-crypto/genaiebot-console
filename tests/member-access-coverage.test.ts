@@ -38,8 +38,6 @@ const apis = import.meta.glob("../app/api/**/route.ts");
 /** Exports that change nothing in the workspace: reads, and this browser's own cookies. */
 const NOT_WRITES = new Set([
   "checkCustomerBotAction", "captionLinkAccountsAction", "setDisplayTimezoneAction", "setThemeAction",
-  // Ends the wizard, which a member is never shown and cannot end (finishOnboarding checks).
-  "skipOnboardingAction",
   // Joining is the joiner's own choice, made with an invite rather than an area's access.
   "acceptInviteAction",
   // Anyone but the owner may leave.

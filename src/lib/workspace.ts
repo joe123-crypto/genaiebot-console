@@ -58,14 +58,10 @@ import { SEEN_EVERY_MS, botRemovedAt, shouldNoteActivity } from "@/src/domains/a
  */
 
 /**
- * Whether the first-run wizard (`/onboarding`) is still in the way. `pending`
- * sends every console page there. `skipped` and `done` end it, and nothing a
- * user does sets it back -- except that a workspace whose bot is taken back for
- * never finishing setup (`src/lib/abandoned-bots`) is `pending` again, skipped
- * or not, so its owner starts over at the bot step.
+ * A workspace must finish the first-run wizard before opening the console.
+ * Historical skips are read as pending so setup resumes where it left off.
  */
-export type OnboardingStatus = "pending" | "skipped" | "done";
-const ONBOARDING_STATUSES: readonly OnboardingStatus[] = ["pending", "skipped", "done"];
+export type OnboardingStatus = "pending" | "done";
 
 export type Workspace = {
   id: string;
@@ -226,12 +222,14 @@ export async function readWorkspace(id: string): Promise<Workspace | null> {
 
 /**
  * A workspace made before onboarding existed has no status. One that already
- * has a bot was set up the old way and is left alone; one without is where a
+ * has a bot was set up the old way and is left alone; a stored skip always
+ * resumes setup, even with a bot. One without a status or a bot is where a
  * new user would be, so it gets the wizard rather than an empty console.
  */
 export function onboardingOf(value: unknown, hasBotAlready: boolean): OnboardingStatus {
   const status = value && typeof value === "object" ? (value as { status?: unknown }).status : undefined;
-  if (ONBOARDING_STATUSES.includes(status as OnboardingStatus)) return status as OnboardingStatus;
+  if (status === "skipped" || status === "pending") return "pending";
+  if (status === "done") return "done";
   return hasBotAlready ? "done" : "pending";
 }
 
@@ -434,9 +432,7 @@ export function hasBot(workspace: Pick<Workspace, "bot">): boolean {
 
 /**
  * For the console's own pages: a workspace still in onboarding goes to the
- * wizard. Anything after that -- skipped or done, with or without a bot -- is
- * the page's to render, which is how a user who skipped sets things up from
- * each page in its usual place.
+ * wizard. Only completed setup allows access to console pages.
  *
  * Invitees have their own setup status. Ending it never ends the owner's
  * wizard, and an owner who has finished does not skip an invitee's setup.
@@ -467,9 +463,9 @@ export async function requireBot(): Promise<Workspace> {
 
 /**
  * Record how onboarding ended for the signed-in user's own workspace. Only
- * ever forward: `pending` is never written back once it has ended.
+ * ever forward: completing setup also replaces a historical skipped status.
  */
-export async function finishOnboarding(status: Exclude<OnboardingStatus, "pending">): Promise<void> {
+export async function finishOnboarding(): Promise<void> {
   const operator = await getOperator();
   const workspace = operator ? await loadWorkspace(operator, { fresh: true }) : null;
   if (!operator || !workspace) throw new WorkspaceUnavailableError("Sign in to continue.");
@@ -483,7 +479,7 @@ export async function finishOnboarding(status: Exclude<OnboardingStatus, "pendin
       const joined = user.get("joined") as { onboarding?: unknown } | undefined;
       if (joinedWorkspaceOf(user) !== workspace.id) throw new WorkspaceUnavailableError("Your workspace changed. Reload and try again.");
       if (onboardingOf(joined?.onboarding, false) !== "pending") return;
-      transaction.update(ref, { "joined.onboarding": { status, at: FieldValue.serverTimestamp() } });
+      transaction.update(ref, { "joined.onboarding": { status: "done", at: FieldValue.serverTimestamp() } });
     });
     cached.delete(operator.uid);
     return;
@@ -491,8 +487,8 @@ export async function finishOnboarding(status: Exclude<OnboardingStatus, "pendin
   if (workspace.onboarding !== "pending" || !runsWorkspace(workspace, operator.uid)) return;
   // A finished wizard is what keeps a console-built bot (`src/domains/abandoned-bot`).
   await firestoreAdmin().collection("workspaces").doc(workspace.id)
-    .update({ onboarding: { status, at: FieldValue.serverTimestamp() },
-              ...(status === "done" ? { activatedAt: new Date().toISOString() } : {}) });
+    .update({ onboarding: { status: "done", at: FieldValue.serverTimestamp() },
+              activatedAt: new Date().toISOString() });
   cached.delete(operator.uid);
 }
 

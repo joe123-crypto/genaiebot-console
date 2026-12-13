@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ create: vi.fn(), finish: vi.fn(), operator: vi.fn() }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), finish: vi.fn() }));
 vi.mock("@/app/campaigns/new/actions", () => ({ createCampaignAction: mocks.create }));
 vi.mock("@/src/lib/workspace", () => ({ finishOnboarding: mocks.finish }));
-vi.mock("@/src/lib/auth", () => ({ requireOperator: mocks.operator }));
-vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 
 import { createOnboardingCampaignAction } from "@/app/onboarding/actions";
 
@@ -20,7 +18,7 @@ describe("createOnboardingCampaignAction", () => {
     mocks.create.mockResolvedValue(saved);
     await expect(createOnboardingCampaignAction(input)).resolves.toEqual(saved);
     expect(mocks.create).toHaveBeenCalledWith(input);
-    expect(mocks.finish).toHaveBeenCalledWith("done");
+    expect(mocks.finish).toHaveBeenCalledWith();
     expect(mocks.create.mock.invocationCallOrder[0]).toBeLessThan(mocks.finish.mock.invocationCallOrder[0]);
   });
 

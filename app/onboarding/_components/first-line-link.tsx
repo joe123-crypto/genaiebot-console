@@ -249,7 +249,7 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
             <div className="heading-with-info"><h2 className="card-title">Link your WhatsApp number</h2><InfoPopover label="Linking WhatsApp">Scan the QR code with the phone that holds the number, just as you would link any other WhatsApp device.</InfoPopover></div>
             {session?.state === 'expired' ? <p className="card-note" role="status">That code expired before it was scanned.</p> : null}
             {session?.state === 'failed' ? <p className="card-note" role="status">Linking did not finish. Try a new code.</p> : null}
-            {!writesEnabled ? <p className="card-note">This console cannot link WhatsApp numbers. Skip setup for now.</p> : null}
+            {!writesEnabled ? <p className="card-note">This console cannot link WhatsApp numbers right now. Try again when linking is available.</p> : null}
             {blocked ? <p className="card-note">{blocked}</p> : null}
             {connecting ? (
               <p className="card-note" role="status">Your number is linked and connecting. We’ll continue automatically once it connects.</p>

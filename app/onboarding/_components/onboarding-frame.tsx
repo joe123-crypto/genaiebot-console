@@ -9,7 +9,6 @@ import { TimezoneProvider } from "@/app/_components/timezone-context";
 import { displayTimezone } from "@/src/lib/display-timezone";
 import type { Operator } from "@/src/lib/auth-types";
 import { ONBOARDING_STEPS, ONBOARDING_STEP_LABEL, type OnboardingStep } from "@/src/domains/onboarding";
-import { skipOnboardingAction } from "../actions";
 
 type FrameProps = {
   operator: Operator; step: OnboardingStep;
@@ -25,7 +24,7 @@ type FrameProps = {
 /**
  * Every wizard step in the same frame: a screen of its own, apart from the
  * console it leads into. The brand and a way to sign out across the top, where
- * the setup stands, the step centered beneath it, and a way out at the foot.
+ * the setup stands, and the step centered beneath it.
  */
 export async function OnboardingFrame(props: FrameProps) {
   const zone = await displayTimezone();
@@ -86,11 +85,6 @@ export function OnboardingLayout({ operator, step, steps = ONBOARDING_STEPS, tit
         ) : null}
 
         <div className={`onboarding-main is-${width}`}>{children}</div>
-
-        <form action={skipOnboardingAction} className="onboarding-skip">
-          <button type="submit" className="onboarding-skip-button">Skip setup</button>
-          <InfoPopover label="Skipping setup">You can finish setup later from the console.</InfoPopover>
-        </form>
       </main>
     </div>
   );

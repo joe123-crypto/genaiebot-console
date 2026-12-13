@@ -33,9 +33,8 @@ export async function onboardingFacts(workspace: Workspace, uid?: string): Promi
 }
 
 /**
- * The gate on every wizard page. Onboarding that has ended -- skipped or done
- * -- is never shown again, and a step ahead of what the workspace has goes
- * back to the one that is next.
+ * The gate on every wizard page. Completed onboarding is never shown again,
+ * and a step ahead of what the workspace has goes back to the one that is next.
  */
 export async function requireOnboarding(step?: OnboardingStep): Promise<{
   operator: Operator; workspace: Workspace; facts: OnboardingFacts; steps: readonly OnboardingStep[];
@@ -50,15 +49,15 @@ export async function requireOnboarding(step?: OnboardingStep): Promise<{
   const steps = invited ? ONBOARDING_STEPS.filter((each) => each !== "bot" &&
     can(member, each === "whatsapp" ? "lines" : "campaigns")) : ONBOARDING_STEPS;
   // Read-only invitations keep their access levels and have no writes to do.
-  if (!steps.length) { await finishOnboarding("done"); redirect("/"); }
+  if (!steps.length) { await finishOnboarding(); redirect("/"); }
   // The bot step needs nothing from the bot, so it makes no call.
   const facts = step === "bot" && !invited ? { hasBot: hasBot(workspace), connectedLines: null }
     : await onboardingFacts(workspace, operator.uid);
-  if (invited && !facts.hasBot && !steps.includes("whatsapp")) { await finishOnboarding("done"); redirect("/"); }
+  if (invited && !facts.hasBot && !steps.includes("whatsapp")) { await finishOnboarding(); redirect("/"); }
   const next = invited ? (facts.connectedLines ? "campaign" : steps[0]) : onboardingStep(facts);
   // The line is this member's last permitted step; do not offer a campaign
   // they cannot create. Completion only changes their personal setup status.
-  if (invited && !steps.includes(next)) { await finishOnboarding("done"); redirect("/"); }
+  if (invited && !steps.includes(next)) { await finishOnboarding(); redirect("/"); }
   if (!step || (invited && !steps.includes(step))) redirect(onboardingPath(next));
   if ((!invited && !stepOpen(step, facts)) ||
       (invited && step === "campaign" && steps.includes("whatsapp") && facts.connectedLines === 0)) {

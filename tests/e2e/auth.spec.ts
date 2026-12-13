@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { safeReturnTo } from "../../src/lib/auth-types";
+import { seedWorkspace } from "./helpers/workspace";
 
 // Session checks keep navigation visible across reloads; responsive layouts
 // and keyboard help are covered separately by login-landing.spec.ts.
@@ -15,7 +15,8 @@ function emulatorAdmin() {
 }
 
 async function signIn(page: Page, email = `console-${Date.now()}@example.com`, { console = true } = {}) {
-  const returnTo = safeReturnTo(new URL(page.url()).searchParams.get("returnTo"));
+  // Session tests start with completed setup; mandatory setup is tested below.
+  if (console) await seedWorkspace(email);
   const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue with Google", exact: true }).click();
   const popup = await popupPromise;
@@ -35,13 +36,6 @@ async function signIn(page: Page, email = `console-${Date.now()}@example.com`, {
   await page.waitForLoadState("load");
   // An invite link lands outside the console frame: there is no sidebar to find.
   if (!console) return email;
-  // Fresh accounts now enter onboarding before the console. These session
-  // tests exercise the console after deliberately skipping that setup.
-  if (new URL(page.url()).pathname.startsWith("/onboarding")) {
-    await page.getByRole("button", { name: "Skip setup", exact: true }).click();
-    await expect(page).not.toHaveURL(/\/onboarding/);
-    await page.goto(returnTo);
-  }
   await expect(page.getByRole("complementary")).toBeVisible();
   const menu = page.getByRole("button", { name: "Menu", exact: true });
   if (await menu.isVisible()) await menu.click();
@@ -160,12 +154,10 @@ test("an invite link brings a second person in, and removing them sends them hom
   const app = getApps().find(each => each.name === "genaie-auth-tests") ?? initializeApp({ projectId: "demo-genaie-console" }, "genaie-auth-tests");
   const db = getFirestore(app);
   const owner = await (await browser.newContext(sessionContext)).newPage();
-  const ownerEmail = await (async () => { await owner.goto("/members"); return signIn(owner, `owner-${Date.now()}@example.com`); })();
-  // The owner's new workspace is still in its wizard; end it, as skipping would.
+  await owner.goto("/members");
+  const ownerEmail = await signIn(owner, `owner-${Date.now()}@example.com`);
   const ownerUid = (await emulatorAdmin().getUserByEmail(ownerEmail)).uid;
   const workspaceId = (await db.collection("consoleUsers").doc(ownerUid).get()).get("workspaceId");
-  await db.collection("workspaces").doc(workspaceId).update({ onboarding: { status: "skipped" } });
-  await owner.goto("/members");
   await expect(owner.getByText("People (1 of 5)")).toBeVisible();
   await owner.getByLabel("Preset").first().selectOption("viewer");
   await owner.getByRole("button", { name: /Create invite link/ }).click();
@@ -201,3 +193,21 @@ test("an invite link brings a second person in, and removing them sends them hom
   const guestUid = (await emulatorAdmin().getUserByEmail(guestEmail)).uid;
   expect((await db.collection("consoleUsers").doc(guestUid).get()).get("workspaceId")).not.toBe(workspaceId);
 });
+
+for (const state of ["fresh", "skipped"] as const) {
+  test(`a ${state} account must finish setup before opening the console`, async ({ page }) => {
+    const email = `setup-${state}-${Date.now()}@example.com`;
+    if (state === "skipped") await seedWorkspace(email, "skipped");
+    await page.goto("/login");
+    await signIn(page, email, { console: false });
+    await expect(page).toHaveURL(/\/onboarding\/bot$/);
+    await expect(page.getByRole("button", { name: "Skip setup", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+    for (const path of ["/", "/settings", "/campaigns"]) {
+      await page.goto(path);
+      await expect(page).toHaveURL(/\/onboarding\/bot$/);
+    }
+    await page.reload();
+    await expect(page).toHaveURL(/\/onboarding\/bot$/);
+  });
+}
