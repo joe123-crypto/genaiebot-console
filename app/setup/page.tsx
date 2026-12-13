@@ -11,9 +11,8 @@ import { botRemovalOf } from "@/src/lib/bot-teardown";
 export const dynamic = "force-dynamic";
 
 /**
- * Where a workspace without a bot creates one, outside the wizard: a user who
- * skipped onboarding comes here from any page that needs a bot. A new user is
- * still in the wizard, which has its own bot step, so they go there instead.
+ * Where a completed workspace without a bot creates one, outside the wizard.
+ * Unfinished setup stays in the wizard, which has its own bot step.
  * This page makes no bot call at all: it has no bot to call.
  */
 export default async function SetupPage() {

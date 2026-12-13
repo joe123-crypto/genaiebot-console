@@ -71,12 +71,17 @@ import { FieldValue } from "firebase-admin/firestore";
 vi.mock("@/src/lib/firebase-admin", () => ({ firestoreAdmin: () => db }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn((to: string) => { throw new Error(`REDIRECT ${to}`); }) }));
 
-import { getOperator } from "@/src/lib/auth";
+import { getOperator, requireOperator } from "@/src/lib/auth";
+import { connectedAccounts } from "@/src/lib/account-client";
+import { requireOnboarding } from "@/src/lib/onboarding";
+vi.mock("@/src/lib/account-client", () => ({ connectedAccounts: vi.fn() }));
+vi.mock("@/src/lib/facebook-client", async (original) => ({ ...await original<typeof import("@/src/lib/facebook-client")>(), facebookRequest: vi.fn(async () => ({ lines: [] })) }));
+vi.mock("@/src/lib/telegram-client", async (original) => ({ ...await original<typeof import("@/src/lib/telegram-client")>(), telegramRequest: vi.fn(async () => ({ lines: [] })) }));
 import {
   NoBotError, WorkspaceUnavailableError, botTarget, deriveBotToken, finishOnboarding, forgetCachedWorkspaces,
   getWorkspace, holdOnboardingOpen, loadWorkspace, rehome, requireBot, requireWorkspace,
 } from "@/src/lib/workspace";
-import { READ_ACCESS, memberOf } from "@/src/domains/workspace-access";
+import { FULL_ACCESS, READ_ACCESS, memberOf } from "@/src/domains/workspace-access";
 
 const SECRET = "s".repeat(40);
 const ALICE = { uid: "uid-alice", email: "alice@example.com", name: "Alice" };
@@ -240,20 +245,38 @@ describe("onboarding", () => {
     expect((await getWorkspace())!.onboarding).toBe("pending");
   });
 
-  it("lets a workspace that skipped open every page, and sends pages that need a bot home", async () => {
-    alice({ onboarding: { status: "skipped" } });
-    await expect(requireWorkspace()).resolves.toMatchObject({ id: "wk-alice1", bot: null, onboarding: "skipped" });
-    await expect(requireBot()).rejects.toThrow(/^REDIRECT \/$/);
+  it.each([null, { baseUrl: "https://alice-bot.example" }])("requires a previously skipped workspace to finish setup (bot: %j)", async (bot) => {
+    alice({ bot, onboarding: { status: "skipped" } });
+    expect((await getWorkspace())!.onboarding).toBe("pending");
+    vi.mocked(requireOperator).mockResolvedValue(ALICE);
+    vi.mocked(connectedAccounts).mockResolvedValue([]);
+    await expect(requireOnboarding()).rejects.toThrow(`REDIRECT /onboarding/${bot ? "channels" : "bot"}`);
+    await expect(requireWorkspace()).rejects.toThrow("REDIRECT /onboarding");
+    await expect(requireBot()).rejects.toThrow("REDIRECT /onboarding");
+    // Reading a historical skip needs no migration write.
+    expect(store.get("workspaces/wk-alice1")).toMatchObject({ onboarding: { status: "skipped" } });
   });
 
-  it("ends onboarding once, for good: a finished one is never reopened", async () => {
-    alice({ onboarding: { status: "pending" } });
-    await finishOnboarding("skipped");
-    expect(store.get("workspaces/wk-alice1")).toMatchObject({ onboarding: { status: "skipped" } });
-    // Read again at once: the cache must not still say pending.
-    expect((await getWorkspace())!.onboarding).toBe("skipped");
-    await finishOnboarding("done");
-    expect(store.get("workspaces/wk-alice1")).toMatchObject({ onboarding: { status: "skipped" } });
+  it("resumes a historical skip at campaign creation when a line is already connected", async () => {
+    alice({ bot: { baseUrl: "https://alice-bot.example" }, onboarding: { status: "skipped" } });
+    vi.mocked(requireOperator).mockResolvedValue(ALICE);
+    vi.mocked(connectedAccounts).mockResolvedValue(["default"]);
+    await expect(requireOnboarding()).rejects.toThrow("REDIRECT /onboarding/campaign");
+  });
+
+  it.each(["pending", "skipped"])("completes %s setup once and immediately restores console access", async (status) => {
+    alice({ onboarding: { status } });
+    await getWorkspace();
+    await finishOnboarding();
+    expect(store.get("workspaces/wk-alice1")).toMatchObject({
+      onboarding: { status: "done" }, activatedAt: expect.any(String),
+    });
+    await expect(requireWorkspace()).resolves.toMatchObject({ onboarding: "done" });
+    const completed = store.get("workspaces/wk-alice1");
+    await finishOnboarding();
+    expect(store.get("workspaces/wk-alice1")).toEqual(completed);
+    forgetCachedWorkspaces();
+    await expect(requireWorkspace()).resolves.toMatchObject({ onboarding: "done" });
   });
 
   it("writes down an unstored pending before the bot is made, and nothing when a status is stored", async () => {
@@ -293,20 +316,33 @@ describe("members", () => {
     bobJoined(); as(BOB);
     expect((await getWorkspace())!.memberOnboarding).toBe("pending");
     await expect(requireWorkspace()).rejects.toThrow("REDIRECT /onboarding");
-    await finishOnboarding("done");
+    await finishOnboarding();
     expect((await getWorkspace())!.memberOnboarding).toBe("done");
     expect(store.get(`consoleUsers/${BOB.uid}`)).toMatchObject({ joined: { workspaceId: "wk-alice1", onboarding: { status: "done" } } });
     expect(store.get("workspaces/wk-alice1")!.onboarding).toBeUndefined();
     await expect(requireWorkspace()).resolves.toMatchObject({ memberOnboarding: "done" });
   });
 
-  it("a member's skip ends only their setup, keeping the owner's pending setup and their access", async () => {
+  it.each([false, true])("resumes an invited member's skipped setup using their own connected lines (connected: %s)", async (connected) => {
+    aliceWorkspace({ [BOB.uid]: { role: "member", access: FULL_ACCESS } });
+    store.set("workspaces/wk-alice1", { ...store.get("workspaces/wk-alice1"), lineLinkedBy: {
+      default: { uid: ALICE.uid, name: ALICE.name }, sales: { uid: BOB.uid, name: BOB.name },
+    } });
+    bobJoined({ joined: { workspaceId: "wk-alice1", onboarding: { status: "skipped" } } }); as(BOB);
+    vi.mocked(requireOperator).mockResolvedValue(BOB);
+    vi.mocked(connectedAccounts).mockResolvedValue(connected ? ["default", "sales"] : ["default"]);
+    await expect(requireOnboarding()).rejects.toThrow(`REDIRECT /onboarding/${connected ? "campaign" : "channels"}`);
+  });
+
+  it("resumes a member's historical skip and completes only their setup, keeping access and the owner's pending setup", async () => {
     aliceWorkspace({ [BOB.uid]: { role: "member", access: READ_ACCESS }, [CAROL.uid]: { role: "member", access: READ_ACCESS } });
     store.set("workspaces/wk-alice1", { ...store.get("workspaces/wk-alice1"), onboarding: { status: "pending" } });
-    bobJoined(); as(BOB);
-    await finishOnboarding("skipped");
-    await finishOnboarding("done");
-    await expect(requireWorkspace()).resolves.toMatchObject({ memberOnboarding: "skipped", onboarding: "pending" });
+    bobJoined({ joined: { workspaceId: "wk-alice1", onboarding: { status: "skipped" } } }); as(BOB);
+    expect((await getWorkspace())!.memberOnboarding).toBe("pending");
+    await expect(requireWorkspace()).rejects.toThrow("REDIRECT /onboarding");
+    await finishOnboarding();
+    await expect(requireWorkspace()).resolves.toMatchObject({ memberOnboarding: "done", onboarding: "pending" });
+    expect(store.get(`consoleUsers/${BOB.uid}`)).toMatchObject({ joined: { onboarding: { status: "done" } } });
     expect(store.get("workspaces/wk-alice1")).toMatchObject({ onboarding: { status: "pending" }, members: {
       [BOB.uid]: { role: "member", access: READ_ACCESS }, [CAROL.uid]: { role: "member", access: READ_ACCESS },
     } });

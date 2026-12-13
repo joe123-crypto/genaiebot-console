@@ -32,7 +32,7 @@ const actions = import.meta.glob(["../app/**/actions.ts", "../app/**/caption-ai-
 const apis = import.meta.glob("../app/api/**/route.ts");
 const fetchSpy = vi.fn(() => { throw new Error("reached the network"); });
 const NEW_USER: Workspace = { id: "w-newuser1", name: "New user's workspace", ownerUid: "test-operator", bot: null, onboarding: "pending" };
-const SKIPPED: Workspace = { ...NEW_USER, onboarding: "skipped" };
+const COMPLETED: Workspace = { ...NEW_USER, onboarding: "done" };
 let current: Workspace;
 
 /** The two guards as the real module runs them, over whichever workspace this test has. */
@@ -101,8 +101,8 @@ describe("a new workspace is in onboarding", () => {
     });
 });
 
-describe("a workspace that skipped onboarding, with no bot, reaches no bot", () => {
-  beforeEach(() => as(SKIPPED));
+describe("a completed workspace with no bot reaches no bot", () => {
+  beforeEach(() => as(COMPLETED));
 
   for (const [path, load] of Object.entries(pages)) {
     if (path.includes("/login/") || path.includes("/schedule/")) continue;
@@ -161,7 +161,7 @@ describe("paid and storage calls need a connected bot", () => {
 
 describe("the setup page", () => {
   it("sends a workspace that has a bot back home", async () => {
-    as({ ...SKIPPED, bot: { baseUrl: "https://bot.example" } });
+    as({ ...COMPLETED, bot: { baseUrl: "https://bot.example" } });
     const { default: SetupPage } = await import("@/app/setup/page");
     await expect(SetupPage()).rejects.toThrow(/^REDIRECT \/$/);
   });

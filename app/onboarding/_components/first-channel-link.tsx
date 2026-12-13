@@ -69,7 +69,7 @@ export function FirstChannelLink({ writesEnabled, configWrites, linkedAccountIds
     </section> : selected === 'whatsapp' ?
       <FirstLineLink writesEnabled={writesEnabled} configWrites={configWrites} linkedAccountIds={linkedAccountIds}
         autoCreateFirstLine initialAccountName={defaultName} nextHref="/onboarding" />
-      : selected && !configWrites ? <section className="card card-pad"><p>This console cannot connect accounts right now. Skip setup for now.</p></section>
+      : selected && !configWrites ? <section className="card card-pad"><p>This console cannot connect accounts right now. Try again when connections are available.</p></section>
       : selected === 'facebook' ? <FacebookAccounts writable={configWrites} onboarding={{ defaultName, onConnected: facebookConnected }} />
       : selected === 'telegram' ? <TelegramAccounts writable={configWrites} onboarding={{ defaultName, onConnected: telegramConnected }} /> : null}
   </>;

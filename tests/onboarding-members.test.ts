@@ -49,18 +49,18 @@ describe("invited member onboarding", () => {
     workspace.lines!.linkedBy.sales = { uid: member.uid, name: member.name };
     vi.mocked(connectedAccounts).mockResolvedValue(["sales"]);
     await expect(requireOnboarding()).rejects.toThrow("REDIRECT /");
-    expect(finishOnboarding).toHaveBeenCalledWith("done");
+    expect(finishOnboarding).toHaveBeenCalledWith();
   });
 
   it("keeps a read-only invite read-only and completes steps that need writes", async () => {
     workspace.members = [{ ...member, access: READ_ACCESS }];
     await expect(requireOnboarding()).rejects.toThrow("REDIRECT /");
-    expect(finishOnboarding).toHaveBeenCalledWith("done");
+    expect(finishOnboarding).toHaveBeenCalledWith();
     expect(connectedAccounts).not.toHaveBeenCalled();
   });
 
-  it.each(["done", "skipped"] as const)("does not show personal setup again after %s", async (status) => {
-    workspace.memberOnboarding = status;
+  it("does not show personal setup again after completion", async () => {
+    workspace.memberOnboarding = "done";
     workspace.onboarding = "pending";
     await expect(requireOnboarding()).rejects.toThrow("REDIRECT /");
   });

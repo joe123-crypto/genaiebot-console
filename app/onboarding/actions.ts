@@ -1,6 +1,5 @@
 "use server";
 
-import { redirect } from "next/navigation";
 import { requireOperator } from "@/src/lib/auth";
 import { botTarget, finishOnboarding, getWorkspace } from "@/src/lib/workspace";
 import { writeDenial } from "@/src/lib/workspace-guard";
@@ -48,16 +47,6 @@ export async function confirmOnboardingChannelAction(channel: "facebook" | "tele
 }
 
 /**
- * Leave the wizard for good. Nothing is made on the way out: whatever the user
- * had done stays, and the rest they set up from each page in its usual place.
- */
-export async function skipOnboardingAction(): Promise<void> {
-  await requireOperator();
-  await finishOnboarding("skipped");
-  redirect("/");
-}
-
-/**
  * The wizard's last step: the campaign, and the end of onboarding with it, in
  * one request. Ending it in a second request left a gap where anything that
  * read the workspace -- the page re-rendered by the campaign's revalidation,
@@ -67,6 +56,6 @@ export async function skipOnboardingAction(): Promise<void> {
  */
 export async function createOnboardingCampaignAction(input: NewCampaign): Promise<CreateCampaignOutcome> {
   const result = await createCampaignAction(input);
-  if (result.ok) await finishOnboarding("done");
+  if (result.ok) await finishOnboarding();
   return result;
 }
