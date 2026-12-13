@@ -1,6 +1,7 @@
 "use client";
 import { authFetch } from "@/src/lib/auth-browser";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { batchRead, batchingEnabled, LiveBatchError } from "./live-batch";
 
 export const LIVE_INTERVAL = 30_000;
 export function useLivePoll(read: (signal: AbortSignal) => Promise<void>, enabled = true, interval = LIVE_INTERVAL) {
@@ -12,7 +13,14 @@ export function useLivePoll(read: (signal: AbortSignal) => Promise<void>, enable
     let disposed = false;
     let rerun = false;
     const available = () => document.visibilityState === "visible" && navigator.onLine;
-    function schedule() { clearTimeout(timer); if (!disposed && enabled && available()) timer = setTimeout(run, interval); }
+    function schedule() {
+      clearTimeout(timer);
+      if (!disposed && enabled && available()) {
+        // Shared page reads enter the same batch even after different network latencies.
+        const delay = batchingEnabled() ? interval - Date.now() % interval : interval;
+        timer = setTimeout(run, delay);
+      }
+    }
     async function run() {
       clearTimeout(timer);
       if (disposed || !available() || active) return;
@@ -54,6 +62,13 @@ export class LiveError extends Error {
   constructor(message: string, readonly status: number) { super(message); this.name = "LiveError"; }
 }
 export async function liveFetch<T>(view: string, query: URLSearchParams, signal?: AbortSignal): Promise<T> {
+  if (batchingEnabled()) {
+    try { return await batchRead<T>(view, query, signal); }
+    catch (error) {
+      if (error instanceof LiveBatchError) throw new LiveError(error.message, error.status);
+      throw error;
+    }
+  }
   const response = await authFetch(`/api/live/${view}?${query}`, { cache: "no-store", signal });
   if (!response.ok) { const data = await response.json(); throw new LiveError(data.error || "Live updates unavailable.", response.status); }
   return response.json();

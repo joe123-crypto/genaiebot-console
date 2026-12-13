@@ -47,14 +47,27 @@ It never changes operator config, contacts the gateway, or records a cap snapsho
 The bot maintains private config display caches and outage snapshots on its volume.
 
 Schedule, Groups, Campaigns and assignment pickers use the bot's durable SQLite
-display index. One shared Firestore change stream serves all visible tabs; it
-starts on demand and stops after 90 seconds without a visible-page request.
+display index. One shared Firestore change stream serves visible tabs and the
+bot scheduler. The scheduler keeps it active; otherwise it stops after 90 seconds
+without a visible-page request, retaining durable resume positions.
 The initial bootstrap or a required reset reads the indexed collections once.
 Normal lists, searches, scrolling and polling query the index rather than Firestore.
 External changes arrive through the stream. Stale indexed data stays visible with
 its age; every save still requires successful live Firestore validation.
 Deploy the companion live-view bot support before this console version; no
 full-directory fallback is attempted when its endpoints are missing.
+
+Visible pages coalesce read views into a bounded read-only batch. Each batch
+resolves the authenticated user and fresh workspace membership once; its views
+share that verified target, with per-workspace request deduplication and private
+pairing-session filtering. Writes retain their independent fresh access checks.
+Hidden tabs suspend polling. Existing read endpoints remain compatible.
+
+The navigation shell displays bot quota estimates at 60%, 80% and 90%, links to
+Google's actual usage dashboard, and labels partial-day coverage and exclusions.
+It also shows per-channel failed/partial run results, held Facebook destinations,
+uncertain Telegram deliveries and WhatsApp authentication/decryption incidents.
+These diagnostics never trigger a broadcast or replay an uncertain delivery.
 
 Firestore quota refusals keep the group editor and its draft open, explain that
 nothing was saved, and allow a manual retry. Backend display reads wait five

@@ -421,6 +421,11 @@ export function forgetNotedActivity(): void { noted.clear(); }
 export async function botTarget(): Promise<BotTarget> {
   const workspace = await getWorkspace();
   if (!workspace) throw new BotUnavailableError("Sign in to continue.", 401);
+  return targetForWorkspace(workspace);
+}
+
+/** Only call with a workspace freshly authorized for this request. */
+export function targetForWorkspace(workspace: Workspace): BotTarget {
   if (!workspace.bot) throw new NoBotError();
   return { baseUrl: workspace.bot.baseUrl, token: deriveBotToken(workspace.id), workspaceId: workspace.id };
 }
