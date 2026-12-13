@@ -40,6 +40,9 @@ it("keeps concurrent workspaces separate", async () => {
   expect((await b.json()).results[0].data.url).toContain("bob.example");
 });
 it("withholds another member's pairing session from batched account reads", async () => {
+  vi.mocked(loadWorkspace).mockResolvedValue({ ...alice, lines: { linkedBy: {}, sessions: {
+    "private-pairing-session": { uid: "another-member", name: "Member", accountId: "default", expiresAt: Date.now() + 60_000 },
+  } } });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ observedAt: "2026-12-13T12:00:00Z", accounts: [{
     id: "default", number: null, enabled: true, linked: false, running: false, connected: false,
     repliesEnabled: false, hasError: false, startBlockedReason: null, pairingSessionId: "private-pairing-session",
