@@ -42,13 +42,10 @@ export default async function JoinPage({ params }: { params: Promise<{ token: st
   const writes = AREAS.filter((area) => invite.access[area] === "write");
   return card(<>
     <h1 id="join-title">Join {invite.workspaceName}</h1>
-    <p>{invite.inviterName} invited you as {invite.role === "admin" ? "an admin" : "a member"}. You are signed in as {operator.email}.</p>
     <dl className="join-access">
       <dt>Role</dt><dd>{roleLabel(invite.role)}</dd>
       <dt>Can change</dt><dd>{writes.length ? writes.map((area) => AREA_LABELS[area]).join(", ") : "Nothing: view only"}</dd>
     </dl>
-    <p>You will see this workspace&apos;s campaigns, groups, schedule and WhatsApp lines, and the other people in it will see
-      any WhatsApp number you link.</p>
     {home && home.owns && home.others > 0 ? <p className="banner" role="alert">Other people are in the workspace you own,
       {` ${home.name}`}. Hand it over to one of them, or remove them, before you join another.</p>
       : home ? <p className="banner banner-warning">Joining takes you out of {home.name}.
