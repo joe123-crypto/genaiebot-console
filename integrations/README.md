@@ -911,3 +911,39 @@ restart, the final line returns to the empty screen, and deleting an assigned
 contact line removes its group records and makes future adverts use each
 sending line's number. Keep the deletion flag enabled while retired markers
 exist so campaign submission retains its fresh deletion checks.
+
+## Campaign group previews across channels
+
+`genaebot-campaign-channel-preview.patch` is based on genaebot
+`67e48f5` and includes the bot fix and regression tests. Apply it to that
+revision or a descendant after checking for overlapping changes:
+
+```bash
+git apply --check /path/to/genaiebot_console/integrations/genaebot-campaign-channel-preview.patch
+git apply /path/to/genaiebot_console/integrations/genaebot-campaign-channel-preview.patch
+python3 deploy/test_console_read.py
+python3 workspace/lib/test_console_live.py
+python3 workspace/lib/test_facebook_groups.py
+python3 workspace/lib/test_telegram_groups.py
+```
+
+The live index tests require the pinned dependencies in
+`deploy/railway/requirements-console.txt`. Deploy the bot **before** the console.
+No new flags, credentials, database migration or assignment edits are required.
+Existing Facebook and Telegram channel flags and discovery requirements apply.
+
+The campaign preview now requests every supported channel, including paused
+assignments and weekly cadence. WhatsApp retains its existing cap and rotation
+rules; Facebook and Telegram use their discovered account availability, campaign
+schedule and assignment pause. Their preview copy uses the same reply-number
+helper as their senders, and Facebook copy receives its existing markup cleanup.
+The preview endpoint and row shape stay the same. `targetCount` continues to mean
+WhatsApp targets; the campaign detail summary adds `facebookCount` and
+`telegramCount` for its displayed total.
+
+Verify a mixed campaign and a Facebook-only or Telegram-only campaign in
+**Where it goes**. Check channel badges, account, reference, variant and cadence;
+load subsequent pages, refresh, and stage pause/resume/removal with the correct
+channel IDs. A side-channel row that cannot post reads **Not posting today**,
+not **At cap**. Failed refreshes retain the displayed rows and browser draft.
+This patch changes preview reads only and does not trigger any campaign sends.

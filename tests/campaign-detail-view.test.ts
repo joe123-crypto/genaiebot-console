@@ -9,7 +9,7 @@ vi.mock("@/app/campaigns/actions", () => ({ saveCaptionsAction: mocks.save,
 import { CampaignDetailView } from "@/app/campaigns/_components/campaign-detail-view";
 import type { CampaignDetail } from "@/src/domains/campaign-detail";
 import { groupDraftKey } from "@/src/lib/campaign-group-draft";
-import { failure, healthy, preview, slug, success } from "./fixtures/campaign-detail";
+import { campaign, failure, healthy, preview, slug, success } from "./fixtures/campaign-detail";
 
 const props = { slug, writable: true, imageUnavailableReason: "Picture editing unavailable" };
 function page(detail: CampaignDetail = healthy, selectedSlug = slug) {
@@ -151,4 +151,14 @@ describe("campaign read resilience", () => {
     expect(screen.queryByText("borehole.jpg")).toBeNull();
     expect(screen.queryByText("Market One")).toBeNull();
   });
+});
+
+it("does not count unavailable Facebook and Telegram rows as WhatsApp cap holds", () => {
+  const sides = [
+    { ...preview.groups[0], jid: "market@facebook", name: "Facebook Market", account: "fb-shop", sendsToday: false, cap: null },
+    { ...preview.groups[0], jid: "-100123@telegram", name: "Telegram Market", account: "tg-shop", sendsToday: false, cap: null },
+  ];
+  render(page({ ...healthy, preview: success({ ...preview, groups: [...preview.groups, ...sides] }),
+    campaign: success({ ...campaign, facebookCount: 1, telegramCount: 1 }) }));
+  expect(screen.getByText("0 held back by caps · 2 not posting today")).toBeTruthy();
 });

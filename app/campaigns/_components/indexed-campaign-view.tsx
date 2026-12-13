@@ -14,7 +14,7 @@ import { CampaignImages } from "./campaign-images";
 import { CaptionVariants } from "./caption-variants";
 import { CampaignStatus, CampaignSwitch, NoCronNotice } from "./campaign-switch";
 import { loadCampaignGroupChoices } from "./group-choices";
-import { campaignOffLabel, plural } from "@/src/lib/format";
+import { campaignOffLabel, campaignTargetCount, plural } from "@/src/lib/format";
 import { displaySlotLabel } from "@/src/lib/timezone";
 import { canWrite, canSpreadDelivery } from "@/src/lib/write-capabilities";
 import type { Campaign, AdAssets, PreviewRow } from "@/src/lib/types";
@@ -33,7 +33,7 @@ function campaignSummary(campaign: CampaignRow | null | undefined, zone: string,
   const slot = displaySlotLabel(campaign, zone);
   const when = slot === "--:--" ? "No run time set"
     : `${campaignOffLabel(campaign) ? "Would run" : "Runs"} at ${slot} ${zone}`;
-  return [when, (rosterAvailable ? plural(campaign.targetCount, "group") : "Group count unavailable"), plural(campaign.captionCount, "caption variant")].join(" · ");
+  return [when, (rosterAvailable ? plural(campaignTargetCount(campaign), "group") : "Group count unavailable"), plural(campaign.captionCount, "caption variant")].join(" · ");
 }
 
 export function IndexedCampaignView({ slug, initial, initialError, writable }: { slug: string; initial: Summary | null; initialError?: string; writable: boolean }) {
@@ -116,7 +116,7 @@ export function IndexedCampaignView({ slug, initial, initialError, writable }: {
           ? <IndexedAssignments slug={slug} writable={writable} context={summary?.context} variantCount={campaign?.captionCount ?? 0} />
           : <Section id="campaign-assignments" title="Where it goes"
               description={rosterExpired ? "Group discovery is unavailable. Your assignment draft is kept." : campaign
-                ? `Posts to ${plural(campaign.targetCount, "group")}. Open the list to see or change which variant each is sent.`
+                ? `Posts to ${plural(campaignTargetCount(campaign), "group")}. Open the list to see or change which variant each is sent.`
                 : "The groups this campaign posts to, and the caption variant each one is sent."}
               actions={<button type="button" className="btn" onClick={() => setAssignmentsOpen(true)}>Show groups</button>} />}
       </div>

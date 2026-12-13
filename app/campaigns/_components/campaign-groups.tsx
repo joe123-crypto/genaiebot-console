@@ -381,8 +381,10 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
   const removalRow = rows.find(({ group }) => group.jid === removeJid);
   const removalAvailable = removalRow !== undefined;
   const pausedCount = rows.filter(({ group, live }) => isPausedInDraft(current, group.jid, live)).length;
-  const lineOf = (account: string) => groupLine(availability.map, account);
-  const stoppedCount = rows.filter(({ group }) => lineStopped(lineOf(group.account))).length;
+  // WhatsApp gateway state says nothing about Facebook or Telegram accounts.
+  const lineOf = (group: { jid: string; account: string }) =>
+    groupLine(availability.map, isSideChannelGroupId(group.jid) ? "" : group.account);
+  const stoppedCount = rows.filter(({ group }) => lineStopped(lineOf(group))).length;
   // Nothing in the draft may move while it is being sent.
   const busy = draft === null || applying;
   const staged = draftedJids(current).length;
@@ -493,7 +495,7 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
             {rows.map(({ group, live }) => {
               const pausedHere = isPausedInDraft(current, group.jid, live);
               const stagedPause = current.paused.includes(group.jid);
-              const line = lineOf(group.account);
+              const line = lineOf(group);
               const stopped = lineStopped(line);
               return (
               <tr key={group.jid}>
@@ -519,6 +521,7 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
                         Not posting · {lineNote(line)}
                       </StatusLabel>
                     : live.sendsToday ? <StatusLabel className="pill-success">Posts</StatusLabel>
+                      : isSideChannelGroupId(group.jid) ? <StatusLabel className="pill-warning">Not posting today</StatusLabel>
                       : <StatusLabel className="pill-warning" title={atCapTitle(live)}>
                           {live.capRemaining === 0
                             ? "Group full"

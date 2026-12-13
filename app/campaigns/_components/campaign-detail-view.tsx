@@ -18,6 +18,7 @@ import { displaySlotLabel, displayStamp } from "@/src/lib/timezone";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import { canWrite, canSpreadDelivery, type WriteGate } from "@/src/lib/write-capabilities";
 import type { CampaignDetail } from "@/src/domains/campaign-detail";
+import { isSideChannelGroupId } from "@/src/domains/group-id";
 import type { ReadResource } from "@/src/lib/read-resource";
 
 const UNAVAILABLE_SAVE = "Saving is unavailable until the required campaign data refreshes successfully. Your draft is kept here.";
@@ -96,7 +97,8 @@ function CampaignDetailContent({ slug, detail, writable, captionUnavailableReaso
   const samples = preview?.captions.map((_, index) => preview.groups.find((row) => row.variant === index));
   const sendingToday = preview?.groups.filter((row) => row.sendsToday).length;
   const pausedRows = preview?.groups.filter((row) => row.paused).length ?? 0;
-  const heldBack = preview ? preview.groups.length - (sendingToday ?? 0) - pausedRows : 0;
+  const heldBack = preview?.groups.filter(row => !isSideChannelGroupId(row.jid) && !row.sendsToday && !row.paused).length ?? 0;
+  const sideNotPosting = preview?.groups.filter(row => isSideChannelGroupId(row.jid) && !row.sendsToday && !row.paused).length ?? 0;
   const retry = () => { if (!pending) startTransition(() => router.refresh()); };
   const notice = (label: string, resource: ReadResource<unknown>, lastAt?: string) =>
     <ReadNotice label={label} resource={resource} lastAt={lastAt} zone={displayZone} retry={retry} pending={pending} />;
@@ -128,7 +130,7 @@ function CampaignDetailContent({ slug, detail, writable, captionUnavailableReaso
       {campaign?.telegramCount ? <Stat label="Telegram chats" value={campaign.telegramCount}
         note={`Posted one at a time, 1–3 min apart, from ${plural(Object.keys(campaign.telegramAccounts ?? {}).length || 1, "account")}`} /> : null}
       <Stat label="Posting today" value={sendingToday ?? "—"} note={preview
-        ? `${heldBack} held back by caps${pausedRows > 0 ? ` · ${pausedRows} paused` : ""}` : "Preview unavailable"} />
+        ? `${heldBack} held back by caps${sideNotPosting > 0 ? ` · ${sideNotPosting} not posting today` : ""}${pausedRows > 0 ? ` · ${pausedRows} paused` : ""}` : "Preview unavailable"} />
       <Stat label="Caption variants" value={preview?.captions.length ?? "—"} />
       <Stat label="Ref prefix" value={preview?.tracking.prefix ?? "—"} note={preview?.tracking.label} />
     </div>
