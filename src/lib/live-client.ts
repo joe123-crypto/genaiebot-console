@@ -1,13 +1,19 @@
 import { requireRosterContract } from "./roster-contract";
 import { BotUnavailableError } from "./bot-client";
-import { botTarget } from "./workspace";
+import { botTarget, type BotTarget } from "./workspace";
 import { deduplicateRead, withReadSlot } from "./remote-read";
 
-const VIEWS = new Set(["groups", "campaigns", "discoveries", "metrics", "schedule", "settings", "lines", "navigation", "campaign", "campaign-clicks", "captions", "detail", "preview", "group", "status"]);
+export const LIVE_VIEWS = new Set(["groups", "campaigns", "discoveries", "metrics", "schedule", "settings", "lines", "navigation", "campaign", "campaign-clicks", "captions", "detail", "preview", "group", "status"]);
 /** No legacy fallback: a missing live endpoint must never download a directory. */
 export async function getLiveView<T>(view: string, params = new URLSearchParams()): Promise<T> {
-  if (!VIEWS.has(view)) throw new Error("Unknown live view");
+  if (!LIVE_VIEWS.has(view)) throw new Error("Unknown live view");
   const target = await botTarget();
+  return getLiveViewForTarget<T>(target, view, params);
+}
+
+/** A batch shares one freshly verified workspace; no cross-request auth cache. */
+export async function getLiveViewForTarget<T>(target: BotTarget, view: string, params = new URLSearchParams()): Promise<T> {
+  if (!LIVE_VIEWS.has(view)) throw new Error("Unknown live view");
   const url = `${target.baseUrl}/internal/console/live/${view}?${params}`;
   return deduplicateRead(JSON.stringify([url, target.token]), () => withReadSlot(async () => {
     let response: Response;

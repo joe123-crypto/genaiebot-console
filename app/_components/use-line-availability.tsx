@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { authFetch } from "@/src/lib/auth-browser";
-import { LIVE_INTERVAL, useLivePoll } from "@/app/_components/use-live";
+import { LIVE_INTERVAL, useLivePoll, liveFetch } from "@/app/_components/use-live";
+import { batchingEnabled } from "./live-batch";
 import {
   NO_LINE_AVAILABILITY, lineAvailabilities, type LineAvailabilityMap,
 } from "@/src/domains/line-availability";
@@ -83,7 +84,8 @@ async function read() {
   const { signal } = controller;
   const work = (async () => {
     const [accounts, lines] = await Promise.allSettled([
-      json("/api/accounts", signal), json("/api/account-membership", signal),
+      batchingEnabled() ? liveFetch("accounts", new URLSearchParams(), signal) : json("/api/accounts", signal),
+      batchingEnabled() ? liveFetch("lines", new URLSearchParams(), signal) : json("/api/account-membership", signal),
     ]);
     if (signal.aborted) return;
     readAt = Date.now();

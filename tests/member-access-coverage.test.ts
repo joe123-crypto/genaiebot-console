@@ -92,6 +92,9 @@ describe("a read-only member changes nothing", () => {
   });
   for (const [path, load] of Object.entries(apis)) {
     if (path.includes("/auth/") || path.includes("/internal/") || path.includes("/api/workspace/")) continue;
+    // This POST carries authenticated read queries only; its workspace isolation
+    // and fresh membership checks are exercised in live-batch-route.test.ts.
+    if (path === "../app/api/live/batch/route.ts") continue;
     it(`refuses every write handler in ${path}`, async () => {
       const module = await load() as Record<string, (request: Request, context: unknown) => Promise<Response>>;
       for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {

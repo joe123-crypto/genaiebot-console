@@ -22,7 +22,15 @@ const accounts = [{ id: "default", enabled: true, linked: true, running: true, c
 
 /** Every source but the clicks read answers, so only the clicks card can move. */
 function serve(clicks: Response) {
-  const fetch = vi.fn((path: string) => {
+  const fetch = vi.fn((path: string, init?: RequestInit) => {
+    if (path === "/api/live/batch") {
+      const { requests } = JSON.parse(init!.body as string);
+      return Promise.resolve(Response.json({ results: requests.map((q: { id: string; view: string }) => ({
+        id: q.id, status: q.view === "campaign-clicks" ? clicks.status : 200,
+        data: q.view === "campaign-clicks" ? totals : q.view === "navigation" ? { campaignTotal: 11 }
+          : q.view === "lines" ? { lines } : q.view === "accounts" ? { observedAt: "now", accounts } : {},
+      })) }));
+    }
     if (path.startsWith("/api/live/campaign-clicks")) return Promise.resolve(clicks.clone());
     if (path.startsWith("/api/live/navigation")) return Promise.resolve(Response.json({ campaignTotal: 11 }));
     if (path === "/api/account-membership") return Promise.resolve(Response.json({ lines }));
@@ -40,14 +48,16 @@ describe("the Home click totals against the live route", () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     const fetch = serve(Response.json(totals));
-    const calls = (prefix: string) => fetch.mock.calls.filter(([url]) => url.startsWith(prefix)).length;
+    const calls = (prefix: string) => fetch.mock.calls.flatMap(([url, init]) => url === "/api/live/batch"
+      ? JSON.parse(init!.body as string).requests.map((q: { view: string; query: string }) => `/api/live/${q.view}?${q.query}`)
+      : [url]).filter((url: string) => url.startsWith(prefix)).length;
     const navigationCalls = () => calls("/api/live/navigation");
     const clickCalls = () => calls(CLICKS);
     const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
     try {
       render(<LiveShell operator={{ name: "Joe", meta: "" }}><ScheduleCounts campaignsToday={10} /></LiveShell>);
-      await advance(0);
+      await advance(10);
       expect(screen.getByLabelText("Sidebar campaigns").textContent).toBe("11");
       expect(screen.getByText("Campaigns").parentElement?.querySelector(".stat-value")?.textContent).toBe("11");
       expect(navigationCalls()).toBe(1);
@@ -61,6 +71,7 @@ describe("the Home click totals against the live route", () => {
       expect(clickCalls()).toBe(2);
 
       await act(async () => { window.dispatchEvent(new Event("genaie:changed")); });
+      await advance(10);
       expect(navigationCalls()).toBe(8);
       visibility.mockReturnValue("hidden");
       await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
@@ -69,6 +80,7 @@ describe("the Home click totals against the live route", () => {
       expect(clickCalls()).toBe(before);
       visibility.mockReturnValue("visible");
       await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await advance(10);
       expect(clickCalls()).toBe(before + 1);
     } finally {
       visibility.mockRestore();
