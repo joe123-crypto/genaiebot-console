@@ -8,6 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:home-layout": "node --test tests/browser/home-status-layout.mjs",
     "test:auth:e2e": "node scripts/auth-e2e.mjs"
   },
   "engines": {

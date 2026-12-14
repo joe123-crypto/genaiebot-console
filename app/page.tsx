@@ -1,6 +1,5 @@
 import { requireOperator } from "@/src/lib/auth";
-import { mayWrite } from "@/src/lib/workspace-view";
-import { ReadOnlyNotice } from "@/app/_components/read-only-notice";
+import { mayWrite, readOnlyNotice } from "@/src/lib/workspace-view";
 import { hasBot, requireWorkspace } from "@/src/lib/workspace";
 import { NoBotYet } from "@/app/_components/no-bot-yet";
 import { Shell } from "@/app/_components/shell-wrapper";
@@ -27,7 +26,7 @@ export default async function ScheduleHomePage() {
   const day = zone === BOT_TIMEZONE ? `The campaign day in ${BOT_TIMEZONE}.`
     : `The campaign day, planned in ${BOT_TIMEZONE} and shown in ${zone}.`;
   const writable = WRITES_ENABLED && await mayWrite("schedule", workspace);
+  const readOnlyReason = await readOnlyNotice("schedule", workspace);
   return <Shell live homeLayout><PageHead title="Today" subtitle="Schedule campaigns across your WhatsApp lines. Live updates every 30 seconds." meta={day} />
-    <ReadOnlyNotice area="schedule" />
-    <LiveScheduleView initial={initial} initialError={initialError} writable={writable} /></Shell>;
+    <LiveScheduleView initial={initial} initialError={initialError} writable={writable} readOnlyReason={readOnlyReason ?? undefined} /></Shell>;
 }

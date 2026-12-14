@@ -1,6 +1,7 @@
 "use client";
 import type { BotDiagnostics, ChannelResult } from "@/src/lib/bot-diagnostics-types";
 import { SummaryWarningCard } from "./summary-warning";
+import type { StackCard } from "./card-stack";
 
 function counts(result: ChannelResult) {
   return [result.confirmed ? `${result.confirmed} confirmed` : null,
@@ -10,7 +11,7 @@ function counts(result: ChannelResult) {
     result.pendingApproval ? `${result.pendingApproval} awaiting approval` : null].filter(Boolean).join(", ") || "did not complete";
 }
 
-export function BotDiagnosticsNotice({ data }: { data: BotDiagnostics | null }) {
+export function botDiagnosticsCard(data: BotDiagnostics | null): StackCard | null {
   if (!data) return null;
   const usage = data.firestoreUsage;
   const seen = new Set<string>();
@@ -35,6 +36,11 @@ export function BotDiagnosticsNotice({ data }: { data: BotDiagnostics | null }) 
     ...(data.decryption?.unresolved ? [<p key="decryption"><strong>WhatsApp decryption needs review</strong>: {data.decryption.unresolved} message identifiers have no observed recovery yet. {data.decryption.recovered} recovered identifiers were confirmed by later reception.</p>] : []),
   ];
   if (!rows.length) return null;
-  return <SummaryWarningCard heading="Bot needs attention" rows={rows} warning alert
-    footer={<p><a href="/channels">Review channel connections</a></p>} />;
+  return { key: "bot-diagnostics", name: "Bot needs attention", priority: 70,
+    render: pager => <SummaryWarningCard heading="Bot needs attention" rows={rows} warning alert pager={pager}
+      footer={<p><a href="/channels">Review channel connections</a></p>} /> };
+}
+
+export function BotDiagnosticsNotice({ data }: { data: BotDiagnostics | null }) {
+  return botDiagnosticsCard(data)?.render(null) ?? null;
 }
