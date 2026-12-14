@@ -11,8 +11,18 @@ export function FloatingScheduleStatus({ cards }: { cards: StackCard[] }) {
     const element = root.current;
     if (!element) return;
     const details = element.querySelector<HTMLElement>('.card-stack-item[data-depth="0"] details[open] .summary-warning-extra');
-    const top = details?.getBoundingClientRect().top ?? element.getBoundingClientRect().bottom;
-    element.style.setProperty("--status-details-space", `${Math.max(0, window.innerHeight - top - 16)}px`);
+    const viewport = window.visualViewport;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight);
+    const opensUp = getComputedStyle(element).getPropertyValue("--status-opens-up").trim() === "1";
+    const face = element.querySelector<HTMLElement>('.card-stack-item[data-depth="0"] .summary-warning');
+    const nav = document.querySelector(".console-sidebar")?.getBoundingClientRect();
+    const bounds = element.getBoundingClientRect();
+    const navBottom = nav && nav.right > bounds.left && nav.left < bounds.right ? nav.bottom : viewportTop;
+    const space = opensUp
+      ? (face?.getBoundingClientRect().top ?? element.getBoundingClientRect().top) - Math.max(viewportTop, navBottom) - 16
+      : viewportBottom - (details?.getBoundingClientRect().top ?? element.getBoundingClientRect().bottom) - 16;
+    element.style.setProperty("--status-details-space", `${Math.max(0, space)}px`);
   }, []);
   const visible = cards.length > 0;
   useLayoutEffect(() => {
@@ -24,11 +34,15 @@ export function FloatingScheduleStatus({ cards }: { cards: StackCard[] }) {
     element.addEventListener("toggle", measure, true);
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
+    window.visualViewport?.addEventListener("resize", measure);
+    window.visualViewport?.addEventListener("scroll", measure);
     return () => {
       observer?.disconnect();
       element.removeEventListener("toggle", measure, true);
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
+      window.visualViewport?.removeEventListener("resize", measure);
+      window.visualViewport?.removeEventListener("scroll", measure);
     };
   }, [visible, measure]);
   const collapse = useCallback(() => {

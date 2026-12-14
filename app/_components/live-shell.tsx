@@ -4,6 +4,7 @@ import { ConsoleShell } from "./console-shell";
 import { liveFetch, useLivePoll } from "./use-live";
 import { enableLiveBatch } from "./live-batch";
 import { BotDiagnosticsNotice } from "./bot-diagnostics";
+import { BotDiagnosticsContext } from "./bot-diagnostics-context";
 import type { BotDiagnostics } from "@/src/lib/bot-diagnostics-types";
 type NavigationCounts = { campaigns?: number; groupsNeedingReview?: number };
 const NavigationCountsContext = createContext<NavigationCounts>({});
@@ -27,8 +28,10 @@ export function LiveShell({ children, operator, homeLayout, campaignsLayout, gro
   useEffect(() => { const controller = new AbortController(); void read(controller.signal); return () => controller.abort(); }, []);
   useLivePoll(read);
   return <NavigationCountsContext.Provider value={counts}>
-    <ConsoleShell counts={counts} operator={operator} homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout}>
-      <BotDiagnosticsNotice data={diagnostics} />{children}
-    </ConsoleShell>
+    <BotDiagnosticsContext.Provider value={diagnostics}>
+      <ConsoleShell counts={counts} operator={operator} homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout}>
+        {!homeLayout && <BotDiagnosticsNotice data={diagnostics} />}{children}
+      </ConsoleShell>
+    </BotDiagnosticsContext.Provider>
   </NavigationCountsContext.Provider>;
 }
