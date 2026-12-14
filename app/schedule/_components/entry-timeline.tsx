@@ -25,7 +25,7 @@ import type { ScheduleEntriesRequest, ScheduleEntryChange } from "@/src/lib/type
 import { AddCampaignDialog } from "./add-campaign-dialog";
 import type { CampaignRow } from "@/src/lib/live-types";
 import { WEEKDAYS } from "@/src/domains/campaign-days";
-import { FloatingScheduleStatus } from "./floating-schedule-status";
+import { ConsoleStatusCards } from "@/app/_components/console-status";
 
 const POP_WIDTH = 270;
 /** Rough popover height, only used to decide whether it opens below or above its bar. */
@@ -465,7 +465,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   }
 
   return <>
-    <FloatingScheduleStatus cards={statuses} />
+    <ConsoleStatusCards cards={statuses} />
     {summary && <div className="schedule-summary">{summary}</div>}
     {adding && <AddCampaignDialog timezone={timezone} close={() => setAdding(false)} add={addCampaign} />}
     <section className="card day-timeline" aria-labelledby="day-timeline-title">

@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import { IconButton } from "@/app/_components/icon-button";
@@ -468,12 +469,11 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
         <p className="card-note">{plural(rows.length, "group")} in draft · {rows.length - pausedCount} participating · {pausedCount} paused{stoppedCount > 0 ? ` · ${stoppedCount} on a line that is not posting` : ""}
           <span className="campaign-group-deltas">{current.added.length} added · {current.removed.length} removed</span>
         </p>
-        <p className="card-note" role="status">{draft === null ? "Loading browser draft…" : storageFailed
-          ? "Browser storage is unavailable. Edits are kept on this page only; reloading may restore an older draft."
-          : hasGroupDraft(current) ? "Draft saved in this browser." : "No local changes."}</p>
-        {notice ? <p className="card-note" role="status">{notice}</p> : null}
+        <p className="card-note" role="status">{draft === null ? "Loading browser draft…" : storageFailed ? "Edits are kept on this page." : hasGroupDraft(current) ? "Draft saved in this browser." : "No local changes."}</p>
+        {storageFailed ? <PageNotice heading="Draft storage unavailable">Browser storage is unavailable. Edits are kept on this page only; reloading may restore an older draft.</PageNotice> : null}
+        {notice ? <PageNotice heading="Campaign assignments updated" tone="success">{notice}</PageNotice> : null}
         {failure ? (
-          <div className="modal-error" role="alert">
+          <PageNotice heading="Campaign assignments need attention" tone="error">
             <p>{failure.detail}</p>
             {failure.failures?.length ? (
               <ul>{failure.failures.map((entry) => (
@@ -482,7 +482,7 @@ function CampaignGroupEditor({ slug, liveGroups, knownGroups: initialKnownGroups
                 </li>
               ))}</ul>
             ) : null}
-          </div>
+          </PageNotice>
         ) : null}
       </div>
       <div className="table-wrap" role="region" aria-label="Campaign groups, scroll horizontally for actions" tabIndex={0}>

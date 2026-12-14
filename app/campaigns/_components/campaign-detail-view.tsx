@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import Link from "next/link";
@@ -42,15 +43,14 @@ function ReadNotice({ label, resource, lastAt, zone, retry, pending }: {
 }) {
   if (resource.ok) return null;
   return (
-    <div className="campaign-read-notice" role="status">
+    <PageNotice heading={`${label} unavailable`} priority={80} actions={<button className="btn" type="button" disabled={pending} onClick={retry}
+      aria-label={`Retry ${label.toLowerCase()}`}>{pending ? "Retrying…" : "Retry"}</button>}>
       <div>
         <strong>{label}: {lastAt ? "Could not refresh" : "Unavailable"}.</strong>{" "}
         {lastAt ? <>Showing out-of-date data, last loaded <time dateTime={lastAt}>{displayStamp(lastAt, zone)}</time>. </> : "This section could not load. "}
         <span>{resource.error.detail}</span>
       </div>
-      <button className="btn" type="button" disabled={pending} onClick={retry}
-        aria-label={`Retry ${label.toLowerCase()}`}>{pending ? "Retrying…" : "Retry"}</button>
-    </div>
+    </PageNotice>
   );
 }
 
@@ -112,7 +112,7 @@ function CampaignDetailContent({ slug, detail, writable, captionUnavailableReaso
       help="Statistics use the latest loaded configuration; changes not yet applied are excluded. Data marked out of date may have changed on the bot."
       actions={<Link prefetch={false} className="link" href="/campaigns">All campaigns</Link>} />
 
-    {campaign?.scheduleStatus === "pending" ? <div className="banner" role="status">Campaign saved. Scheduling is pending; the bot will retry automatically.</div> : null}
+    {campaign?.scheduleStatus === "pending" ? <PageNotice heading="Scheduling pending">Campaign saved. Scheduling is pending; the bot will retry automatically.</PageNotice> : null}
     {notice("Campaign details", detail.campaign, campaignSnapshot?.receivedAt)}
     {writable ? notice("Save availability", detail.writes) : null}
     {writable && campaign ? <CampaignSwitch slug={slug} title={campaignTitle(slug)}

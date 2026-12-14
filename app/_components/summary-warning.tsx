@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { plural } from "@/src/lib/format";
 
-/** Home keeps a bounded preview; the full warning list opens over the timeline. */
+/** A bounded console preview; complete details open without consuming page space. */
 export function SummaryWarningCard({ heading, rows, pager, footer, warning = false, tone, alert = false }: {
   heading: string; rows: ReactNode[]; pager?: ReactNode; footer?: ReactNode; warning?: boolean;
   tone?: "neutral" | "success"; alert?: boolean;

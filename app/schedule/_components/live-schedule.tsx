@@ -16,13 +16,10 @@ import type { SummaryWarning } from "./entry-timeline";
 import { liveFetch, useLivePoll } from "@/app/_components/use-live";
 import type { CampaignRow, LivePage, LiveSchedule } from "@/src/lib/live-types";
 import type { SafetyContext } from "@/src/domains/send-safety";
-import { useBotDiagnostics } from "@/app/_components/bot-diagnostics-context";
-import { botDiagnosticsCard } from "@/app/_components/bot-diagnostics";
 import { SummaryWarningCard } from "@/app/_components/summary-warning";
-import { FloatingScheduleStatus } from "./floating-schedule-status";
+import { ConsoleStatusCards } from "@/app/_components/console-status";
 
 export function LiveScheduleView({ initial, initialError, writable, readOnlyReason }: { initial: LiveSchedule | null; initialError?: string; writable: boolean; readOnlyReason?: string }) {
-  const diagnostics = useBotDiagnostics();
   const [data, setData] = useState(initial);
   const rosterExpired = useRosterFreshness(data?.roster);
   const [error, setError] = useState<string | null>(initialError ?? null);
@@ -95,8 +92,6 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
   if (rosterExpired || syncProblem(data?.sync, error)) warnings.push({ key: "sync", name: "The schedule may be out of date",
     priority: 80,
     render: (pager) => <SyncNotice compact sync={data?.sync} error={rosterExpired ? "Group discovery could not be verified. Posting counts are unavailable; your draft is kept." : error} pager={pager} /> });
-  const diagnosticsCard = botDiagnosticsCard(diagnostics);
-  if (diagnosticsCard) warnings.push(diagnosticsCard);
   // Keyed by the lines, so a line that stops while another card is in front still comes to the top.
   if (stopped.length) warnings.push({ key: `lines:${stopped.map(({ id }) => id).join(",")}`, count: stopped.length,
     name: `${plural(stopped.length, "line")} not posting`,
@@ -113,7 +108,7 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
   if (!timeline && saveUnavailableReason) loadingWarnings.push({ key: "capability", name: "Schedule controls limited", priority: 90,
     render: pager => <SummaryWarningCard heading="Schedule controls limited" rows={[saveUnavailableReason]} pager={pager} tone="neutral" /> });
   loadingWarnings.sort((a, b) => (b.priority ?? 60) - (a.priority ?? 60));
-  return <>{!timeline && <FloatingScheduleStatus cards={loadingWarnings} />}{data?.slots && data.date && data.timezone ?
+  return <>{!timeline && <ConsoleStatusCards cards={loadingWarnings} />}{data?.slots && data.date && data.timezone ?
     <EntryTimeline slots={rosterExpired ? data.slots.map(slot => ({ ...slot, targetCount: 0, accounts: {} })) : data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
       saveUnavailableReason={saveUnavailableReason}
       entriesUnavailableReason={entryGate.allowed ? undefined : entryGate.reason}

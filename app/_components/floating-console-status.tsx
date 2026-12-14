@@ -4,8 +4,8 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import { CardStack } from "@/app/_components/card-stack";
 import type { StackCard } from "@/app/_components/card-stack";
 
-/** Lives outside the timeline's scroll area. Only the front card can expand. */
-export function FloatingScheduleStatus({ cards }: { cards: StackCard[] }) {
+/** The shell owns this overlay, outside all page and table scrollers. */
+export function FloatingConsoleStatus({ cards, home = false }: { cards: StackCard[]; home?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const measure = useCallback(() => {
     const element = root.current;
@@ -44,7 +44,7 @@ export function FloatingScheduleStatus({ cards }: { cards: StackCard[] }) {
       window.visualViewport?.removeEventListener("resize", measure);
       window.visualViewport?.removeEventListener("scroll", measure);
     };
-  }, [visible, measure]);
+  }, [visible, home, measure]);
   const collapse = useCallback(() => {
     root.current?.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(details => {
       details.open = false;
@@ -53,7 +53,7 @@ export function FloatingScheduleStatus({ cards }: { cards: StackCard[] }) {
   }, []);
 
   if (!cards.length) return null;
-  return <div className="floating-schedule-status" ref={root}>
-    <CardStack cards={cards} label="Schedule statuses" itemLabel="status" preserveChoice onFrontChange={collapse} />
+  return <div className={`floating-console-status${home ? " floating-console-status-home" : ""}`} ref={root}>
+    <CardStack cards={cards} label="Console statuses" itemLabel="status" preserveChoice onFrontChange={collapse} />
   </div>;
 }

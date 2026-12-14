@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { AlertTriangle } from "lucide-react";
+import { PageNotice } from "./console-status";
 import { plural } from "@/src/lib/format";
 import { lineWithheld, stoppedLines } from "@/src/domains/line-availability";
 import type { LineAvailabilityState } from "@/app/_components/use-line-availability";
@@ -44,14 +44,7 @@ export function StoppedLinesNotice({ state, onShowHidden, pager, compact = false
     rows={rows} footer={action} />;
 
   return (
-    <div className="banner banner-warning line-notice" role="status">
-      <AlertTriangle size={17} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
-      <span>
-        {rows}
-        {action}
-      </span>
-      {pager}
-    </div>
+    <PageNotice heading={`${plural(stopped.length, "line")} not posting`} actions={action}>{rows}</PageNotice>
   );
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { setCampaignDeliveryModeAction } from "@/app/campaigns/actions";
@@ -16,7 +17,7 @@ export function DeliveryDetails({ delivery }: { delivery: DeliveryWindow }) {
     <p>{delivery.pendingCount} pending · {delivery.deferredCount} deferred{delivery.uncertainCount ? ` · ${delivery.uncertainCount} uncertain` : ""}</p>
     {Object.entries(delivery.estimatedFinishByLine).map(([line, at]) =>
       <p key={line}>{line}: estimated finish {displayStamp(at, zone)}</p>)}
-    {delivery.insufficientCapacity ? <p className="caption-error" role="status">Delivery capacity is insufficient or targets were deferred. Review this line’s workload and delivery results.</p> : null}
+    {delivery.insufficientCapacity ? <PageNotice heading="Delivery capacity needs attention">Delivery capacity is insufficient or targets were deferred. Review this line’s workload and delivery results.</PageNotice> : null}
   </div>;
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import { IconButton } from "@/app/_components/icon-button";
@@ -94,10 +95,10 @@ export function CapSettingsForm({ settings, gate, rotationGate }: {
       <div className={dirty ? "setting-foot-text is-dirty" : "setting-foot-text"}>
         {problems.length > 0 ? (
           <ul className="modal-error" role="alert">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>
-        ) : !gate.allowed ? <p>{gate.reason}</p>
+        ) : !gate.allowed ? <PageNotice heading="Daily cap controls limited" priority={90}>{gate.reason}</PageNotice>
           : dirty ? <p className="setting-unsaved">Unsaved changes</p>
-          : saved ? null : <p>{NEXT_RUN_NOTE}</p>}
-        <p className="setting-status" role="status">{saved ? `Saved. ${NEXT_RUN_NOTE}` : ""}</p>
+          : <p>{NEXT_RUN_NOTE}</p>}
+        {saved ? <PageNotice heading="Daily caps saved" tone="success">Saved. {NEXT_RUN_NOTE}</PageNotice> : null}
       </div>
       <div className="section-foot-end setting-foot-actions">
         <IconButton type="button" label="Reset" tooltip="Reset" icon={RotateCcw} disabled={!editable || changes.length === 0} onClick={() => { setDraft(draftFromSettings(settings)); setError(null); }} />
@@ -186,7 +187,7 @@ export function CapSettingsForm({ settings, gate, rotationGate }: {
               {gate.allowed && rotationGate && !rotationGate.allowed ? (
                 <p className="setting-callout">{rotationGate.reason}</p>
               ) : null}
-              {!draft.rotation ? <p className="setting-callout is-warning">{ROTATION_OFF_NOTE}</p> : null}
+              {!draft.rotation ? <PageNotice heading="Campaign rotation is off">{ROTATION_OFF_NOTE}</PageNotice> : null}
             </>
           ) : null}
         </div>

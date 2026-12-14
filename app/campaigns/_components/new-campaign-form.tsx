@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import { IconButton } from "@/app/_components/icon-button";
@@ -154,8 +155,8 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
     finally { inFlight.current = false; setBusy(false); setProgress(""); }
   }
   return <form className="new-campaign" onSubmit={submit}>
-    {loadError ? <div className="banner" role="status">Could not refresh groups or save availability. Your form is kept. {loadError}</div> : null}
-    {!gate.allowed ? <div className="banner" role="status">{gate.reason} You can prepare the form here.</div> : null}
+    {loadError ? <PageNotice heading="Campaign data unavailable" priority={80}>Could not refresh groups or save availability. Your form is kept. {loadError}</PageNotice> : null}
+    {!gate.allowed ? <PageNotice heading="Campaign controls limited" priority={90}>{gate.reason} You can prepare the form here.</PageNotice> : null}
     <fieldset disabled={busy} className="campaign-create-fields">
       <section className="card card-pad"><h2 className="card-title">Campaign</h2>
         <label className="modal-label" htmlFor="campaign-name">Name</label><input className="modal-input" id="campaign-name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
@@ -210,9 +211,9 @@ export function NewCampaignForm({ groups: incomingGroups, gate, loadError, pagin
         <label className="modal-label" htmlFor="campaign-alert">Failure alert WhatsApp number</label><input id="campaign-alert" className="modal-input" placeholder="Off by default" value={alertTo} onChange={(event) => setAlertTo(event.target.value)} />
       </details>
     </fieldset>
-    {error ? <div className="modal-error" role="alert">{error}</div> : null}
+    {error ? <PageNotice heading="Campaign needs attention" tone="error">{error}</PageNotice> : null}
     <div className="campaign-create-submit"><button className="btn" type="button" disabled={busy} onClick={() => router.push(cancelHref)}>Cancel</button><button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Preparing…" : "Next"}</button></div>
     <span className="heading-with-info">Captions next<InfoPopover label="Creating a campaign">The campaign is created after you write at least one caption.</InfoPopover></span>
-    {progress ? <p role="status">{progress}</p> : null}
+    {progress ? <PageNotice heading="Preparing campaign" tone="neutral">{progress}</PageNotice> : null}
   </form>;
 }

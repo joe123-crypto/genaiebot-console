@@ -51,7 +51,7 @@ export function AddCampaignDialog({ timezone, close, add }: {
       <label className="modal-label" htmlFor="timeline-campaign-search">Search campaigns</label>
       <input ref={searchInput} id="timeline-campaign-search" className="modal-input" type="search" value={search}
         onChange={event => setSearch(event.target.value)} />
-      <SyncNotice sync={data.page?.sync} error={data.error} />
+      <SyncNotice inline sync={data.page?.sync} error={data.error} />
       <div className="campaign-group-options" role="group" aria-label="Available campaigns" aria-busy={data.loading}>
         {data.rows.map(campaign => <label key={campaign.slug} className="campaign-group-option" data-live-id={campaign.slug}>
           <input type="radio" name="timeline-campaign" checked={selected?.slug === campaign.slug}

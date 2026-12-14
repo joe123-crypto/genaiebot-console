@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -147,7 +148,7 @@ export function CreateBot({ workspace, enabled, next = { href: "/channels", labe
 
   return (
     <>
-      {error ? <div className="banner" role="alert"><AlertTriangle size={17} aria-hidden /><span>{error}</span></div> : null}
+      {error ? <PageNotice heading="Bot setup needs attention" tone="error">{error}</PageNotice> : null}
 
       <section className="card card-pad">
         {state?.status === "ready" ? (

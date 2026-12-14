@@ -6,7 +6,6 @@ import type { SummaryWarning } from "@/app/schedule/_components/entry-timeline";
 import { NO_LINE_AVAILABILITY, lineAvailabilities } from "@/src/domains/line-availability";
 import type { WriteCapabilities } from "@/src/lib/types";
 import type { WhatsAppAccount } from "@/src/lib/account-types";
-import { BotDiagnosticsContext } from "@/app/_components/bot-diagnostics-context";
 const LIVE = { enabled: true, affectsProduction: true, fields: {}, delete: [] };
 const calls = vi.hoisted(() => ({ timeline: vi.fn(), availability: vi.fn() }));
 vi.mock("@/app/schedule/_components/entry-timeline", () => ({ EntryTimeline: (props: unknown) => { calls.timeline(props); return <p>Timeline</p>; } }));
@@ -170,43 +169,17 @@ it("floats the sync notice even while there is no timeline", () => {
   render(<LiveScheduleView initial={null} initialError="The bot is not answering." writable={false} />);
   expect(screen.getByText(/The bot is not answering\./)).toBeDefined();
   expect(calls.timeline).not.toHaveBeenCalled();
-  expect(document.querySelectorAll(".floating-schedule-status")).toHaveLength(1);
-  expect(document.querySelector(".banner")?.closest(".floating-schedule-status")).not.toBeNull();
+  expect(document.querySelectorAll(".floating-console-status")).toHaveLength(1);
+  expect(document.querySelector(".banner")?.closest(".floating-console-status")).not.toBeNull();
 });
 
-it("routes diagnostics through the timeline's deck and updates and clears the card", () => {
+it("keeps sync and connection warnings in one deck before the timeline loads", () => {
   stopLines();
-  const view = render(<BotDiagnosticsContext value={{ targetHolds: [{ line: "facebook", group: "business.789", reason: "Check connection", heldAt: 1 }] }}>
-    <LiveScheduleView initial={initial} writable={false} />
-  </BotDiagnosticsContext>);
-  expect(warnings().map(warning => warning.key)).toEqual(["bot-diagnostics", "lines:ads,spare"]);
-  expect(document.querySelector(".banner")).toBeNull();
-  const firstCard = warnings()[0];
-  const contents = card(firstCard);
-  expect(screen.getByRole("alert").textContent).toContain("Facebook destination held");
-  fireEvent.click(screen.getByText("Show details"));
-  expect(screen.getByRole("link", { name: "Review channel connections" }).getAttribute("href")).toBe("/channels");
-  contents.unmount();
-  view.rerender(<BotDiagnosticsContext value={{ whatsappRecovery: [{ line: "ads", state: "auth_required", action: "link" }] }}>
-    <LiveScheduleView initial={initial} writable={false} />
-  </BotDiagnosticsContext>);
-  const updated = card(warnings()[0]);
-  expect(screen.getByRole("alert").textContent).toContain("ads: WhatsApp login required");
-  expect(warnings()[0].key).toBe(firstCard.key);
-  updated.unmount();
-  view.rerender(<BotDiagnosticsContext value={{}}><LiveScheduleView initial={initial} writable={false} /></BotDiagnosticsContext>);
-  expect(warnings().map(warning => warning.key)).toEqual(["lines:ads,spare"]);
-});
-
-it("keeps diagnostics, sync, and connection warnings in one deck before the timeline loads", () => {
-  stopLines();
-  render(<BotDiagnosticsContext value={{ whatsappRecovery: [{ line: "ads", state: "auth_required", action: "link" }] }}>
-    <LiveScheduleView initial={null} initialError="Schedule unavailable" writable={false} readOnlyReason="Your role can only view the schedule." />
-  </BotDiagnosticsContext>);
-  expect(document.querySelectorAll(".floating-schedule-status")).toHaveLength(1);
-  expect(document.querySelectorAll(".card-stack-item")).toHaveLength(4);
-  expect(within(document.querySelector<HTMLElement>(".floating-schedule-status")!).getByRole("status").textContent).toContain("Your role can only view the schedule.");
-  expect(Array.from(document.querySelectorAll(".banner")).every(banner => banner.closest(".floating-schedule-status"))).toBe(true);
+  render(<LiveScheduleView initial={null} initialError="Schedule unavailable" writable={false} readOnlyReason="Your role can only view the schedule." />);
+  expect(document.querySelectorAll(".floating-console-status")).toHaveLength(1);
+  expect(document.querySelectorAll(".card-stack-item")).toHaveLength(3);
+  expect(within(document.querySelector<HTMLElement>(".floating-console-status")!).getByRole("status").textContent).toContain("Your role can only view the schedule.");
+  expect(Array.from(document.querySelectorAll(".banner")).every(banner => banner.closest(".floating-console-status"))).toBe(true);
   expect(screen.getByText("Loading the live schedule…")).toBeDefined();
 });
 

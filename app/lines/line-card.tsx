@@ -1,5 +1,6 @@
 'use client';
 
+import { PageNotice } from "@/app/_components/console-status";
 import { StatusLabel } from "@/app/_components/status-label";
 import { IconButton } from "@/app/_components/icon-button";
 import { Trash2, Link2, MessageCircle, Pause, Play, Smartphone, Unplug } from "lucide-react";
@@ -143,18 +144,14 @@ export function LineCard({
             ) : null}
           </div>
         </div>
-        {account?.startBlockedReason ? <p className="setting-callout is-warning">{account.startBlockedReason}</p> : null}
+        {account?.startBlockedReason ? <PageNotice heading={`${id}: starting is blocked`}>{account.startBlockedReason}</PageNotice> : null}
         {recoveryHint && !unavailable ? (
-          <div className="setting-callout is-warning" role="status">
+          <PageNotice heading={`${id}: connection needs attention`} actions={onRecover && recovery && !["auth_required", "unavailable"].includes(recovery.state) && recovery.operatorAction !== "start" ? <button type="button" className="btn" disabled={blocked || pairing} onClick={onRecover}>{recovery.state === "restricted" ? "Review restriction" : "Retry connection"}</button> : undefined}>
             <p>{recoveryHint}</p>
             {recovery?.operatorAction === 'start' ? <p>Recovery review is recorded. A paused line stays paused until you choose Start.</p> : null}
-            {onRecover && recovery && !['auth_required', 'unavailable'].includes(recovery.state) && recovery.operatorAction !== 'start' ?
-              <button type="button" className="btn" disabled={blocked || pairing} onClick={onRecover}>
-                {recovery.state === 'restricted' ? 'Review restriction' : 'Retry connection'}
-              </button> : null}
-          </div>
+          </PageNotice>
         ) : account?.hasError && !unavailable ? (
-          <p className="setting-callout is-warning">The gateway reported a connection error. Refresh status to check recovery; replace the login only when authentication is invalid.</p>
+          <PageNotice heading={`${id}: connection error`}>The gateway reported a connection error. Refresh status to check recovery; replace the login only when authentication is invalid.</PageNotice>
         ) : null}
 
         <div className="setting-row">
@@ -188,12 +185,9 @@ export function LineCard({
           </div>
         ) : null}
         {mismatch && line ? (
-          <div className="setting-callout is-warning line-callout">
+          <PageNotice heading={`${id}: advertised number differs`} actions={<button type="button" className="btn btn-sm" disabled={!numberGate.allowed || linePending || Boolean(account?.deletionPending)} title={numberGate.allowed ? undefined : numberGate.reason} onClick={() => onSyncNumber(line.number, mismatch)}>Use the linked number</button>}>
             <p>Adverts on this line give <strong>{line.number}</strong>, but WhatsApp reports <strong>{mismatch}</strong>.</p>
-            <button type="button" className="btn btn-sm" disabled={!numberGate.allowed || linePending || Boolean(account?.deletionPending)}
-              title={numberGate.allowed ? undefined : numberGate.reason}
-              onClick={() => onSyncNumber(line.number, mismatch)}>Use the linked number</button>
-          </div>
+          </PageNotice>
         ) : null}
       </div>
     </article>

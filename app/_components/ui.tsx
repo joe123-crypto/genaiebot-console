@@ -1,9 +1,10 @@
 import type { ReactNode, Ref } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import type { GroupStatus } from "@/src/lib/types";
 import { InfoPopover } from "./info-popover";
 import { StatusLabel } from "./status-label";
+import { PageNotice } from "./console-status";
 
 /**
  * A screen's own heading.
@@ -161,13 +162,9 @@ export function StatusPill({ status }: { status: GroupStatus }) {
 /** Shown instead of a screen's content when the bot's state is unreachable. */
 export function BotError({ detail }: { detail: string }) {
   return (
-    <div className="banner">
-      <AlertTriangle size={17} aria-hidden style={{ flex: "0 0 auto", marginTop: 1 }} />
-      <span>
-        <strong>Could not read the bot&apos;s state.</strong>{" "}
-        <InfoPopover label="Connection error"><p>Live data is unavailable. Try again when the bot reconnects.</p><pre>{detail}</pre></InfoPopover>
-      </span>
-    </div>
+    <PageNotice heading="Could not read the bot’s state" tone="error">
+      <p>Live data is unavailable. Try again when the bot reconnects.</p><pre>{detail}</pre>
+    </PageNotice>
   );
 }
 

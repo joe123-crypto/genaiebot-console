@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { IconButton } from "@/app/_components/icon-button";
 import { StatusLabel } from "@/app/_components/status-label";
 import { RotateCcw, Database } from "lucide-react";
@@ -189,18 +190,17 @@ export function CustomerBotEditor({ initial, writable, draftKey }: {
         meta={published}
         actions={actions} />
 
-      {/* What the page has to say about the draft as a whole, under its
-          heading rather than inside the card a review replaces. */}
-      <div className="page-notices">
-        {!writable && <p>The console is in read-only mode.</p>}
-        {restored && <p role="status">Your draft was restored from this tab.</p>}
-        {storageFailed && <p role="status">Browser storage is unavailable. Keep this page open to retain your draft.</p>}
-        {feedback && <p className={feedback.error ? "customer-bot-error" : "is-ok"} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
-        {conflict && <section className="customer-bot-conflict" role="status">
+      {/* Draft-wide feedback joins the console deck; field validation stays below. */}
+      <>
+        {!writable && <PageNotice heading="Customer Bot controls limited" priority={90}>The console is in read-only mode.</PageNotice>}
+        {restored && <PageNotice heading="Draft restored" tone="neutral">Your draft was restored from this tab.</PageNotice>}
+        {storageFailed && <PageNotice heading="Draft storage unavailable">Browser storage is unavailable. Keep this page open to retain your draft.</PageNotice>}
+        {feedback && <PageNotice heading="Customer Bot update" tone={feedback.error ? "error" : "success"}>{feedback.text}</PageNotice>}
+        {conflict && <PageNotice heading="Customer Bot changed" tone="error">
           <strong>Someone published changes since you started this draft.</strong>
           <p>Compare the latest live text with your draft and merge any changes you want to keep. Then use the latest version as the base for your review.</p>
-        </section>}
-      </div>
+        </PageNotice>}
+      </>
 
       <div className="page-columns">
         <div className="page-stack">

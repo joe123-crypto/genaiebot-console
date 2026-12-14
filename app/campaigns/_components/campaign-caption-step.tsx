@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import { IconButton } from "@/app/_components/icon-button";
@@ -187,14 +188,14 @@ export function CampaignCaptionStep({ gate, loadError, aiUnavailableReason, deta
           {busy ? "Creating…" : recovery ? "Retry original request" : "Create campaign"}
         </button></div>} />
     <div className="caption-editor-feedback">
-      {loadError ? <p className="card-note" role="status">Could not refresh save availability. Your captions are kept. {loadError}</p> : null}
-      {!gate.allowed ? <p className="card-note" role="status">{gate.reason} You can write the captions here.</p> : null}
-      {saved ? <p className="card-note" role="status">{saved.warning} <Link prefetch={false} href={`/campaigns/${saved.slug}`}>Open saved campaign</Link></p> : null}
-      {recovery ? <p className="card-note" role="status">Creation may already have been saved. Editing is locked until its outcome is confirmed.
-        Retry the original request to check its result. <Link prefetch={false} href={`/campaigns/${recovery.slug}`}>Check campaign</Link></p> : null}
-      {storageNotice ? <p className="card-note" role="status">{storageNotice}</p> : null}
-      {error ? <p className="caption-error" role="alert">{error}</p> : null}
-      {progress ? <p className="card-note" role="status">{progress}</p> : null}
+      {loadError ? <PageNotice heading="Save availability unavailable" priority={80}>Could not refresh save availability. Your captions are kept. {loadError}</PageNotice> : null}
+      {!gate.allowed ? <PageNotice heading="Campaign controls limited" priority={90}>{gate.reason} You can write the captions here.</PageNotice> : null}
+      {saved ? <PageNotice heading="Campaign saved" tone="success" actions={<Link prefetch={false} href={`/campaigns/${saved.slug}`}>Open saved campaign</Link>}>{saved.warning}</PageNotice> : null}
+      {recovery ? <PageNotice heading="Confirm campaign creation" tone="error" actions={<Link prefetch={false} href={`/campaigns/${recovery.slug}`}>Check campaign</Link>}>Creation may already have been saved. Editing is locked until its outcome is confirmed.
+        Retry the original request to check its result.</PageNotice> : null}
+      {storageNotice ? <PageNotice heading="Draft storage notice">{storageNotice}</PageNotice> : null}
+      {error ? <PageNotice heading="Campaign creation needs attention" tone="error">{error}</PageNotice> : null}
+      {progress ? <PageNotice heading="Creating campaign" tone="neutral">{progress}</PageNotice> : null}
       <span className="card-note" role="status">{variants.length
         ? `${variants.length} caption${variants.length === 1 ? "" : "s"} ready. Variants rotate using the existing campaign rules.`
         : "No captions yet. The campaign is created once at least one is saved."}</span>

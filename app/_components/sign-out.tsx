@@ -1,4 +1,5 @@
 "use client";
+import { PageNotice } from "@/app/_components/console-status";
 import { useState } from "react";
 import { announceSignOut, authMutation } from "@/src/lib/auth-browser";
 export function SignOut({ className = "console-sign-out" }: { className?: string } = {}) {
@@ -10,5 +11,5 @@ export function SignOut({ className = "console-sign-out" }: { className?: string
     catch (error) { setError(error instanceof Error ? error.message : "Sign-out failed. Please try again."); setPending(false); }
   }
   return <div className={className}><button type="button" className="btn" disabled={pending} onClick={signOut}>{pending ? "Signing out…" : "Sign out"}</button>
-    {error && <p role="alert">{error}</p>}</div>;
+    {error && <PageNotice heading="Sign-out failed" tone="error">{error}</PageNotice>}</div>;
 }

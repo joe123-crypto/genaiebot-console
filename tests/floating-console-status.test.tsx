@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { FloatingScheduleStatus } from "@/app/schedule/_components/floating-schedule-status";
+import { FloatingConsoleStatus } from "@/app/_components/floating-console-status";
 import { SummaryWarningCard } from "@/app/_components/summary-warning";
 import type { StackCard } from "@/app/_components/card-stack";
 
@@ -14,26 +14,26 @@ const expand = () => fireEvent.click(within(front()).getByText("Show all 2 warni
 
 describe("floating schedule statuses", () => {
   it("hides the deck when no status needs attention", () => {
-    const view = render(<FloatingScheduleStatus cards={[]} />);
+    const view = render(<FloatingConsoleStatus cards={[]} />);
     expect(view.container.innerHTML).toBe("");
   });
 
   it("preserves selection and expansion through polls and lower-priority arrivals", () => {
-    const view = render(<FloatingScheduleStatus cards={[card("lines", 60), card("safety", 60)]} />);
+    const view = render(<FloatingConsoleStatus cards={[card("lines", 60), card("safety", 60)]} />);
     fireEvent.click(screen.getByRole("button", { name: "Next status" }));
     expand();
-    view.rerender(<FloatingScheduleStatus cards={[card("lines", 60), card("safety", 60, "Updated warning"), card("saved", 20)]} />);
+    view.rerender(<FloatingConsoleStatus cards={[card("lines", 60), card("safety", 60, "Updated warning"), card("saved", 20)]} />);
     expect(front().textContent).toContain("Updated warning");
     expect(front().querySelector("details")!.open).toBe(true);
     expect(within(front()).getByRole("link", { name: "Reconnect safety" })).toBeDefined();
   });
 
   it("surfaces higher-priority arrivals, collapses, and restores focus", () => {
-    const view = render(<FloatingScheduleStatus cards={[card("lines", 60), card("saved", 20)]} />);
+    const view = render(<FloatingConsoleStatus cards={[card("lines", 60), card("saved", 20)]} />);
     fireEvent.click(screen.getByRole("button", { name: "Next status" }));
     expand();
     within(front()).getByRole("link").focus();
-    view.rerender(<FloatingScheduleStatus cards={[card("save-error", 100), card("lines", 60), card("saved", 20)]} />);
+    view.rerender(<FloatingConsoleStatus cards={[card("save-error", 100), card("lines", 60), card("saved", 20)]} />);
     expect(front().textContent).toContain("save-error");
     expect(front().querySelector("details")!.open).toBe(false);
     expect(front().contains(document.activeElement)).toBe(true);
@@ -41,7 +41,7 @@ describe("floating schedule statuses", () => {
   });
 
   it("collapses on paging and keeps background content inert", () => {
-    render(<FloatingScheduleStatus cards={[card("lines", 60), card("safety", 60)]} />);
+    render(<FloatingConsoleStatus cards={[card("lines", 60), card("safety", 60)]} />);
     expand();
     fireEvent.keyDown(screen.getByRole("button", { name: "Next status" }), { key: "ArrowRight" });
     expect(front().textContent).toContain("safety");
@@ -53,7 +53,7 @@ describe("floating schedule statuses", () => {
   });
 
   it("shows complete details and actions, and Escape returns focus to the toggle", () => {
-    render(<FloatingScheduleStatus cards={[card("lines", 60)]} />);
+    render(<FloatingConsoleStatus cards={[card("lines", 60)]} />);
     expand();
     const details = screen.getByRole("region", { name: "All warnings" });
     expect(details.textContent).toContain("lines more details");

@@ -1,5 +1,6 @@
 'use client';
 
+import { PageNotice } from "@/app/_components/console-status";
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import { initialChannelName, type ChannelOnboarding } from '@/src/domains/onboarding-channel';
 import { Plus, RefreshCw, ShieldCheck, Unplug } from 'lucide-react';
@@ -106,7 +107,7 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
     <section className="card card-pad onboarding-channel-connect">
       <h2 className="card-title">Connect Facebook</h2>
       {view.availability === 'error' ? <p role="alert">{view.detail} <button type="button" className="btn" onClick={() => void reload()}>Retry connection</button></p> : null}
-      {connectError ? <p role="alert" className="banner">{connectError}</p> : null}
+      {connectError ? <PageNotice heading="Facebook connection failed" tone="error">{connectError}</PageNotice> : null}
       {connecting ? <form onSubmit={(event) => { event.preventDefault(); if (!pending && writable) connect(); }}>
         <ConnectFacebookFields draft={connecting} onChange={setConnecting} disabled={pending || !writable} hideName />
         <div className="setup-actions"><button type="submit" className="btn btn-primary" disabled={pending || !writable}>
@@ -125,8 +126,8 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
           <div><dt>Signed in</dt><dd>{signedIn}</dd></div>
         </dl>
       ) : null}>
-      {view.availability === 'error' ? <p className="banner banner-slim" role="alert">{view.detail}</p> : null}
-      {notice ? <p className={`banner banner-slim${notice.ok ? ' banner-ok' : ''}`} role={notice.ok ? 'status' : 'alert'}>{notice.text}</p> : null}
+      {view.availability === 'error' ? <PageNotice heading="Facebook status unavailable" tone="error">{view.detail}</PageNotice> : null}
+      {notice ? <PageNotice heading="Facebook account update" tone={notice.ok ? "success" : "error"}>{notice.text}</PageNotice> : null}
 
       {lines.map((line) => {
         const working = busy?.line === line.line ? busy.what : null;
@@ -161,8 +162,8 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
                 <span>Groups read {line.groupsRefreshedAt ? displayStamp(line.groupsRefreshedAt, zone) : 'never'}</span>
                 <span>Sign-in checked {line.checkedAt ? displayStamp(line.checkedAt, zone) : 'never'}</span>
               </p>
-              {line.error && !line.signedIn ? <p className="setting-callout is-warning">Last check: {line.error}</p> : null}
-              {!connected ? <p className="setting-callout is-warning">Not connected: its {plural(line.groupCount, 'group')} get nothing until you reconnect it.</p> : null}
+              {line.error && !line.signedIn ? <PageNotice heading={`${line.name}: Facebook check failed`}>Last check: {line.error}</PageNotice> : null}
+              {!connected ? <PageNotice heading={`${line.name} is disconnected`}>Not connected: its {plural(line.groupCount, "group")} get nothing until you reconnect it.</PageNotice> : null}
 
               <div className="setting-row">
                 <div className="setting-label">
