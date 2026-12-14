@@ -272,9 +272,9 @@ describe("a bot without entry support", () => {
 
   it("hides the floating deck when healthy and shows it when a warning arrives", () => {
     const view = mount({ entriesUnavailableReason: undefined, slots: [basic("alpha", 540), basic("beta", 780)] });
-    expect(screen.queryByRole("group", { name: "Schedule statuses" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Console statuses" })).toBeNull();
     view.rerender(<EntryTimeline {...props} entriesUnavailableReason={undefined} slots={[basic("alpha", 540), basic("beta", 550)]} />);
-    expect(screen.getByRole("group", { name: "Schedule statuses" })).toBeDefined();
+    expect(screen.getByRole("group", { name: "Console statuses" })).toBeDefined();
     expect(within(document.querySelector<HTMLElement>(".summary-warning-preview")!).getByText(/can still be sending at/)).toBeDefined();
   });
 
@@ -289,7 +289,7 @@ describe("a bot without entry support", () => {
     const lines = { key: "lines:ads", name: "1 line not posting", count: 1,
       render: (pager: React.ReactNode) => <SummaryWarningCard heading="1 line not posting" rows={["ads is paused."]} pager={pager} /> };
     mount({ entriesUnavailableReason: undefined, slots: overlappingSlots(3), warnings: [lines] });
-    const stack = screen.getByRole("group", { name: "Schedule statuses" });
+    const stack = screen.getByRole("group", { name: "Console statuses" });
     const [front, back] = stack.querySelectorAll<HTMLElement>(".card-stack-item");
     expect(front.textContent).toContain("ads is paused.");
     expect(back.textContent).toContain("This schedule puts a WhatsApp line at risk.");
@@ -303,7 +303,7 @@ describe("a bot without entry support", () => {
 
   it("does not reserve timeline space for a healthy saved status", () => {
     const view = mount({ entriesUnavailableReason: undefined });
-    expect(screen.queryByRole("group", { name: "Schedule statuses" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Console statuses" })).toBeNull();
     expect(view.container.querySelector(".timeline-feedback, .schedule-warnings")).toBeNull();
   });
 
@@ -321,7 +321,7 @@ describe("a bot without entry support", () => {
     act(() => vi.advanceTimersByTime(4999));
     expect(screen.getByText("Schedule saved")).toBeDefined();
     act(() => vi.advanceTimersByTime(1));
-    expect(screen.queryByRole("group", { name: "Schedule statuses" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Console statuses" })).toBeNull();
   });
 
   it("keeps scheduler confirmation pending until a live update confirms the saved run", async () => {
@@ -337,7 +337,7 @@ describe("a bot without entry support", () => {
     expect(screen.queryByText("Scheduler updates pending")).toBeNull();
     expect(screen.getByText("Schedule saved")).toBeDefined();
     act(() => vi.advanceTimersByTime(5000));
-    expect(screen.queryByRole("group", { name: "Schedule statuses" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Console statuses" })).toBeNull();
   });
 
   it("keeps save errors visible beyond the success timeout", async () => {

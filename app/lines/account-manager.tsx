@@ -1,5 +1,6 @@
 'use client';
 
+import { PageNotice } from "@/app/_components/console-status";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import { IconButton } from "@/app/_components/icon-button";
@@ -325,13 +326,13 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
             disabled={!available || Boolean(busy)} onClick={() => { void refresh(); void refreshMembership(); }}><RefreshCw size={15} aria-hidden="true" /></button>
           <IconButton type="button" label="Add line" tooltip="Add line" icon={Plus} variant="primary" disabled={disabled} onClick={addLine} />
         </div>} />
-      <div className="lines-messages">
-        {!writesEnabled && !memberReadOnly ? <p className="banner banner-slim banner-warning">Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</p> : null}
-        {readError ? <p className="banner banner-slim" role="alert">{readError}</p> : null}
-        {actionError ? <p className="banner banner-slim" role="alert">{actionError}</p> : null}
-        {notice ? <p className="banner banner-slim banner-ok" role="status">{notice}</p> : null}
-        {membershipError ? <p className="banner banner-slim banner-warning">Configured group and campaign counts are unavailable. Account controls remain independent.</p> : null}
-      </div>
+      <>
+        {!writesEnabled && !memberReadOnly ? <PageNotice heading="Account actions are read-only" priority={90}>Account actions are read-only. Enable console writes to use Link, Unlink, Pause, and Start.</PageNotice> : null}
+        {readError ? <PageNotice heading="Line status unavailable" tone="error">{readError}</PageNotice> : null}
+        {actionError ? <PageNotice heading="Line action failed" tone="error">{actionError}</PageNotice> : null}
+        {notice ? <PageNotice heading="Line updated" tone="success">{notice}</PageNotice> : null}
+        {membershipError ? <PageNotice heading="Channel counts unavailable">Configured group and campaign counts are unavailable. Account controls remain independent.</PageNotice> : null}
+      </>
       <div className="settings-page">
         <SettingsGroup id="lines" title="WhatsApp lines"
           description={<>Each line is a WhatsApp number your bot posts from. Groups are given a line on the Groups page, and their campaigns post from it. Counts are what is configured; what is delivered depends on the connection.</>}
@@ -364,7 +365,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
           {firstLine ? (
             <section className="card section settings-card lines-empty" aria-labelledby="lines-empty-title">
               <div className="heading-with-info"><h2 className="card-title" id="lines-empty-title">No WhatsApp lines yet</h2><InfoPopover label="Your first WhatsApp line">Add your first line and scan the QR code with the phone that holds the number. The first line is called default; you name the ones you add after it.</InfoPopover></div>
-              {blockedReason ? <p className="setting-callout is-warning">{blockedReason}</p> : null}
+              {blockedReason ? <PageNotice heading="Adding a line is unavailable">{blockedReason}</PageNotice> : null}
               {!blockedReason && !createGate.allowed
                 ? <p className="setting-callout">{createGate.reason} The line will link, but nothing can be assigned to it until then.</p>
                 : null}

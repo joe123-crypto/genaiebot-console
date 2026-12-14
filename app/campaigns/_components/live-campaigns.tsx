@@ -1,4 +1,5 @@
 "use client";
+import { PageNotice } from "@/app/_components/console-status";
 import { useRef, useState } from "react";
 import { CampaignsTable } from "./campaigns-table";
 import { campaignFilterQuery, type CampaignFilter } from "@/src/domains/campaign-filter";
@@ -24,15 +25,15 @@ export function LiveCampaigns({ initial, initialError, filter: initialFilter, wr
   const data = useLivePage("campaigns", initial, campaignFilterQuery({ ...filter, q }).toString(), row => row.slug, root, initialError, scroller);
   const writes = data.page?.context?.writes;
   const deleteGate = canDeleteCampaign(writable, writes);
-  return <div ref={root} className="campaigns-viewport"><div className="campaigns-notices"><SyncNotice sync={data.page?.sync} error={data.error} />
+  return <div ref={root} className="campaigns-viewport"><><SyncNotice sync={data.page?.sync} error={data.error} />
     {/* Only once a payload has arrived: with no `writes` yet the gate reports an older bot,
         which would be a wrong reason to show beside a plain connection failure. */}
-    {writable && data.page && !deleteGate.allowed ? <div className="banner" role="status">Deleting campaigns is unavailable. {deleteGate.reason}</div> : null}
+    {writable && data.page && !deleteGate.allowed ? <PageNotice heading="Deleting campaigns is unavailable">Deleting campaigns is unavailable. {deleteGate.reason}</PageNotice> : null}
     {/* The bot keeps a deletion's record for good, so a finished one would be
         a banner forever. Only cleanup still being retried needs saying. */}
     {(data.page?.deletions ?? []).filter(deletion => deletion.cleanup === "pending").map(deletion =>
-      <div className="banner" role="status" key={deletion.slug}>{deletion.name} deleted. Cleanup is pending; the bot retries automatically. {deletion.detail}</div>)}
-    </div>
+      <PageNotice heading={`${deletion.name}: cleanup pending`} key={deletion.slug}>{deletion.name} deleted. Cleanup is pending; the bot retries automatically. {deletion.detail}</PageNotice>)}
+    </>
     <CampaignsTable rosterAvailable={!data.rosterExpired} scrollRef={scrollRoot} endRef={end} campaigns={data.rows} initialFilter={initialFilter} writesEnabled={writable}
       switchGate={canWrite(writable, writes, "campaigns", "enabled")} deleteGate={deleteGate}
       remote={{ onFilter: setFilter, total: data.page?.total ?? 0, lines: data.page?.facets?.lines ?? [] }} />

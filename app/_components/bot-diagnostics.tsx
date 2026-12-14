@@ -40,7 +40,3 @@ export function botDiagnosticsCard(data: BotDiagnostics | null): StackCard | nul
     render: pager => <SummaryWarningCard heading="Bot needs attention" rows={rows} warning alert pager={pager}
       footer={<p><a href="/channels">Review channel connections</a></p>} /> };
 }
-
-export function BotDiagnosticsNotice({ data }: { data: BotDiagnostics | null }) {
-  return botDiagnosticsCard(data)?.render(null) ?? null;
-}

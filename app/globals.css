@@ -1166,21 +1166,7 @@ tr.row-line-off .cell-strong { color: var(--text); }
    stale or kept from an earlier visit, a draft that is read-only. A slim
    banner each, and nothing at all -- not even the stack's gap -- when there
    is nothing to say. */
-.page-notices { display: grid; gap: 8px; }
-.page-notices:empty { display: none; }
-.page-notices > :is(p, section) {
-  margin: 0;
-  padding: 9px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text-muted);
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-.page-notices > :is(.caption-error, .customer-bot-error) { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger-ink); }
-.page-notices > :is(.caption-restored, .customer-bot-conflict) { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning-ink); }
-.page-notices > .is-ok { border-color: var(--success-border); background: var(--success-soft); color: var(--success-ink); }
+
 /* The wizard's running count of its captions, under its heading. */
 .caption-editor-feedback { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
 .caption-editor-feedback p { flex-basis: 100%; margin: 0; }
@@ -2478,9 +2464,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .lines-page > .page-head > .page-heading { flex: 1 1 22rem; min-width: 0; }
 .lines-page > .page-head .page-actions { margin-left: auto; }
 
-.lines-messages { display: flex; flex-direction: column; gap: 8px; max-width: 1080px; }
-.lines-messages:not(:empty) { margin-bottom: 8px; }
-.lines-messages > .banner { margin: 0; }
 
 .settings-group-meta { margin-top: 16px; }
 .lines-summary { display: grid; gap: 8px; margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-muted); }
@@ -2712,12 +2695,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .modal-warning ul { margin: 0; padding-left: 18px; }
 .modal-warning li + li { margin-top: 4px; }
 
-/* A delete that landed but could not finish everything asked of it. It sits
-   above the table, not in the row, because the row is what the delete removed. */
-.groups-table-notice { margin: 0 0 14px; }
-.groups-table-notice p { margin: 0 0 6px; }
-.groups-table-notice .btn { margin-top: 10px; }
-
 .caption-pictures-option {
   display: inline-flex; align-items: center; gap: 7px;
   color: var(--text-muted); font-size: 12px; cursor: pointer;
@@ -2735,8 +2712,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 /* Campaign list fills the viewport; only its rows scroll. */
 .console-app-campaigns > .console-content > .page-head { flex: none; }
 .campaigns-viewport { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.campaigns-notices { flex: none; max-block-size: min(8rem, 18dvh); overflow: auto; overflow-wrap: anywhere; }
-.campaigns-notices:empty { display: none; }
 .campaigns-viewport > .campaigns-table { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .campaigns-viewport .filter-bar, .campaigns-viewport .filter-summary { flex: none; }
 .campaigns-viewport .table-wrap { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
@@ -2749,7 +2724,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .campaigns-viewport .filter-field, .campaigns-viewport .filter-actions { flex-shrink: 0; }
   .campaigns-viewport .filter-field-search { min-width: 200px; }
   .campaigns-viewport .filter-summary { padding: 8px 12px; }
-  .campaigns-notices { max-block-size: min(5rem, 12dvh); }
 }
 
 /* Groups keeps its controls in view while each inventory scrolls independently. */
@@ -2773,7 +2747,7 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .groups-table-wrap thead th { position: sticky; top: 0; z-index: 2; }
 .groups-results .filter-summary p { margin: 0; }
 .groups-results .filter-summary > p:not([role]) { max-height: 3em; overflow: auto; }
-.groups-results > [role="alert"], .groups-results > .groups-table-notice { max-height: 12dvh; overflow: auto; }
+.groups-results > [role="alert"] { max-height: 12dvh; overflow: auto; }
 .unassigned-groups { position: relative; z-index: 10; }
 /* Confirmation backdrops must cover compact navigation as well as the results. */
 .unassigned-groups:has([aria-modal="true"]) { z-index: 60; }
@@ -3127,7 +3101,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   /* Campaigns: the list. */
   .campaigns-viewport, .campaigns-viewport > .campaigns-table { flex: none; overflow: visible; }
   .campaigns-viewport .table-wrap { flex: none; overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
-  .campaigns-notices { max-block-size: none; overflow: visible; }
 
   /* Groups: the inventories. */
   .console-app-groups > .console-content > .live-groups,
@@ -3135,7 +3108,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .groups-results > .groups-table-wrap { flex: none; overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
   .live-groups > .banner,
   .groups-results > [role="alert"],
-  .groups-results > .groups-table-notice,
   .groups-results .filter-summary > p:not([role]) {
     max-height: none;
     overflow: visible;
@@ -3274,19 +3246,11 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .icon-btn, .account-icon-button { min-width: 34px; min-height: 34px; }
 @media (pointer: coarse) { .icon-btn, .account-icon-button { min-width: 44px; min-height: 44px; } }
 [data-theme="dark"] .action-icon-primary { color: var(--canvas); }
-.workspace-notices { display: grid; gap: 8px; padding: 4px 12px; }
-.workspace-notice-label { display: inline-flex; align-items: center; gap: 7px; }
-.workspace-notices .attention-item { gap: 6px; color: var(--text-muted); }
-.workspace-notices .attention-item > strong { margin-inline-start: auto; color: var(--success-text); font-size: 12px; }
-.workspace-notices .attention-item + .attention-item { border-color: var(--border); }
 .workspace-empty { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 16px 0; }
 .workspace-empty .setup-actions { margin: 0; }
-@media (max-width: 1100px), (max-height: 700px) {
-  .console-sidebar > .workspace-notices { order: 3; flex: 1 0 100%; padding: 4px 0; }
-}
 .setting-fields[data-read-only] .setting-row.is-toggle { cursor: default; }
 
-/* Home statuses float above the schedule instead of consuming its row space. */
+/* One console-wide deck, outside page and table layout. */
 .console-app-home > .console-content { position: relative; }
 .console-app-home > .console-content > .page-head {
   min-height: 84px;
@@ -3294,21 +3258,33 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .console-app-home:not(.console-app-groups) > .console-content > .page-head > .page-heading {
   max-width: calc((100% - 360px) / 2 - 20px);
 }
-.floating-schedule-status {
-  position: absolute;
+.floating-console-status {
+  --status-opens-up: 1;
+  position: fixed;
   z-index: 45;
-  top: 18px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: auto;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom));
   width: min(360px, calc(100% - 32px));
   transition: width .18s ease;
   font-size: 12px;
 }
-.floating-schedule-status:has(.card-stack-item[data-depth="0"] details[open]) {
-  width: min(560px, calc(100% - 32px));
-  z-index: 60;
+.floating-console-status-home {
+  --status-opens-up: 0;
+  position: absolute;
+  top: 18px;
+  bottom: auto;
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
 }
-.floating-schedule-status .summary-warning {
+/* Modal messages stay with their controls; the global deck cannot cover them. */
+body:has([aria-modal="true"]) .floating-console-status { visibility: hidden; pointer-events: none; }
+.floating-console-status:has(.card-stack-item[data-depth="0"] details[open]) {
+  width: min(560px, calc(100% - 32px));
+  z-index: 45;
+}
+.floating-console-status .summary-warning {
   --summary-background: var(--surface);
   color: var(--text);
   padding: 10px 14px;
@@ -3318,24 +3294,24 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   background: linear-gradient(155deg, color-mix(in srgb, var(--summary-border) 12%, var(--surface)), var(--surface) 65%);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 12%, transparent), 0 2px 4px rgb(0 0 0 / .15), 0 14px 32px rgb(0 0 0 / .22);
 }
-.floating-schedule-status .summary-warning[data-tone="neutral"] { --summary-border: var(--border-strong); }
-.floating-schedule-status .summary-warning[data-tone="success"] { --summary-border: var(--success-border); }
-.floating-schedule-status .card-stack[data-edges] > .card-stack-item > .card-stack-face > .banner {
+.floating-console-status .summary-warning[data-tone="neutral"] { --summary-border: var(--border-strong); }
+.floating-console-status .summary-warning[data-tone="success"] { --summary-border: var(--success-border); }
+.floating-console-status .card-stack[data-edges] > .card-stack-item > .card-stack-face > .banner {
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 12%, transparent), 0 2px 4px rgb(0 0 0 / .15), 0 14px 32px rgb(0 0 0 / .22);
 }
-.floating-schedule-status .card-stack-head { line-height: 20px; block-size: 20px; align-items: center; }
-.floating-schedule-status .card-stack-head > strong { font-size: 12.5px; }
-.floating-schedule-status .summary-warning-preview { min-block-size: 18px; line-height: 18px; -webkit-line-clamp: 1; color: var(--text-muted); }
-.floating-schedule-status .summary-warning-preview > p { margin: 0; }
-.floating-schedule-status .summary-warning-disclosure > summary { line-height: 20px; color: var(--text); }
-.floating-schedule-status .summary-warning-disclosure > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 3px; }
-.floating-schedule-status .card-stack-pager { align-self: center; margin-block: 0; }
-.floating-schedule-status .card-stack-step { width: 26px; height: 26px; }
-.floating-schedule-status .summary-warning:has(details[open]) { border-bottom-color: transparent; border-radius: 14px 14px 0 0; }
-.floating-schedule-status .summary-warning:has(details[open]) .card-stack-head { block-size: auto; align-items: flex-start; }
-.floating-schedule-status .summary-warning:has(details[open]) .card-stack-head > strong { white-space: normal; overflow-wrap: anywhere; }
-.floating-schedule-status .summary-warning:has(details[open]) .summary-warning-preview { display: none; }
-.floating-schedule-status .summary-warning-extra {
+.floating-console-status .card-stack-head { line-height: 20px; block-size: 20px; align-items: center; }
+.floating-console-status .card-stack-head > strong { font-size: 12.5px; }
+.floating-console-status .summary-warning-preview { min-block-size: 18px; line-height: 18px; -webkit-line-clamp: 1; color: var(--text-muted); }
+.floating-console-status .summary-warning-preview > p { margin: 0; }
+.floating-console-status .summary-warning-disclosure > summary { line-height: 20px; color: var(--text); }
+.floating-console-status .summary-warning-disclosure > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 3px; }
+.floating-console-status .card-stack-pager { align-self: center; margin-block: 0; }
+.floating-console-status .card-stack-step { width: 26px; height: 26px; }
+.floating-console-status .summary-warning:has(details[open]) { border-bottom-color: transparent; border-radius: 14px 14px 0 0; }
+.floating-console-status .summary-warning:has(details[open]) .card-stack-head { block-size: auto; align-items: flex-start; }
+.floating-console-status .summary-warning:has(details[open]) .card-stack-head > strong { white-space: normal; overflow-wrap: anywhere; }
+.floating-console-status .summary-warning:has(details[open]) .summary-warning-preview { display: none; }
+.floating-console-status .summary-warning-extra {
   top: calc(100% - 1px);
   max-block-size: min(24rem, 55dvh, var(--status-details-space, 55dvh));
   overscroll-behavior: contain;
@@ -3345,28 +3321,42 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   border-radius: 0 0 14px 14px;
   padding: 8px 14px 14px;
 }
+.floating-console-status:not(.floating-console-status-home) .summary-warning:has(details[open]) {
+  border-top-color: transparent;
+  border-bottom-color: var(--summary-border);
+  border-radius: 0 0 14px 14px;
+}
+.floating-console-status:not(.floating-console-status-home) .summary-warning-extra {
+  top: auto;
+  bottom: calc(100% - 1px);
+  border-top: 1px solid var(--summary-border);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -12px 28px rgb(0 0 0 / .18);
+}
 @media (max-width: 1100px), (max-height: 740px) {
   .console-app-home > .console-content > .page-head { min-height: 0; }
   .console-app-home:not(.console-app-groups) > .console-content > .page-head > .page-heading { max-width: none; }
-  .floating-schedule-status,
-  .floating-schedule-status:has(.card-stack-item[data-depth="0"] details[open]) {
+  .floating-console-status,
+  .floating-console-status:has(.card-stack-item[data-depth="0"] details[open]) {
     --status-opens-up: 1;
     position: fixed;
     z-index: 45;
     top: auto;
     bottom: calc(16px + env(safe-area-inset-bottom));
+    right: auto;
     left: 50%;
     transform: translateX(-50%);
     width: min(360px, calc(100% - 32px));
     margin: 0;
   }
-  .floating-schedule-status:has(.card-stack-item[data-depth="0"] details[open]) { width: min(560px, calc(100% - 32px)); z-index: 60; }
-  .floating-schedule-status .summary-warning:has(details[open]) {
+  .floating-console-status:has(.card-stack-item[data-depth="0"] details[open]) { width: min(560px, calc(100% - 32px)); z-index: 45; }
+  .floating-console-status .summary-warning:has(details[open]) {
     border-top-color: transparent;
     border-bottom-color: var(--summary-border);
     border-radius: 0 0 14px 14px;
   }
-  .floating-schedule-status .summary-warning-extra {
+  .floating-console-status .summary-warning-extra {
     top: auto;
     bottom: calc(100% - 1px);
     border-top: 1px solid var(--summary-border);
@@ -3375,9 +3365,9 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
     box-shadow: 0 -12px 28px rgb(0 0 0 / .18);
   }
 }
-@media (prefers-reduced-motion: reduce) { .floating-schedule-status { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .floating-console-status { transition: none; } }
 @media (forced-colors: active) {
-  .floating-schedule-status .summary-warning { border-color: CanvasText; background: Canvas; }
+  .floating-console-status .summary-warning { border-color: CanvasText; background: Canvas; }
 }
 
 /* Channels: a group's or line's channel, and the Facebook and Telegram bands.

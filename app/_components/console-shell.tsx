@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowUpRight, Bot, CircleAlert } from "lucide-react";
 import { PRODUCT_NAME } from "@/src/config";
 // Type-only, so this drags none of that module's bot adapters in.
 import type { Attention } from "@/src/domains/console";
@@ -10,10 +9,11 @@ import { AutoRefresh } from "@/app/_components/auto-refresh";
 import { Disclosure } from "@/app/_components/disclosure";
 import { SignOut } from "./sign-out";
 import { AccountLink } from "./account-link";
+import { ConsoleStatusOutlet, ConsoleStatusProvider, PageNotice } from "./console-status";
 
 /**
- * The console frame: a fixed sidebar carrying the brand, workspace notices that
- * only appears when the bot needs something, the section nav, and the operator;
+ * The console frame: a fixed sidebar carrying the brand, navigation and operator,
+ * plus one floating status deck shared by every page;
  * everything else renders to the right. Narrow or short, the sidebar becomes a
  * bar across the top and the nav waits behind its Menu button.
  */
@@ -25,6 +25,7 @@ export function ConsoleShell({
   homeLayout,
   campaignsLayout,
   groupsLayout,
+  diagnosticsEnabled = false,
 }: {
   children: ReactNode;
   counts: NavCounts;
@@ -33,6 +34,7 @@ export function ConsoleShell({
   homeLayout?: boolean;
   campaignsLayout?: boolean;
   groupsLayout?: boolean;
+  diagnosticsEnabled?: boolean;
 }) {
   const navigation = <>
     <ConsoleNav counts={counts} />
@@ -44,6 +46,7 @@ export function ConsoleShell({
   </>;
 
   return (
+    <ConsoleStatusProvider diagnosticsEnabled={diagnosticsEnabled}>
     <div className={groupsLayout ? "console-app console-app-home console-app-groups" : homeLayout ? "console-app console-app-home" : campaignsLayout ? "console-app console-app-campaigns" : "console-app"}>
       <aside className="console-sidebar">
         <div className="console-brand">
@@ -58,37 +61,19 @@ export function ConsoleShell({
           <span className="console-brand-name">{PRODUCT_NAME}</span>
         </div>
 
-        {attention.length > 0 ? (
-          <div className="workspace-notices" role="status" aria-label="Workspace status">
-            {attention.map((item) => {
-              const body = (
-                <>
-                  <span className="workspace-notice-label">{item.label === "No bot yet" ? <Bot size={15} aria-hidden="true" /> : <CircleAlert size={15} aria-hidden="true" />}{item.label}</span>
-                  {item.detail ? <strong>{item.detail}</strong> : null}
-                  {item.href ? <ArrowUpRight size={13} aria-hidden="true" /> : null}
-                </>
-              );
-              // An item with a view that isolates it becomes the way to reach
-              // it; one with nowhere to go stays the text it always was.
-              return item.href ? (
-                <Link prefetch={false} className="attention-item attention-link" key={item.label} href={item.href}>
-                  {body}
-                </Link>
-              ) : (
-                <span className="attention-item" key={item.label}>
-                  {body}
-                </span>
-              );
-            })}
-          </div>
-        ) : null}
-
         {/* Every page collapses to the same bar once the layout is compact; wider
             than that the disclosure is display: contents and this is the sidebar. */}
         <Disclosure className="console-menu" label="Menu">{navigation}</Disclosure>
       </aside>
 
-      <section className="console-content">{children}</section>
+      <section className="console-content">
+        {attention.length ? <PageNotice heading="Workspace status" actions={<>{attention.filter(item => item.href).map(item => <p key={item.label}><Link prefetch={false} href={item.href!}>Review {item.label.toLowerCase()}</Link></p>)}</>}>{attention.map(item => <p key={item.label}>
+          <strong>{item.label}</strong>{item.detail ? ` · ${item.detail}` : ""}
+        </p>)}</PageNotice> : null}
+        {children}
+        <ConsoleStatusOutlet home={Boolean(homeLayout)} />
+      </section>
     </div>
+    </ConsoleStatusProvider>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import { IconButton } from "@/app/_components/icon-button";
@@ -42,11 +43,10 @@ export function CaptionEditorScreen({ slug, variant, detail, writable, saveUnava
     : !trackingGate.allowed ? trackingGate.reason : undefined;
 
   return <><SyncNotice sync={detail.sync} />
-    {!detail.preview.ok || !detail.campaign.ok || !detail.writes.ok ? <div className="campaign-read-notice" role="status">
+    {!detail.preview.ok || !detail.campaign.ok || !detail.writes.ok ? <PageNotice heading="Caption editor data unavailable" priority={80} actions={<IconButton type="button" label="Retry" tooltip="Retry" icon={RefreshCw} onClick={() => router.refresh()} />}>
       <div><strong>Could not refresh caption editor.</strong> {preview && campaign ? "Showing the last loaded data. " : "Required campaign data is unavailable. "}
         {!detail.campaign.ok ? detail.campaign.error.detail : !detail.preview.ok ? detail.preview.error.detail : !detail.writes.ok ? detail.writes.error.detail : ""}</div>
-      <IconButton type="button" label="Retry" tooltip="Retry" icon={RefreshCw} onClick={() => router.refresh()} />
-    </div> : null}
+    </PageNotice> : null}
     {preview && campaign?.data ? <CaptionEditor key={`${slug}:${variant}`} slug={slug} variant={variant}
       name={campaign.data.source === "console" ? campaign.data.name : campaignTitle(slug)} captions={preview.data.captions} tracking={preview.data.tracking} trackingUnavailableReason={trackingReason}
       writable={writable} saveUnavailableReason={reason} aiUnavailableReason={aiUnavailableReason} images={images} />
@@ -256,16 +256,15 @@ export function CaptionEditor({ slug, variant, name, captions, writable, saveUna
         <span className="page-action-note" role="status">{pending ? "Saving caption…" : dirty ? "Unsaved changes" : ""}</span>
         <button type="button" className="btn" disabled={pending} onClick={() => dirty ? setCancelOpen(true) : clearAndLeave()}>Cancel</button>
         <IconButton type="button" label="Save caption" tooltip={pending ? "Saving…" : "Save caption"} icon={Save} variant="primary" className=" caption-save" pending={pending} onClick={save} disabled={locked || !dirty || !draft.text.trim() || stale || tooLarge || Boolean(saveUnavailableReason) || (trackingDirty && Boolean(trackingUnavailableReason))} /></>} />
-    <div className="page-notices">
-      {saveUnavailableReason ? <p className="card-note">{saveUnavailableReason}</p> : null}
-      {error || stale ? <p className="caption-error" role="alert">{error ?? (trackingStale ? "Campaign tracking changed since this draft was started. Your draft is kept. Reset to latest before saving." : "Captions changed since this draft was started. Your draft is kept. Reset to latest before saving.")}</p> : null}
-      {storageNotice ? <p className="card-note" role="status">{storageNotice}</p> : null}
-      {fromEarlierVisit ? <p className="caption-restored" role="status">
+    <>
+      {saveUnavailableReason ? <PageNotice heading="Caption controls limited" priority={90}>{saveUnavailableReason}</PageNotice> : null}
+      {error || stale ? <PageNotice heading="Caption needs attention" tone="error">{error ?? (trackingStale ? "Campaign tracking changed since this draft was started. Your draft is kept. Reset to latest before saving." : "Captions changed since this draft was started. Your draft is kept. Reset to latest before saving.")}</PageNotice> : null}
+      {storageNotice ? <PageNotice heading="Draft storage notice">{storageNotice}</PageNotice> : null}
+      {fromEarlierVisit ? <PageNotice heading="Unsaved caption draft restored" tone="neutral" actions={<button type="button" className="caption-reset link" disabled={locked} onClick={reset}>Load the saved caption</button>}>
         This is an unsaved draft kept from an earlier visit, not the caption that is saved now. The assistant works from what is shown here.{" "}
-        <button type="button" className="caption-reset link" disabled={locked} onClick={reset}>Load the saved caption</button>
-      </p> : null}
-      {tooLarge ? <p className="caption-error" role="alert">The captions are too large to save. Shorten them and try again.</p> : null}
-    </div>
+      </PageNotice> : null}
+      {tooLarge ? <PageNotice heading="Captions are too large" tone="error">The captions are too large to save. Shorten them and try again.</PageNotice> : null}
+    </>
     <CaptionWorkspace key={resetCount} name={name} variantLabel={variant === "new" ? String(draft.base.length + 1) : variant}
       footer={dirty || stale ? <IconButton type="button" label="Reset to latest" tooltip="Reset to latest" icon={RotateCcw} className="caption-reset link" disabled={locked} onClick={reset} /> : null}
       slug={slug} tracking={draft.tracking} trackingUnavailableReason={trackingUnavailableReason}

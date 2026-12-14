@@ -55,6 +55,7 @@ export async function Shell({ children, overview, summary, live, homeLayout, cam
   return (
     <SessionBoundary uid={user.uid}><TimezoneProvider zone={zone}>
       <ConsoleShell
+        diagnosticsEnabled={Boolean(workspace && hasBot(workspace))}
         counts={counts}
         attention={attention}
         operator={operator}

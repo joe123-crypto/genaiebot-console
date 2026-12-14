@@ -123,7 +123,7 @@ export function PaginatedPicker({ kind, exclude = [], close, choose, schedule, l
       {children}
       <label className="modal-label" htmlFor={`picker-${kind}`}>Search {kind}</label>
       <input ref={input} id={`picker-${kind}`} className="modal-input" type="search" value={search} disabled={saving} onChange={event => setSearch(event.target.value)} />
-      <SyncNotice sync={data.page?.sync} error={data.error} />
+      <SyncNotice inline sync={data.page?.sync} error={data.error} />
       {schedule && !schedule.gate.allowed ? <p className="card-note">{schedule.gate.reason}</p> : null}
       <div className="campaign-group-options" role="group" aria-label={`Available ${kind}`} aria-busy={saving}>
         {listed.map(({ choice: row, campaignCountLabel }) => {

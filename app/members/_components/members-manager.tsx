@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { InfoPopover } from "@/app/_components/info-popover";
 
 import { IconButton } from "@/app/_components/icon-button";
@@ -121,8 +122,8 @@ export function MembersManager({ self, viewerRole, workspaceName, people, invite
   }
 
   return <div className="members-page">
-    {error ? <p className="banner" role="alert">{error}</p> : null}
-    {notice ? <p className="banner banner-ok" role="status">{notice}</p> : null}
+    {error ? <PageNotice heading="Member action failed" tone="error">{error}</PageNotice> : null}
+    {notice ? <PageNotice heading="Workspace updated" tone="success">{notice}</PageNotice> : null}
 
     <Section title={`People (${people.length} of ${MAX_MEMBERS})`} className="settings-card">
       <ul className="member-list">

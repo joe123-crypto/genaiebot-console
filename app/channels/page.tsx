@@ -28,7 +28,7 @@ export default async function ChannelsPage() {
   // Account controls must render even if the campaign/membership bridge stalls.
   // Both data sources load independently inside AccountManager.
   return (
-    <SessionBoundary uid={operator.uid}><ConsoleShell counts={{}} operator={{ name: operator.name, meta: await sidebarMeta(operator.email, workspace) }}>
+    <SessionBoundary uid={operator.uid}><ConsoleShell diagnosticsEnabled counts={{}} operator={{ name: operator.name, meta: await sidebarMeta(operator.email, workspace) }}>
       <ReadOnlyNotice area="lines" />
       <AccountManager writesEnabled={ACCOUNT_WRITES_ENABLED && mayChange} configWrites={WRITES_ENABLED && mayChange} memberReadOnly={!mayChange}>
         <FacebookAccounts writable={WRITES_ENABLED && mayChange} />

@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import { StatusLabel } from "@/app/_components/status-label";
 import { notifyLiveChange } from "@/app/_components/use-live";
 
@@ -47,7 +48,7 @@ export function CampaignStatus({ storeEnabled, cronEnabled, offLabel }: {
 
 /** Said under the heading of a campaign with no cron, whatever its switch says. */
 export function NoCronNotice() {
-  return <div className="banner banner-warning banner-slim" role="note">{NO_CRON_NOTE}</div>;
+  return <PageNotice heading="Campaign is not scheduled">{NO_CRON_NOTE}</PageNotice>;
 }
 
 /**

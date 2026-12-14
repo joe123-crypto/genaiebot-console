@@ -1,5 +1,6 @@
 "use client";
 
+import { PageNotice } from "@/app/_components/console-status";
 import Link from "next/link";
 import { InfoPopover } from "@/app/_components/info-popover";
 
@@ -358,16 +359,13 @@ export function GroupsTable({
         /* Deliberately outside the table body. A delete removes its own row, so
            a warning rendered inside that row would unmount with it the moment
            the revalidated groups arrive. */
-        <div className="groups-table-notice modal-warning" role="status">
+        <PageNotice heading={`Deleted ${incomplete.label}: follow-up needed`} actions={<button type="button" className="btn" onClick={() => setIncomplete(null)}>Dismiss</button>}>
           <p>
             <strong>Deleted {incomplete.label}.</strong> Not everything asked for alongside it
             came off:
           </p>
           <ul>{incomplete.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
-          <button type="button" className="btn" onClick={() => setIncomplete(null)}>
-            Dismiss
-          </button>
-        </div>
+        </PageNotice>
       ) : null}
 
       <FilterSummary
