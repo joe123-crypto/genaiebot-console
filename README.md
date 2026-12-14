@@ -62,6 +62,10 @@ resolves the authenticated user and fresh workspace membership once; its views
 share that verified target, with per-workspace request deduplication and private
 pairing-session filtering. Writes retain their independent fresh access checks.
 Hidden tabs suspend polling. Existing read endpoints remain compatible.
+Channels account status and membership reads join these batches. Idle account
+status follows the aligned 30-second page heartbeat; active QR sessions retain
+fast checks. Account actions and private pairing-session reads use their dedicated
+routes, and each request still verifies current workspace access.
 
 The navigation shell displays bot quota estimates at 60%, 80% and 90%, links to
 Google's actual usage dashboard, and labels partial-day coverage and exclusions.
