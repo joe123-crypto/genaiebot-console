@@ -153,8 +153,8 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
       await refresh();
     }
   }, [sessionId, refresh, ensureLineConfig]);
-  usePolling(refresh, 5000, !busy);
-  usePolling(refreshMembership, 60_000, !busy);
+  usePolling(refresh, sessionWaiting ? 5000 : 30_000, !busy, !sessionWaiting);
+  usePolling(refreshMembership, 60_000, !busy, true);
   usePolling(pollSession, 2000, Boolean(sessionWaiting && !pairingError));
   useEffect(() => {
     function update() { setAvailable(navigator.onLine && document.visibilityState === 'visible'); }

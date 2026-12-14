@@ -1,4 +1,5 @@
 import { authFetch } from "@/src/lib/auth-browser";
+import { batchRead, batchingEnabled, LiveBatchError } from "@/app/_components/live-batch";
 
 /** A refused account call, with the status the console's account API answered. */
 export class AccountRequestError extends Error {
@@ -7,6 +8,16 @@ export class AccountRequestError extends Error {
 
 /** GET, or POST with a JSON body, to the console's own account API. */
 export async function request<T>(url: string, body?: Record<string, unknown>): Promise<T> {
+  // Only public read views join the page batch. Actions and private QR
+  // sessions retain their dedicated routes and fresh authorization.
+  const view = url === '/api/accounts' ? 'accounts' : url === '/api/account-membership' ? 'lines' : null;
+  if (body === undefined && view && batchingEnabled()) {
+    try { return await batchRead<T>(view, new URLSearchParams(), AbortSignal.timeout(65_000)); }
+    catch (error) {
+      if (error instanceof LiveBatchError) throw new AccountRequestError(error.status, error.message);
+      throw error;
+    }
+  }
   const response = await authFetch(url, { cache: 'no-store', signal: AbortSignal.timeout(65_000),
     ...(body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
   const value = await response.json();

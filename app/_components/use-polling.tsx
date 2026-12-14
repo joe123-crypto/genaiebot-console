@@ -9,7 +9,7 @@ import { useEffect } from "react";
  * watching finish -- a WhatsApp pairing, a bot being created -- where the
  * interval is the caller's to choose and seconds matter.
  */
-export function usePolling(read: () => Promise<void>, interval: number, enabled = true) {
+export function usePolling(read: () => Promise<void>, interval: number, enabled = true, align = false) {
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
@@ -21,7 +21,9 @@ export function usePolling(read: () => Promise<void>, interval: number, enabled 
       running = true;
       await read();
       running = false;
-      if (!stopped && active) timer = setTimeout(tick, interval);
+      // Page status reads share the live heartbeat, independent of how long
+      // their last request took. Operation polling keeps its normal delay.
+      if (!stopped && active) timer = setTimeout(tick, align ? interval - Date.now() % interval : interval);
     }
     function availability() {
       const previous = active;
@@ -40,5 +42,5 @@ export function usePolling(read: () => Promise<void>, interval: number, enabled 
       window.removeEventListener('online', availability);
       window.removeEventListener('offline', availability);
     };
-  }, [read, interval, enabled]);
+  }, [read, interval, enabled, align]);
 }
