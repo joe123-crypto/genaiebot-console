@@ -1,6 +1,8 @@
 "use server";
 
+import { redirect } from "next/navigation";
 import { requireOperator } from "@/src/lib/auth";
+import { requireOnboarding } from "@/src/lib/onboarding";
 import { botTarget, finishOnboarding, getWorkspace } from "@/src/lib/workspace";
 import { writeDenial } from "@/src/lib/workspace-guard";
 import { recordChannelLinked } from "@/src/lib/line-registry";
@@ -44,6 +46,13 @@ export async function confirmOnboardingChannelAction(channel: "facebook" | "tele
   } catch {
     return { ok: false, detail: "Your connection could not be confirmed. Try again shortly." } as const;
   }
+}
+
+/** Campaign creation is optional once the earlier setup steps are satisfied. */
+export async function skipOnboardingCampaignAction(): Promise<void> {
+  await requireOnboarding("campaign");
+  await finishOnboarding();
+  redirect("/");
 }
 
 /**
