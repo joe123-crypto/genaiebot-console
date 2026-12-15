@@ -124,7 +124,7 @@ export function TelegramAccounts({ initial = null, writable, onboarding }: {
   }, [reload, onboarding]);
 
   useEffect(() => {
-    if (!onboarding || initialized.current || !writable || view?.availability !== 'on') return;
+    if (!onboarding || initialized.current || !writable || !current || view?.availability !== 'on') return;
     // Defer the mutation until after effect cleanup, so a development Strict
     // Mode mount cannot start and immediately cancel the only QR attempt.
     const timer = setTimeout(() => {
@@ -141,7 +141,7 @@ export function TelegramAccounts({ initial = null, writable, onboarding }: {
       });
     }, 0);
     return () => clearTimeout(timer);
-  }, [onboarding, writable, view, advance]);
+  }, [onboarding, writable, view, advance, current]);
 
   useEffect(() => {
     if (connecting?.step !== 'qr' || !connecting.line || !connecting.attemptId || connectError || pending) return;

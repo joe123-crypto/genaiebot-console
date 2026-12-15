@@ -45,10 +45,10 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
   const initialized = useRef(false);
 
   useEffect(() => {
-    if (!onboarding || initialized.current || view?.availability !== 'on') return;
+    if (!onboarding || initialized.current || !current || view?.availability !== 'on') return;
     initialized.current = true;
     setConnecting({ ...EMPTY_CONNECT, name: initialChannelName(view.lines, 'fb', onboarding.defaultName) });
-  }, [onboarding, view]);
+  }, [onboarding, view, current]);
   const report = (outcome: FacebookOutcome) => setNotice(outcome.ok ? { ok: true, text: outcome.message } : { ok: false, text: outcome.detail });
 
   const run = (line: string, what: 'check' | 'refresh') => {
@@ -104,9 +104,9 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
       <h2 className="card-title">Connect Facebook</h2>
       {!current ? <p role="alert">{view.availability === 'error' ? view.detail : 'Facebook account status is synchronizing.'} <button type="button" className="btn" disabled={loading} onClick={() => void reload()}>{loading ? 'Checking…' : 'Retry connection'}</button></p> : null}
       {connectError ? <PageNotice heading="Facebook connection failed" tone="error">{connectError}</PageNotice> : null}
-      {connecting ? <form onSubmit={(event) => { event.preventDefault(); if (!pending && writable) connect(); }}>
-        <ConnectFacebookFields draft={connecting} onChange={setConnecting} disabled={pending || !writable} hideName />
-        <div className="setup-actions"><button type="submit" className="btn btn-primary" disabled={pending || !writable}>
+      {connecting ? <form onSubmit={(event) => { event.preventDefault(); if (!pending && writable && current && !loading) connect(); }}>
+        <ConnectFacebookFields draft={connecting} onChange={setConnecting} disabled={pending || !writable || !current || loading} hideName />
+        <div className="setup-actions"><button type="submit" className="btn btn-primary" disabled={pending || !writable || !current || loading}>
           {pending ? 'Connecting Facebook…' : 'Connect Facebook'}</button></div>
       </form> : null}
     </section>

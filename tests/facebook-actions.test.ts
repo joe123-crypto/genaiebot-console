@@ -51,6 +51,12 @@ describe("Facebook account actions", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("preserves the display index freshness alongside account status", async () => {
+    const sync = { stale: true, state: "stale", revision: "1", syncedAt: "2026-12-15T00:00:00Z" };
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, status: 200, lines: [], sync }));
+    expect(await loadFacebookLines()).toEqual({ availability: "on", lines: [], sync });
+  });
+
   it("reads Facebook as off rather than failing the page", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ ok: false, status: 503, error: "Facebook groups are not enabled on this bot." }, { status: 503 }));
     expect(await loadFacebookLines()).toEqual({ availability: "off", lines: [] });

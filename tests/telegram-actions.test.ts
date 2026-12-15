@@ -21,6 +21,12 @@ beforeEach(() => { config.writes = true; fetchMock.mockReset(); vi.stubGlobal("f
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Telegram account actions", () => {
+  it("preserves the display index freshness alongside account status", async () => {
+    const sync = { stale: true, state: "stale", revision: "1", syncedAt: "2026-12-15T00:00:00Z" };
+    fetchMock.mockResolvedValueOnce(ok({ lines: [], sync }));
+    expect(await loadTelegramLines()).toEqual({ availability: "on", lines: [], sync });
+  });
+
   it("signs in with phone and code, and leaves reading the chats to its own request", async () => {
     fetchMock
       .mockResolvedValueOnce(ok({ line: "tg-shop1", step: "code_sent", codeLength: 5, delivery: "app" }))

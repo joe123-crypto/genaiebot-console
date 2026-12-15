@@ -67,6 +67,16 @@ status follows the aligned 30-second page heartbeat; active QR sessions retain
 fast checks. Account actions and private pairing-session reads use their dedicated
 routes, and each request still verifies current workspace access.
 
+Facebook and Telegram account cards distinguish an unavailable status read from
+a confirmed empty account list. Failed reads retain loaded accounts, mark their
+status unavailable, and retry once a minute while the page is visible and online.
+The Channels Refresh button checks all three platforms. Home retains its
+five-minute Facebook and Telegram polling interval and labels stale index data.
+The companion [channel account display patch](integrations/genaebot-channel-status-index.patch)
+serves account lists from the bot's shared local display index without additional
+Firestore directory reads. Apply it to the bot before rolling out this console
+to preserve account visibility during a quota outage.
+
 The navigation shell displays bot quota estimates at 60%, 80% and 90%, links to
 Google's actual usage dashboard, and labels partial-day coverage and exclusions.
 It also shows per-channel failed/partial run results, held Facebook destinations,
