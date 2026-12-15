@@ -133,7 +133,7 @@ See [the backend integration and trial measurement instructions](integrations/RE
 
 | Screen | State |
 |---|---|
-| Overview | Live. Discovery-based group counts, today's planned ads, slots, per-line reach. All-time and daily link clicks require the companion bot update that reports totals; without it the card says so rather than showing a count. |
+| Overview | Live. Group/chat memberships and connected accounts across WhatsApp, Facebook and Telegram, with compact platform indicators and per-platform breakdowns in the information popovers. Shared destinations may count under more than one account. Failed reads retain labeled last-available values and make current totals partial. Today's planned ads, slots and per-line reach remain in the timeline. All-time and daily link clicks require the companion bot update that reports totals; without it the card says so rather than showing a count. |
 | Groups | Live. One searchable, filterable table: DMC, members, caps, rotation, expandable notes. **Join group** requests membership through an active, connected line using an invite link; requires the [companion bot update](integrations/README.md#joining-whatsapp-groups). Groups appear through normal discovery after membership is granted. |
 | Campaigns | Live. Searchable and filterable, with New campaign creation when the companion bot support is deployed. Each row can switch its campaign off and on. |
 | Campaign preview | Live. Campaign Details shows estimated link clicks as a total and by group. Caption templates can be added, edited and deleted when writes are enabled; saved previews include per-group refs and links. Pictures are shown from the bot's asset index; adding and removing them is not wired up. |

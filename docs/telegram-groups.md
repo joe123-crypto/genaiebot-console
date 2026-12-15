@@ -51,7 +51,7 @@ volume.
 | Channels | one card per account: sign-in state, chat count, Check sign-in, Refresh chats, Reconnect, Disconnect |
 | Groups | Telegram chats with a badge, "1 a day" in the cap column, Signed out when the account is |
 | Campaigns | "+ N on Telegram" beside the WhatsApp count; a "Telegram chats" figure on the campaign page |
-| Home / Schedule | a warning card when a Telegram account is signed out or disconnected |
+| Home / Schedule | group/chat and connected-account totals with a Telegram breakdown, refreshed every 30 seconds; a warning card when an account is signed out or disconnected |
 
 Send-safety warnings and the timeline stay WhatsApp-only. The bot reports Telegram counts in
 `telegramCount` / `telegramAccounts`, apart from `targetCount` / `accounts`.

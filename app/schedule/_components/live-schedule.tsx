@@ -6,11 +6,7 @@ import { canAddScheduleEntry, canEditSchedule, canEditScheduleEntries } from "@/
 import { minutesOfDay, plural } from "@/src/lib/format";
 import { SyncNotice, syncProblem, useRosterFreshness } from "@/app/_components/live-page";
 import { SignedOutFacebookNotice, SignedOutTelegramNotice, StoppedLinesNotice } from "@/app/_components/line-notice";
-import { loadFacebookLines } from "@/app/channels/facebook-actions";
-import type { FacebookLine } from "@/src/lib/facebook-types";
-import { loadTelegramLines } from "@/app/channels/telegram-actions";
-import type { TelegramLine } from "@/src/lib/telegram-types";
-import { useLineAvailability } from "@/app/_components/use-line-availability";
+import { useHomeChannelStatus } from "./use-home-channel-status";
 import { stoppedLines } from "@/src/domains/line-availability";
 import type { SummaryWarning } from "./entry-timeline";
 import { liveFetch, useLivePoll } from "@/app/_components/use-live";
@@ -59,32 +55,24 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
       .catch(() => { /* The schedule's own warnings do not depend on this. */ });
     return () => controller.abort();
   }, []);
-  /** Facebook accounts that are not posting. Read once: a sign-in changes only
-   *  when a check, a refresh or a post finds it gone, and Channels says more. */
-  const [facebookDown, setFacebookDown] = useState<FacebookLine[]>([]);
-  useEffect(() => {
-    let live = true;
-    loadFacebookLines()
-      .then((view) => { if (live && view.availability === "on") setFacebookDown(view.lines.filter((line) => !line.hasSession || !line.signedIn)); })
-      .catch(() => { /* Facebook is optional; the schedule never waits for it. */ });
-    return () => { live = false; };
-  }, []);
-  /** The same for Telegram accounts. */
-  const [telegramDown, setTelegramDown] = useState<TelegramLine[]>([]);
-  useEffect(() => {
-    let live = true;
-    loadTelegramLines()
-      .then((view) => { if (live && view.availability === "on") setTelegramDown(view.lines.filter((line) => !line.hasSession || !line.signedIn)); })
-      .catch(() => { /* Telegram is optional; the schedule never waits for it. */ });
-    return () => { live = false; };
-  }, []);
+  const channels = useHomeChannelStatus();
+  const facebookDown = channels.facebook.health === "live" && channels.facebook.availability === "on"
+    ? channels.facebook.lines.filter(line => !line.hasSession || !line.signedIn) : [];
+  const telegramDown = channels.telegram.health === "live" && channels.telegram.availability === "on"
+    ? channels.telegram.lines.filter(line => !line.hasSession || !line.signedIn) : [];
   useLivePoll(read, !editing);
   const gate = canEditSchedule(writable, data?.writes);
   const addGate = canAddScheduleEntry(writable, data?.writes);
   const entryGate = canEditScheduleEntries(writable, data?.writes);
   /* Shared with the counts beside it: the store reads the gateway once for both. */
-  const availability = useLineAvailability();
-  const stopped = stoppedLines(availability.map, availability.summaries);
+  const availability = channels.whatsapp;
+  const stopped = availability.accountsHealth === "live" ? stoppedLines(availability.map, availability.summaries) : [];
+  const unavailable = [
+    ...(availability.accountsHealth === "error" || availability.accountsHealth === "stale" ? ["WhatsApp account status"] : []),
+    ...(availability.summariesHealth === "error" || availability.summariesHealth === "stale" ? ["WhatsApp group counts"] : []),
+    ...(["facebook", "telegram"] as const).flatMap(channel => channels[channel].health === "error" || channels[channel].health === "stale"
+      ? [channel === "facebook" ? "Facebook" : "Telegram"] : []),
+  ];
   /** Home's warnings beyond the overlaps, most urgent first: stale data puts
    *  every other card in doubt, and a stopped line is posting nothing now,
    *  where an overlap is only a risk. The timeline adds the overlaps last. */
@@ -92,10 +80,12 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
   if (rosterExpired || syncProblem(data?.sync, error)) warnings.push({ key: "sync", name: "The schedule may be out of date",
     priority: 80,
     render: (pager) => <SyncNotice compact sync={data?.sync} error={rosterExpired ? "Group discovery could not be verified. Posting counts are unavailable; your draft is kept." : error} pager={pager} /> });
+  if (unavailable.length) warnings.push({ key: `channels:${unavailable.join(",")}`, name: "Channel status unavailable",
+    render: pager => <SummaryWarningCard heading="Channel status unavailable" rows={[`${unavailable.join(", ")} could not be refreshed. Last available values are labeled in the summary and excluded from current totals.`]} pager={pager} /> });
   // Keyed by the lines, so a line that stops while another card is in front still comes to the top.
   if (stopped.length) warnings.push({ key: `lines:${stopped.map(({ id }) => id).join(",")}`, count: stopped.length,
     name: `${plural(stopped.length, "line")} not posting`,
-    render: (pager) => <StoppedLinesNotice compact state={availability} pager={pager} /> });
+    render: (pager) => <StoppedLinesNotice compact state={{ ...availability, summaries: availability.summariesHealth === "live" ? availability.summaries : null }} pager={pager} /> });
   if (facebookDown.length) warnings.push({ key: `facebook:${facebookDown.map(({ line }) => line).join(",")}`, count: facebookDown.length,
     name: `${plural(facebookDown.length, "Facebook account")} not posting`,
     render: (pager) => <SignedOutFacebookNotice lines={facebookDown} pager={pager} /> });
@@ -115,5 +105,5 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
       addUnavailableReason={addGate.allowed ? undefined : addGate.reason}
       onEditingChange={setEditing}
       safetyContext={safetyContext}
-      summary={<ScheduleCounts campaignsToday={new Set(data.slots.map((slot) => slot.slug)).size} />} /> : <p role="status">Loading the live schedule…</p>}</>;
+      summary={<ScheduleCounts channels={channels} campaignsToday={new Set(data.slots.map((slot) => slot.slug)).size} />} /> : <p role="status">Loading the live schedule…</p>}</>;
 }

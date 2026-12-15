@@ -1672,9 +1672,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .schedule-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; flex: 1 1 440px; min-width: 0; }
 .schedule-count { min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 12px 14px; overflow-wrap: anywhere; }
 .schedule-count .stat-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* This was the existing two-line group warning. Reserve its space even when
-   no line is stopped, so warning changes cannot resize the summary. */
-.schedule-count-groups .stat-note:last-child { block-size: 2lh; flex: none; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .schedule-count .stat-value { font-size: 22px; margin-top: 2px; }
 @media (max-width: 760px) { .schedule-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
@@ -3395,3 +3392,13 @@ body:has([aria-modal="true"]) .floating-console-status { visibility: hidden; poi
 .facebook-times { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; }
 
 .telegram-login-qr { display: block; margin: 0 auto; max-width: 100%; height: auto; background: white; border-radius: 8px; }
+
+/* Keep channel details out of the timeline flow; the summary stays one note tall. */
+.channel-count-breakdown { display: grid; gap: 4px; margin: 8px 0 0; font-size: 12px; color: var(--text-muted); }
+.channel-count-breakdown > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.channel-count-breakdown dt { font-weight: 500; }
+.channel-count-breakdown dd { margin: 0; overflow-wrap: anywhere; }
+.schedule-count .channel-count-note { display: flex; align-items: center; gap: 6px; block-size: 18px; line-height: 18px; }
+.channel-count-marks { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.channel-count-marks > span { display: inline-flex; }
+.channel-count-breakdown + p { margin-top: 12px; }

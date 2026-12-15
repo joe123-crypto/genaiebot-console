@@ -1,11 +1,10 @@
 "use client";
+import { WhatsAppMark, FacebookMark, TelegramMark } from "@/app/_components/channel-badge";
 import { InfoPopover } from "@/app/_components/info-popover";
 import { useEffect, useState } from "react";
 import { LiveError, liveFetch, useLivePoll } from "@/app/_components/use-live";
 import { useNavigationCounts } from "@/app/_components/live-shell";
-import { useLineAvailability } from "@/app/_components/use-line-availability";
-import { plural } from "@/src/lib/format";
-import { lineIds, stoppedLines } from "@/src/domains/line-availability";
+import { homeChannelSummaries, currentMetrics, type HomeChannelStatus, type ChannelSummary } from "@/src/domains/home-channel-status";
 
 /** Each source answers for one card, so a failing one leaves the others standing. */
 type ClickTotals = { totalClicks: number; todayClicks: number; todayPartial: boolean };
@@ -13,11 +12,7 @@ const formatCount = new Intl.NumberFormat();
 const CLICK_TOTALS_INTERVAL = 180_000;
 
 /** The numbers beside the overlap card come from independent live sources. */
-export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
-  /* The line reads live in the shared store, so this card, the Groups table
-     and a campaign's assignments cost one gateway call between them -- and all
-     three answer the question with the same function. */
-  const availability = useLineAvailability();
+export function ScheduleCounts({ campaignsToday, channels }: { campaignsToday: number; channels: HomeChannelStatus }) {
   const { campaigns } = useNavigationCounts();
   const [clicks, setClicks] = useState<ClickTotals | null>(null);
   /** The status of the last failed read, 0 when it never reached the route. */
@@ -42,36 +37,18 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
    *  outage, and the card says so instead of reading as dead. */
   const needsBot = clicksFailed === 400 || clicksFailed === 404;
 
-  const summaries = availability.summaries;
-  const membership = summaries
-    ? { groups: summaries.reduce((total, line) => total + line.groupCount, 0), lines: summaries.length }
-    : null;
-  /* The `default` a gateway invents for a workspace that has made no lines is
-     not a line, and `lineAvailabilities` has already dropped it -- so this
-     counts exactly what the Lines page lists. */
-  const linked = availability.map.readable
-    ? {
-      connected: [...availability.map.lines.values()].filter((line) => line.standing === "posting").length,
-      total: lineIds(availability.map, summaries).length,
-    }
-    : null;
-  const stopped = stoppedLines(availability.map, summaries);
-  /** Exact: every count comes from the lines view, not from a paginated table. */
-  const stoppedGroups = stopped.reduce((total, line) => total + (line.groupCount ?? 0), 0);
-  const standings = [...new Set(stopped.map(({ line }) => line.label.replace(/…$/, "").toLowerCase()))]
-    .map((label) => `${stopped.filter(({ line }) => line.label.replace(/…$/, "").toLowerCase() === label).length} ${label}`)
-    .join(" · ");
+  const summaries = homeChannelSummaries(channels);
+  const groups = currentMetrics(summaries, "groups");
+  const connections = currentMetrics(summaries, "connections");
+  const linked = connections.values.reduce((sum, value) => ({ connected: sum.connected + value.connected, total: sum.total + value.total }), { connected: 0, total: 0 });
+
+  const platforms = summaries.filter(summary => !summary.excluded && ((summary.groups.value ?? 0) > 0 || (summary.connections.value?.total ?? 0) > 0));
 
   return <div className="schedule-counts" role="status">
     <div className="schedule-count schedule-count-groups">
-      <div className="stat-label heading-with-info">Groups<InfoPopover label="Group counts">Configured group assignments across your WhatsApp lines. Delivery depends on each line’s connection.</InfoPopover></div>
-      <div className="stat-value">{membership ? membership.groups : "—"}</div>
-      <div className="stat-note">{membership ? `Across ${plural(membership.lines, "line")}` : "Counting…"}</div>
-      {/* The number behind "I have no way of knowing", on the screen that gets
-          opened first. Silent when nothing is stopped. */}
-      <div className="stat-note" aria-hidden={stoppedGroups === 0 || undefined}>
-        {stoppedGroups > 0 ? `${stoppedGroups} on lines that are not posting` : null}
-      </div>
+      <div className="stat-label heading-with-info">Groups / chats<InfoPopover label="Group and chat counts"><ChannelBreakdown summaries={summaries} metric="groups" /><p>Known group/chat memberships reported by your accounts, including accounts that are not posting. A group shared by accounts may count more than once. Retained counts marked Last available are excluded from current totals.</p></InfoPopover></div>
+      <div className="stat-value">{groups.values.length ? formatCount.format(groups.values.reduce((sum, value) => sum + value, 0)) : "—"}</div>
+      <ChannelNote platforms={platforms} text={groups.partial ? "Partial counts" : platforms.length ? `${platforms.length} ${platforms.length === 1 ? "channel" : "channels"}` : "No groups yet"} />
     </div>
     <div className="schedule-count">
       <div className="stat-label heading-with-info">Campaigns<InfoPopover label="Campaign counts">All campaigns, including those without a run today.</InfoPopover></div>
@@ -79,28 +56,48 @@ export function ScheduleCounts({ campaignsToday }: { campaignsToday: number }) {
       <div className="stat-note">{`${campaignsToday} on today's timeline`}</div>
     </div>
     <div className="schedule-count">
-      <div className="stat-label">Lines connected</div>
-      <div className="stat-value">{linked ? `${linked.connected} of ${linked.total}` : "—"}</div>
-      <div className="stat-note">{!linked ? "Status unavailable"
-        : linked.total === 0 ? "No lines yet"
-        : standings || "WhatsApp linked"}</div>
+      <div className="stat-label heading-with-info">Accounts connected<InfoPopover label="Account connections"><ChannelBreakdown summaries={summaries} metric="connections" /><p>WhatsApp lines use their reported posting state, including pause and recovery status. Facebook and Telegram accounts need both a saved session and a signed-in status. These are the latest reported states, not a guarantee of delivery. Retained values marked Last available are excluded from current totals.</p></InfoPopover></div>
+      <div className="stat-value">{connections.values.length ? `${linked.connected} of ${linked.total}` : "—"}</div>
+      <ChannelNote platforms={platforms} text={connections.partial ? "Partial status" : linked.total === 0 ? "No accounts yet" : `${platforms.length} ${platforms.length === 1 ? "channel" : "channels"}`} />
     </div>
     <div className="schedule-count">
       <div className="stat-label heading-with-info">Link clicks<InfoPopover label="Link clicks">All-time tracked campaign link clicks. Daily totals can be partial after a bot update.</InfoPopover></div>
       <div className="stat-value">{clicks ? formatCount.format(clicks.totalClicks) : "—"}</div>
       <div className="stat-note">
-        {clicksFailed === null ? "All time"
+        <span>{clicksFailed === null ? "All time"
           : clicks ? "All time · last available"
           : needsBot ? "All time · needs the bot update"
-          : "All time · unavailable"}
-      </div>
-      <div className="stat-note">
-        {clicks && clicksFailed !== null
+          : "All time · unavailable"}</span>{" · "}
+        <span>{clicks && clicksFailed !== null
           ? `Last daily count · ${formatCount.format(clicks.todayClicks)}`
           : !clicks && needsBot
             ? "Deploy the companion bot update for click totals."
-            : `${clicks ? formatCount.format(clicks.todayClicks) : "—"} today${clicks?.todayPartial ? " (since update)" : ""}`}
+            : `${clicks ? formatCount.format(clicks.todayClicks) : "—"} today${clicks?.todayPartial ? " (since update)" : ""}`}</span>
       </div>
     </div>
   </div>;
+}
+
+function ChannelNote({ platforms, text }: { platforms: ChannelSummary[]; text: string }) {
+  return <div className="stat-note channel-count-note">
+    {platforms.length ? <span className="channel-count-marks" role="img" aria-label={`Channels: ${platforms.map(platform => platform.label).join(", ")}`}>
+      {platforms.map(platform => <span key={platform.channel} title={platform.label}>
+        {platform.channel === "whatsapp" ? <WhatsAppMark size={12} /> : platform.channel === "facebook" ? <FacebookMark size={12} /> : <TelegramMark size={12} />}
+      </span>)}
+    </span> : null}
+    <span>{text}</span>
+  </div>;
+}
+
+/** Details live in the information popover so they never move the timeline. */
+function ChannelBreakdown({ summaries, metric }: { summaries: ChannelSummary[]; metric: "groups" | "connections" }) {
+  return <dl className="channel-count-breakdown" aria-label={metric === "groups" ? "Groups and chats by channel" : "Connections by channel"}>
+    {summaries.map(summary => {
+      const reading = summary[metric];
+      const value = reading.value;
+      const text = summary.excluded ?? (value === null ? reading.health === "loading" ? "Loading…" : "Unavailable"
+        : `${typeof value === "number" ? formatCount.format(value) : `${value.connected} of ${value.total}`}${reading.health === "live" ? "" : " · Last available"}`);
+      return <div key={summary.channel}><dt>{summary.label}</dt><dd>{text}</dd></div>;
+    })}
+  </dl>;
 }
