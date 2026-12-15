@@ -3262,15 +3262,7 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
 .setting-fields[data-read-only] .setting-row.is-toggle { cursor: default; }
 
 /* One console-wide deck, outside page and table layout. */
-.console-app-home > .console-content { position: relative; }
-.console-app-home > .console-content > .page-head {
-  min-height: 84px;
-}
-.console-app-home:not(.console-app-groups) > .console-content > .page-head > .page-heading {
-  max-width: calc((100% - 360px) / 2 - 20px);
-}
 .floating-console-status {
-  --status-opens-up: 1;
   position: fixed;
   z-index: 45;
   top: auto;
@@ -3279,15 +3271,6 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   width: min(360px, calc(100% - 32px));
   transition: width .18s ease;
   font-size: 12px;
-}
-.floating-console-status-home {
-  --status-opens-up: 0;
-  position: absolute;
-  top: 18px;
-  bottom: auto;
-  right: auto;
-  left: 50%;
-  transform: translateX(-50%);
 }
 /* Modal messages stay with their controls; the global deck cannot cover them. */
 body:has([aria-modal="true"]) .floating-console-status { visibility: hidden; pointer-events: none; }
@@ -3318,39 +3301,30 @@ body:has([aria-modal="true"]) .floating-console-status { visibility: hidden; poi
 .floating-console-status .summary-warning-disclosure > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 3px; }
 .floating-console-status .card-stack-pager { align-self: center; margin-block: 0; }
 .floating-console-status .card-stack-step { width: 26px; height: 26px; }
-.floating-console-status .summary-warning:has(details[open]) { border-bottom-color: transparent; border-radius: 14px 14px 0 0; }
-.floating-console-status .summary-warning:has(details[open]) .card-stack-head { block-size: auto; align-items: flex-start; }
-.floating-console-status .summary-warning:has(details[open]) .card-stack-head > strong { white-space: normal; overflow-wrap: anywhere; }
-.floating-console-status .summary-warning:has(details[open]) .summary-warning-preview { display: none; }
-.floating-console-status .summary-warning-extra {
-  top: calc(100% - 1px);
-  max-block-size: min(24rem, 55dvh, var(--status-details-space, 55dvh));
-  overscroll-behavior: contain;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 18px 28px rgb(0 0 0 / .18);
-  border-radius: 0 0 14px 14px;
-  padding: 8px 14px 14px;
-}
-.floating-console-status:not(.floating-console-status-home) .summary-warning:has(details[open]) {
+.floating-console-status .summary-warning:has(details[open]) {
   border-top-color: transparent;
   border-bottom-color: var(--summary-border);
   border-radius: 0 0 14px 14px;
 }
-.floating-console-status:not(.floating-console-status-home) .summary-warning-extra {
+.floating-console-status .summary-warning:has(details[open]) .card-stack-head { block-size: auto; align-items: flex-start; }
+.floating-console-status .summary-warning:has(details[open]) .card-stack-head > strong { white-space: normal; overflow-wrap: anywhere; }
+.floating-console-status .summary-warning:has(details[open]) .summary-warning-preview { display: none; }
+.floating-console-status .summary-warning-extra {
   top: auto;
   bottom: calc(100% - 1px);
+  max-block-size: min(24rem, 55dvh, var(--status-details-space, 55dvh));
+  overscroll-behavior: contain;
+  background: var(--surface);
+  color: var(--text);
   border-top: 1px solid var(--summary-border);
   border-bottom: 0;
-  border-radius: 14px 14px 0 0;
   box-shadow: 0 -12px 28px rgb(0 0 0 / .18);
+  border-radius: 14px 14px 0 0;
+  padding: 8px 14px 14px;
 }
 @media (max-width: 1100px), (max-height: 740px) {
-  .console-app-home > .console-content > .page-head { min-height: 0; }
-  .console-app-home:not(.console-app-groups) > .console-content > .page-head > .page-heading { max-width: none; }
   .floating-console-status,
   .floating-console-status:has(.card-stack-item[data-depth="0"] details[open]) {
-    --status-opens-up: 1;
     position: fixed;
     z-index: 45;
     top: auto;
@@ -3362,18 +3336,30 @@ body:has([aria-modal="true"]) .floating-console-status { visibility: hidden; poi
     margin: 0;
   }
   .floating-console-status:has(.card-stack-item[data-depth="0"] details[open]) { width: min(560px, calc(100% - 32px)); z-index: 45; }
+}
+@media (max-width: 760px) {
+  .floating-console-status,
+  .floating-console-status:has(.card-stack-item[data-depth="0"] details[open]) {
+    top: calc(max(var(--status-top, 0px), env(safe-area-inset-top)) + 16px);
+    bottom: auto;
+    width: min(360px, calc(100% - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  .floating-console-status:has(.card-stack-item[data-depth="0"] details[open]) {
+    width: min(560px, calc(100% - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
   .floating-console-status .summary-warning:has(details[open]) {
-    border-top-color: transparent;
-    border-bottom-color: var(--summary-border);
-    border-radius: 0 0 14px 14px;
+    border-top-color: var(--summary-border);
+    border-bottom-color: transparent;
+    border-radius: 14px 14px 0 0;
   }
   .floating-console-status .summary-warning-extra {
-    top: auto;
-    bottom: calc(100% - 1px);
-    border-top: 1px solid var(--summary-border);
-    border-bottom: 0;
-    border-radius: 14px 14px 0 0;
-    box-shadow: 0 -12px 28px rgb(0 0 0 / .18);
+    top: calc(100% - 1px);
+    bottom: auto;
+    max-block-size: min(24rem, 55dvh, max(0px, calc(var(--status-details-space, 55dvh) - env(safe-area-inset-bottom))));
+    border-top: 0;
+    border-bottom: 1px solid var(--summary-border);
+    border-radius: 0 0 14px 14px;
+    box-shadow: 0 18px 28px rgb(0 0 0 / .18);
   }
 }
 @media (prefers-reduced-motion: reduce) { .floating-console-status { transition: none; } }

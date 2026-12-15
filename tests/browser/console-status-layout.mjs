@@ -28,6 +28,42 @@ before(async () => {
 });
 after(async () => { await browser?.close(); await server?.close(); });
 
+async function assertPlacement(page) {
+  const viewport = page.viewportSize();
+  const mobile = viewport.width <= 760;
+  const compact = viewport.width <= 1100 || viewport.height <= 740;
+  const deck = page.locator(".floating-console-status");
+  const box = await deck.boundingBox();
+  assert.equal(await deck.evaluate(element => getComputedStyle(element).position), "fixed");
+  if (mobile) {
+    const nav = await page.locator(".console-sidebar").boundingBox();
+    assert.ok(Math.abs(box.y - nav.y - nav.height - 16) <= 1, "phone deck is not below navigation");
+  } else {
+    assert.ok(Math.abs(viewport.height - box.y - box.height - 16) <= 1, "deck is not anchored to the viewport bottom");
+  }
+  if (compact) {
+    assert.ok(Math.abs(box.x + box.width / 2 - viewport.width / 2) <= 1, "compact deck is not centered");
+  } else {
+    assert.ok(Math.abs(viewport.width - box.x - box.width - 16) <= 1, "desktop deck is not anchored to the right");
+  }
+}
+
+async function assertDetails(page) {
+  const viewport = page.viewportSize();
+  const details = page.getByRole("region", { name: "All warnings" });
+  const box = await details.boundingBox();
+  const face = await page.locator('.floating-console-status .card-stack-item[data-depth="0"] .summary-warning').boundingBox();
+  // The panel overlaps the face by two pixels to join their borders.
+  if (viewport.width <= 760) {
+    assert.ok(box.y > face.y && box.y >= face.y + face.height - 2, "phone details do not open downward");
+  } else {
+    assert.ok(box.y < face.y && box.y + box.height <= face.y + 2, "details do not open upward");
+  }
+  assert.ok(box.x >= 0 && box.x + box.width <= viewport.width + 1, "details overflow horizontally");
+  assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, "details overflow vertically");
+  assert.ok(await details.evaluate(element => element.scrollHeight > element.clientHeight), "long warning details should scroll");
+}
+
 for (const kind of ["home", "groups", "campaigns", "channels", "settings", "customer-bot", "members", "account", "setup", "campaign-detail"]) {
 for (const viewport of [{ width: 1916, height: 925 }, { width: 1280, height: 800 }, { width: 900, height: 640 }, { width: 375, height: 812 }, { width: 375, height: 360 }]) {
   test(`warnings never displace ${kind} at ${viewport.width}×${viewport.height}`, async () => {
@@ -46,29 +82,33 @@ for (const viewport of [{ width: 1916, height: 925 }, { width: 1280, height: 800
       const deck = page.locator(".floating-console-status");
       await deck.waitFor();
       assert.deepEqual(await positions(), baseline, "warning arrival moves page content");
-      const compact = viewport.width <= 1100 || viewport.height <= 740;
-      assert.equal(await deck.evaluate(element => getComputedStyle(element).position), compact || kind !== "home" ? "fixed" : "absolute");
+      await assertPlacement(page);
       await page.getByLabel("Expand Bot needs attention").click();
       const details = page.getByRole("region", { name: "All warnings" });
       await details.waitFor();
+      await assertPlacement(page);
       assert.deepEqual(await positions(), baseline, "expansion moves page content");
       if (process.env.CONSOLE_LAYOUT_SCREENSHOTS && ["home", "groups", "channels"].includes(kind)
         && (viewport.width === 1916 || (viewport.width === 375 && viewport.height === 812))) {
         await page.screenshot({ path: `${process.env.CONSOLE_LAYOUT_SCREENSHOTS}/${kind}-${viewport.width}x${viewport.height}.png` });
       }
-      const box = await details.boundingBox();
-      assert.ok(box.x >= 0 && box.x + box.width <= viewport.width + 1, "details overflow horizontally");
-      assert.ok(box.y >= 0 && box.y + box.height <= viewport.height, "details overflow vertically");
-      assert.ok(await details.evaluate(element => element.scrollHeight > element.clientHeight), "long warning details should scroll");
+      await assertDetails(page);
       await page.getByRole("button", { name: "Update fixture warnings" }).click();
       assert.equal(await page.getByLabel("Collapse Bot needs attention").count(), 1, "poll update collapsed details");
       await details.getByRole("link", { name: "Review channel connections" }).scrollIntoViewIfNeeded();
       assert.equal(await details.getByRole("link").getAttribute("href"), "/channels");
       if (kind === "groups" && viewport.width === 1280) {
-        await page.setViewportSize({ width: 375, height: 500 });
-        const resized = await details.boundingBox();
-        assert.ok(resized.x >= 0 && resized.x + resized.width <= 375 && resized.y >= 0 && resized.y + resized.height <= 500, "details escaped after resizing");
+        for (const size of [{ width: 760, height: 800 }, { width: 761, height: 800 }, { width: 375, height: 360 }]) {
+          await page.setViewportSize(size);
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          await assertPlacement(page);
+          await assertDetails(page);
+          assert.equal(await page.getByLabel("Collapse Bot needs attention").count(), 1, "resizing collapsed details");
+        }
         await page.setViewportSize(viewport);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await assertPlacement(page);
+        await assertDetails(page);
       }
       await details.focus();
       await page.keyboard.press("Escape");
@@ -88,12 +128,12 @@ for (const viewport of [{ width: 1916, height: 925 }, { width: 1280, height: 800
       await page.getByRole("button", { name: "Confirm", exact: true }).click();
       assert.equal(await deck.isVisible(), true);
       const scroller = page.getByTestId("scroller");
-      if (await scroller.count()) {
+      if (viewport.width > 760 && await scroller.count()) {
         await scroller.evaluate(element => { element.scrollTop = 120; });
         const scrollTop = await scroller.evaluate(element => element.scrollTop);
         await page.getByRole("button", { name: "Update fixture warnings" }).click();
         assert.equal(await scroller.evaluate(element => element.scrollTop), scrollTop);
-      } else if (kind !== "home") {
+      } else {
         const beforeScroll = await deck.boundingBox();
         await page.evaluate(() => window.scrollTo(0, 200));
         assert.deepEqual(await deck.boundingBox(), beforeScroll, "fixed deck moved with page scroll");
@@ -105,3 +145,39 @@ for (const viewport of [{ width: 1916, height: 925 }, { width: 1280, height: 800
   });
 }
 }
+
+test("phone warnings follow navigation height and leave the menu accessible while scrolling", async () => {
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(10_000);
+  try {
+    await page.goto(`${origin}/console-status-layout?page=channels`);
+    await page.getByRole("button", { name: "Toggle fixture warnings" }).click();
+    await page.getByLabel("Expand Bot needs attention").click();
+    // The fixture toolbar otherwise covers the real navigation at phone widths.
+    await page.getByRole("button", { name: "Toggle fixture warnings" }).locator("..").evaluate(element => { element.style.display = "none"; });
+    const nav = page.locator(".console-sidebar");
+    await nav.evaluate(element => { element.style.paddingBottom = "28px"; });
+    await page.waitForFunction(() => {
+      const nav = document.querySelector(".console-sidebar").getBoundingClientRect();
+      const deck = document.querySelector(".floating-console-status").getBoundingClientRect();
+      return Math.abs(deck.top - nav.bottom - 16) <= 1;
+    });
+    await assertPlacement(page);
+    await assertDetails(page);
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    await menu.click();
+    assert.equal(await page.getByRole("group", { name: "Menu", exact: true }).isVisible(), true);
+    const link = page.locator(".console-menu").getByRole("link", { name: "Channels", exact: true });
+    await link.scrollIntoViewIfNeeded();
+    assert.equal(await link.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), true, "warning covers the menu");
+    await menu.click();
+    await page.evaluate(() => window.scrollTo(0, 200));
+    await page.waitForFunction(() => window.scrollY > 0);
+    await assertPlacement(page);
+    await assertDetails(page);
+    assert.equal(await page.getByLabel("Collapse Bot needs attention").count(), 1, "scrolling collapsed details");
+  } finally { await page.close(); }
+});
