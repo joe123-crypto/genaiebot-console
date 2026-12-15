@@ -7,6 +7,14 @@ import react from "@vitejs/plugin-react";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 let server, browser, origin;
+async function serveSummary(route) {
+  const totals = { totalClicks: 20, todayClicks: 0, todayPartial: false };
+  const body = route.request().method() === "POST"
+    ? { results: route.request().postDataJSON().requests.map(q => ({ id: q.id, status: 200,
+      data: q.view === "navigation" ? { campaignTotal: 22 } : totals })) }
+    : totals;
+  await route.fulfill({ json: body });
+}
 before(async () => {
   server = await createServer({
     configFile: false, root, plugins: [react(), {
@@ -72,6 +80,7 @@ for (const viewport of [{ width: 1916, height: 925 }, { width: 1280, height: 800
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     try {
+      await page.route("**/api/live/**", serveSummary);
       await page.goto(`${origin}/console-status-layout?page=${kind}`);
       await page.locator(".page-title").waitFor();
       const positions = () => page.locator('.page-head, [data-testid="filters"], [data-testid="content"]').evaluateAll(elements => elements.map(element => {
@@ -181,3 +190,51 @@ test("phone warnings follow navigation height and leave the menu accessible whil
     assert.equal(await page.getByLabel("Collapse Bot needs attention").count(), 1, "scrolling collapsed details");
   } finally { await page.close(); }
 });
+const compactTimelinePositions = new Map();
+for (const partial of [false, true]) {
+for (const width of [1916, 1280, 900, 375, 320]) {
+  test(`channel breakdown stays readable at ${width}px (${partial ? "partial" : "current"})`, async () => {
+    const page = await browser.newPage({ viewport: { width, height: 925 }, reducedMotion: "reduce" });
+    try {
+      await page.route("**/api/live/**", serveSummary);
+      await page.goto(`${origin}/console-status-layout?page=home${partial ? "&partial=1" : ""}`);
+      const summary = page.locator(".schedule-counts");
+      await summary.waitFor();
+      await summary.getByText("20", { exact: true }).waitFor();
+      assert.equal(await summary.locator(".schedule-count").count(), 4);
+      assert.deepEqual(await summary.locator(".stat-value").allTextContents(), [partial ? "113" : "140", "—", partial ? "1 of 2" : "3 of 5", "20"]);
+      assert.equal(await summary.locator(".channel-count-breakdown").count(), 0, "details must not expand the summary");
+      assert.ok((await summary.boundingBox()).height <= (width > 1100 ? 120 : 240), "summary displaces the timeline");
+      const timeline = page.getByTestId("content");
+      const baseline = await timeline.boundingBox();
+      if (partial) assert.equal(baseline.y, compactTimelinePositions.get(width), "partial status moves the timeline");
+      else compactTimelinePositions.set(width, baseline.y);
+      const groups = page.getByLabel("Groups and chats by channel");
+      const connections = page.getByLabel("Connections by channel");
+      for (const [breakdown, label] of [[groups, "Group and chat counts"], [connections, "Account connections"]]) {
+        await page.getByRole("button", { name: `More about ${label}` }).click();
+        await page.getByRole("dialog", { name: `About ${label}` }).waitFor();
+        assert.deepEqual(await timeline.boundingBox(), baseline, "opening channel details moves the timeline");
+        assert.deepEqual(await breakdown.locator("dt").allTextContents(), ["WhatsApp", "Facebook", "Telegram"]);
+        assert.equal(await breakdown.locator("div").evaluateAll(rows => rows.every(row => {
+          const box = row.getBoundingClientRect();
+          return [...row.children].every(child => {
+            const bounds = child.getBoundingClientRect();
+            return bounds.left >= box.left - 1 && bounds.right <= box.right + 1 && child.scrollWidth <= child.clientWidth + 1;
+          });
+        })), true, "platform labels or values overflow their row");
+        await page.keyboard.press("Escape");
+        assert.deepEqual(await timeline.boundingBox(), baseline, "closing channel details moves the timeline");
+      }
+      if (partial) {
+        assert.equal(await groups.getByText("12 · Last available").count(), 1);
+        assert.equal(await connections.getByText("Bot update required").count(), 1);
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      if (process.env.CONSOLE_LAYOUT_SCREENSHOTS && [1916, 375].includes(width)) {
+        await page.screenshot({ path: `${process.env.CONSOLE_LAYOUT_SCREENSHOTS}/channel-summary-${partial ? "partial" : "current"}-${width}.png` });
+      }
+    } finally { await page.close(); }
+  });
+}
+}

@@ -2,6 +2,12 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScheduleCounts } from "@/app/schedule/_components/schedule-counts";
+import { useHomeChannelStatus } from "@/app/schedule/_components/use-home-channel-status";
+vi.mock("@/app/channels/facebook-actions", () => ({ loadFacebookLines: vi.fn(async () => ({ availability: "off", lines: [] })) }));
+vi.mock("@/app/channels/telegram-actions", () => ({ loadTelegramLines: vi.fn(async () => ({ availability: "off", lines: [] })) }));
+function Counts({ campaignsToday }: { campaignsToday: number }) {
+  return <ScheduleCounts campaignsToday={campaignsToday} channels={useHomeChannelStatus()} />;
+}
 import { resetLineAvailability } from "@/app/_components/use-line-availability";
 
 const mock = vi.hoisted(() => ({ live: vi.fn(), poll: vi.fn(), navigation: vi.fn() }));
@@ -37,12 +43,12 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); resetLin
 
 describe("the counts beside the overlap card", () => {
   it("totals groups across lines, counts campaigns and connected lines", async () => {
-    render(<ScheduleCounts campaignsToday={10} />);
-    await waitFor(() => expect(value("Groups")).toBe("312"));
-    expect(screen.getByText("Across 2 lines")).toBeDefined();
+    render(<Counts campaignsToday={10} />);
+    await waitFor(() => expect(value("Groups / chats")).toBe("312"));
+    expect(screen.getByLabelText("Groups and chats by channel").textContent).toContain("WhatsApp312");
     expect(value("Campaigns")).toBe("11");
     expect(screen.getByText("10 on today's timeline")).toBeDefined();
-    expect(value("Lines connected")).toBe("2 of 3");
+    expect(value("Accounts connected")).toBe("2 of 3");
     expect(value("Link clicks")).toBe("120");
     expect(screen.getByText("All time")).toBeDefined();
     expect(screen.getByText("3 today")).toBeDefined();
@@ -55,20 +61,20 @@ describe("the counts beside the overlap card", () => {
     vi.stubGlobal("fetch", vi.fn((path: string) => path === "/api/account-membership"
       ? reply({ lines: [] })
       : reply({ observedAt: "now", accounts: [line("default", { enabled: false, running: false, connected: false, configured: false, linked: false, number: null, pairingSessionId: null })] })));
-    render(<ScheduleCounts campaignsToday={0} />);
-    await waitFor(() => expect(value("Lines connected")).toBe("0 of 0"));
-    expect(screen.getByText("No lines yet")).toBeDefined();
+    render(<Counts campaignsToday={0} />);
+    await waitFor(() => expect(value("Accounts connected")).toBe("0 of 0"));
+    expect(screen.getByText("No accounts yet")).toBeDefined();
   });
 
   it("shows every source it did reach when one fails", async () => {
     mock.live.mockRejectedValue(new Error("Live updates unavailable."));
     mock.navigation.mockReturnValue({});
     serve({ gateway: false });
-    render(<ScheduleCounts campaignsToday={10} />);
-    await waitFor(() => expect(value("Groups")).toBe("312"));
+    render(<Counts campaignsToday={10} />);
+    await waitFor(() => expect(value("Groups / chats")).toBe("312"));
     expect(value("Campaigns")).toBe("—");
-    expect(value("Lines connected")).toBe("—");
-    expect(screen.getByText("Status unavailable")).toBeDefined();
+    expect(value("Accounts connected")).toBe("—");
+    expect(screen.getByText("Partial status")).toBeDefined();
     expect(value("Link clicks")).toBe("—");
     expect(screen.getByText("All time · unavailable")).toBeDefined();
   });
@@ -76,14 +82,14 @@ describe("the counts beside the overlap card", () => {
   it("holds a dash rather than a zero while nothing has been read", () => {
     mock.live.mockReturnValue(new Promise(() => {}));
     serve({ membership: false, gateway: false });
-    render(<ScheduleCounts campaignsToday={10} />);
-    expect(value("Groups")).toBe("—");
-    expect(value("Lines connected")).toBe("—");
+    render(<Counts campaignsToday={10} />);
+    expect(value("Groups / chats")).toBe("—");
+    expect(value("Accounts connected")).toBe("—");
   });
 
   /** "I have no way of knowing that a group is available" -- answered with an
    *  exact total on the screen that gets opened first. */
-  it("names what each stopped line is starving, and says which way it is stopped", async () => {
+  it("keeps membership totals separate from paused and disconnected account status", async () => {
     vi.stubGlobal("fetch", vi.fn((path: string) => path === "/api/account-membership"
       ? reply({ lines })
       : reply({ observedAt: "now", accounts: [
@@ -91,21 +97,21 @@ describe("the counts beside the overlap card", () => {
         line("ads", { enabled: false, running: false, connected: false }),
         line("spare", { connected: false, running: false }),
       ] })));
-    render(<ScheduleCounts campaignsToday={10} />);
+    render(<Counts campaignsToday={10} />);
 
-    await waitFor(() => expect(value("Lines connected")).toBe("1 of 3"));
-    expect(screen.getByText("1 paused · 1 disconnected")).toBeDefined();
-    // 132 from the lines view, not from whatever the Groups table has paged in.
-    expect(screen.getByText("132 on lines that are not posting")).toBeDefined();
+    await waitFor(() => expect(value("Accounts connected")).toBe("1 of 3"));
+    expect(screen.getByLabelText("Connections by channel").textContent).toContain("WhatsApp1 of 3");
+    // Memberships come from the lines view even when an account stops posting.
+    expect(screen.getByLabelText("Groups and chats by channel").textContent).toContain("WhatsApp312");
     // The card naming each line is in Home's warning stack (live-schedule.test.tsx).
     expect(screen.queryByText(/ads is paused\./)).toBeNull();
   });
 
   it("says nothing about stopped lines while every line is posting", async () => {
-    render(<ScheduleCounts campaignsToday={10} />);
-    await waitFor(() => expect(value("Lines connected")).toBe("2 of 3"));
-    // `spare` is Connecting rather than down, so it is named as such.
-    expect(screen.getByText("1 connecting")).toBeDefined();
+    render(<Counts campaignsToday={10} />);
+    await waitFor(() => expect(value("Accounts connected")).toBe("2 of 3"));
+    // `spare` is connecting and must not increase the connected count.
+    expect(screen.getByLabelText("Connections by channel").textContent).toContain("WhatsApp2 of 3");
     expect(screen.queryByText(/on lines that are not posting/)).toBeNull();
   });
 
@@ -116,7 +122,7 @@ describe("the counts beside the overlap card", () => {
     mock.live.mockImplementation(() => {
       return clicks ? Promise.resolve(clicks) : Promise.reject(new Error("Unavailable"));
     });
-    render(<ScheduleCounts campaignsToday={10} />);
+    render(<Counts campaignsToday={10} />);
     await waitFor(() => expect(value("Link clicks")).toBe("0"));
     expect(screen.getByText("0 today (since update)")).toBeDefined();
 

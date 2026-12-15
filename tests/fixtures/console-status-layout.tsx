@@ -5,9 +5,16 @@ import { ConsoleStatusCards, PageNotice } from "@/app/_components/console-status
 import { botDiagnosticsCard } from "@/app/_components/bot-diagnostics";
 import { ConfirmDialog } from "@/app/_components/confirm-dialog";
 import { PageHead } from "@/app/_components/ui";
+import { ScheduleCounts } from "@/app/schedule/_components/schedule-counts";
+import { homeStatus } from "./home-channel-status";
 import "@/app/globals.css";
 
 const page = new URLSearchParams(window.location.search).get("page") ?? "home";
+const channelStatus = homeStatus();
+if (new URLSearchParams(window.location.search).has("partial")) {
+  channelStatus.facebook.health = "stale";
+  channelStatus.telegram = { health: "live", availability: "unsupported", lines: [] };
+}
 const names: Record<string, string> = { home: "Today", groups: "Groups", campaigns: "Campaigns", channels: "Channels", settings: "Settings", members: "Members", account: "Account", setup: "Setup", "customer-bot": "Customer Bot", "campaign-detail": "Campaign details" };
 
 function Notices({ warnings, updated }: { warnings: boolean; updated: boolean }) {
@@ -41,7 +48,7 @@ function ConsoleStatusLayout() {
       <PageHead title={title} meta={page === "home" ? "The campaign day, planned in Africa/Harare and shown in Africa/Algiers." : undefined} />
       {!navigated ? <Notices warnings={warnings} updated={updated} /> : null}
       {page === "home" ? <>
-        <div className="home-summary"><div className="schedule-summary" data-testid="filters">Groups 18 · Campaigns 22 · Lines connected 1 of 3</div></div>
+        <div className="home-summary"><div className="schedule-summary" data-testid="filters"><ScheduleCounts campaignsToday={8} channels={channelStatus} /></div></div>
         <section className="card day-timeline" data-testid="content"><div className="card-head">Day timeline</div><div className="timeline-scroll">Campaign schedule</div></section>
       </> : page === "groups" ? <div className="live-groups"><button>Join group</button><div className="card groups-results">{table}</div></div>
         : page === "campaigns" ? <div className="campaigns-viewport"><div className="card campaigns-table">{table}</div></div>

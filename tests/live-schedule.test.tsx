@@ -5,14 +5,23 @@ import { LiveScheduleView } from "@/app/schedule/_components/live-schedule";
 import type { SummaryWarning } from "@/app/schedule/_components/entry-timeline";
 import { NO_LINE_AVAILABILITY, lineAvailabilities } from "@/src/domains/line-availability";
 import type { WriteCapabilities } from "@/src/lib/types";
+vi.mock("@/app/channels/facebook-actions", () => ({ loadFacebookLines: vi.fn(async () => ({ availability: "off", lines: [] })) }));
+vi.mock("@/app/channels/telegram-actions", () => ({ loadTelegramLines: vi.fn(async () => ({ availability: "off", lines: [] })) }));
 import type { WhatsAppAccount } from "@/src/lib/account-types";
+import { loadFacebookLines } from "@/app/channels/facebook-actions";
+import { loadTelegramLines } from "@/app/channels/telegram-actions";
+import { facebookLine, telegramLine } from "./fixtures/home-channel-status";
 const LIVE = { enabled: true, affectsProduction: true, fields: {}, delete: [] };
 const calls = vi.hoisted(() => ({ timeline: vi.fn(), availability: vi.fn() }));
 vi.mock("@/app/schedule/_components/entry-timeline", () => ({ EntryTimeline: (props: unknown) => { calls.timeline(props); return <p>Timeline</p>; } }));
 /* The line store reads the gateway on its own schedule, and has its own tests;
    here it only decides which warning cards there are. */
 vi.mock("@/app/_components/use-line-availability", () => ({ useLineAvailability: calls.availability }));
-beforeEach(() => { calls.availability.mockReturnValue({ map: NO_LINE_AVAILABILITY, summaries: null }); });
+beforeEach(() => {
+  calls.availability.mockReturnValue({ map: NO_LINE_AVAILABILITY, summaries: null, accountsHealth: "loading", summariesHealth: "loading" });
+  vi.mocked(loadFacebookLines).mockResolvedValue({ availability: "off", lines: [] });
+  vi.mocked(loadTelegramLines).mockResolvedValue({ availability: "off", lines: [] });
+});
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 const slots = [{ slug: "later", name: "Later", minutes: 900, time: "15:00", accounts: {}, targetCount: 2 },
   { slug: "earlier", name: "Earlier", minutes: 600, time: "10:00", accounts: {}, targetCount: 2 }];
@@ -122,7 +131,7 @@ const account = (id: string, extra: Partial<WhatsAppAccount> = {}): WhatsAppAcco
   ({ id, enabled: true, linked: true, running: true, connected: true, ...extra } as WhatsAppAccount);
 const summaries = [{ id: "default", groupCount: 180 }, { id: "ads", groupCount: 132 }];
 function stopLines() {
-  calls.availability.mockReturnValue({ summaries, map: lineAvailabilities({ observedAt: "now", accounts: [
+  calls.availability.mockReturnValue({ accountsHealth: "live", summariesHealth: "live", summaries, map: lineAvailabilities({ observedAt: "now", accounts: [
     account("default"),
     account("ads", { enabled: false, running: false, connected: false }),
     account("spare", { connected: false, running: false }),
@@ -187,4 +196,35 @@ it("uses the member's access reason in the existing capability card", () => {
   render(<LiveScheduleView initial={initial} writable={false} readOnlyReason="Your role can only view the schedule." />);
   expect(calls.timeline.mock.lastCall?.[0].saveUnavailableReason).toBe("Your role can only view the schedule.");
   expect(document.querySelector(".banner")).toBeNull();
+});
+
+it("shares one channel read between counts and warnings, updates sign-outs, and clears recovered warnings", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ unchanged: true, revision: "1", sync: initial.sync })));
+  vi.mocked(loadFacebookLines).mockResolvedValue({ availability: "on", lines: [facebookLine({ signedIn: false })] });
+  vi.mocked(loadTelegramLines).mockResolvedValue({ availability: "on", lines: [telegramLine({ hasSession: false })] });
+  render(<LiveScheduleView initial={initial} writable={false} />);
+  await act(async () => {});
+  expect(loadFacebookLines).toHaveBeenCalledTimes(1);
+  expect(loadTelegramLines).toHaveBeenCalledTimes(1);
+  expect(warnings().map(warning => warning.key)).toEqual(["facebook:fb-shop", "telegram:tg-shop"]);
+  const status = calls.timeline.mock.lastCall?.[0].summary.props.channels;
+  expect(status.facebook.lines[0].signedIn).toBe(false);
+  expect(status.telegram.lines[0].hasSession).toBe(false);
+
+  vi.mocked(loadFacebookLines).mockResolvedValue({ availability: "error", lines: [], detail: "Unavailable" });
+  vi.mocked(loadTelegramLines).mockResolvedValue({ availability: "on", lines: [telegramLine()] });
+  await act(async () => { window.dispatchEvent(new Event("genaie:changed")); });
+  expect(warnings().map(warning => warning.name)).toEqual(["Channel status unavailable"]);
+  expect(calls.timeline.mock.lastCall?.[0].summary.props.channels.facebook.health).toBe("stale");
+
+  vi.mocked(loadFacebookLines).mockResolvedValue({ availability: "on", lines: [facebookLine()] });
+  await act(async () => { window.dispatchEvent(new Event("genaie:changed")); });
+  expect(warnings()).toEqual([]);
+});
+
+it("does not present a stale WhatsApp connection as a current stopped-line warning", () => {
+  stopLines();
+  calls.availability.mockReturnValue({ ...calls.availability(), accountsHealth: "stale" });
+  render(<LiveScheduleView initial={initial} writable={false} />);
+  expect(warnings().map(warning => warning.name)).toEqual(["Channel status unavailable"]);
 });

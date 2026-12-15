@@ -27,6 +27,6 @@ export default async function ScheduleHomePage() {
     : `The campaign day, planned in ${BOT_TIMEZONE} and shown in ${zone}.`;
   const writable = WRITES_ENABLED && await mayWrite("schedule", workspace);
   const readOnlyReason = await readOnlyNotice("schedule", workspace);
-  return <Shell live homeLayout><PageHead title="Today" subtitle="Schedule campaigns across your WhatsApp lines. Live updates every 30 seconds." meta={day} />
+  return <Shell live homeLayout><PageHead title="Today" subtitle="Schedule campaigns across WhatsApp, Facebook and Telegram. Live updates every 30 seconds." meta={day} />
     <LiveScheduleView initial={initial} initialError={initialError} writable={writable} readOnlyReason={readOnlyReason ?? undefined} /></Shell>;
 }
