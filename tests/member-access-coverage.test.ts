@@ -27,7 +27,7 @@ vi.mock("@/src/lib/bot-provisioning", async (original) => ({
 }));
 
 import { apiOperator, requireOperator } from "@/src/lib/auth";
-import { getWorkspace, loadWorkspace, type Workspace } from "@/src/lib/workspace";
+import { finishOnboarding, getWorkspace, loadWorkspace, type Workspace } from "@/src/lib/workspace";
 import { READ_ACCESS, PRESETS } from "@/src/domains/workspace-access";
 import { startProvisioning } from "@/src/lib/bot-provisioning";
 import { signCampaignUpload } from "@/src/lib/campaign-upload";
@@ -59,6 +59,7 @@ function as(workspace: Workspace) {
 
 beforeEach(() => {
   fetchSpy.mockClear(); vi.stubGlobal("fetch", fetchSpy);
+  vi.mocked(finishOnboarding).mockClear();
   vi.mocked(requireOperator).mockResolvedValue(VIEWER);
   vi.mocked(apiOperator).mockResolvedValue(VIEWER);
   vi.stubEnv("OPENROUTER_API_KEY", "server-key");
@@ -68,6 +69,7 @@ afterEach(() => {
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(signCampaignUpload).not.toHaveBeenCalled();
   expect(startProvisioning).not.toHaveBeenCalled();
+  expect(finishOnboarding).not.toHaveBeenCalled();
   vi.unstubAllGlobals(); vi.unstubAllEnvs();
 });
 
@@ -79,6 +81,13 @@ describe("a read-only member changes nothing", () => {
       const module = await load() as Record<string, (...args: unknown[]) => unknown>;
       for (const [name, action] of Object.entries(module)) {
         if (typeof action !== "function" || NOT_WRITES.has(name)) continue;
+        // Leaving onboarding navigates instead of returning a write denial.
+        // This member cannot end the owner's setup; the afterEach checks that.
+        if (name === "skipOnboardingCampaignAction") {
+          as({ ...SHARED, onboarding: "pending" });
+          await expect(action()).rejects.toThrow("REDIRECT /");
+          continue;
+        }
         const outcome = await action({ slug: "demo", caption: "x" }, "demo", true);
         expect(detailOf(outcome), `${name} in ${path}`).toMatch(REFUSED);
       }

@@ -9,6 +9,7 @@ import { TimezoneProvider } from "@/app/_components/timezone-context";
 import { displayTimezone } from "@/src/lib/display-timezone";
 import type { Operator } from "@/src/lib/auth-types";
 import { ONBOARDING_STEPS, ONBOARDING_STEP_LABEL, type OnboardingStep } from "@/src/domains/onboarding";
+import { skipOnboardingCampaignAction } from "../actions";
 
 type FrameProps = {
   operator: Operator; step: OnboardingStep;
@@ -85,6 +86,13 @@ export function OnboardingLayout({ operator, step, steps = ONBOARDING_STEPS, tit
         ) : null}
 
         <div className={`onboarding-main is-${width}`}>{children}</div>
+
+        {step === "campaign" ? (
+          <form action={skipOnboardingCampaignAction} className="onboarding-skip">
+            <button type="submit" className="onboarding-skip-button">Skip setup</button>
+            <span>You can create a campaign later from the console.</span>
+          </form>
+        ) : null}
       </main>
     </div>
   );

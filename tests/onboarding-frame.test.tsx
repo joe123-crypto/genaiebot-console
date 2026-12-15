@@ -4,6 +4,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('next/image', () => ({ default: (props: Record<string, unknown>) => createElement('img', { alt: props.alt, src: props.src }) }));
+vi.mock('@/app/onboarding/actions', () => ({ skipOnboardingCampaignAction: vi.fn() }));
 
 import { OnboardingLayout } from '@/app/onboarding/_components/onboarding-frame';
 import type { OnboardingStep } from '@/src/domains/onboarding';
@@ -55,7 +56,7 @@ describe('OnboardingLayout', () => {
     expect(frame('bot').container.querySelector('.onboarding-main.is-narrow')).not.toBeNull();
   });
 
-  it.each(['bot', 'whatsapp', 'campaign'] as const)('requires the %s step while keeping sign-out available', (step) => {
+  it.each(['bot', 'whatsapp'] as const)('requires the %s step while keeping sign-out available', (step) => {
     const { container } = frame(step);
     expect(screen.queryByRole('button', { name: 'Skip setup' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'More about Skipping setup' })).toBeNull();
@@ -63,5 +64,18 @@ describe('OnboardingLayout', () => {
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
     expect(container.querySelector('.onboarding-sign-out')).not.toBeNull();
     expect(screen.getByText(/Signed in as Ada Lovelace, ada@example.com/)).toBeTruthy();
+  });
+
+  it.each([true, false])('offers campaign skipping below the form, with a frame heading: %s', (withHeading) => {
+    const { container } = render(createElement(OnboardingLayout, {
+      operator, step: 'campaign', width: 'wide', title: withHeading ? 'Create your first campaign' : undefined,
+      children: createElement('form', null, withHeading ? 'Campaign details' : 'Captions'),
+    }));
+    const button = screen.getByRole('button', { name: 'Skip setup' });
+    expect(button.getAttribute('type')).toBe('submit');
+    expect(button.closest('form')?.parentElement).toBe(container.querySelector('.onboarding-body'));
+    expect(container.querySelector('.onboarding-main')?.nextElementSibling).toBe(button.closest('form'));
+    expect(screen.getByText('You can create a campaign later from the console.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
   });
 });
