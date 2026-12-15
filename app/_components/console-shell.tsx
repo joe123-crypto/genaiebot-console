@@ -71,7 +71,7 @@ export function ConsoleShell({
           <strong>{item.label}</strong>{item.detail ? ` · ${item.detail}` : ""}
         </p>)}</PageNotice> : null}
         {children}
-        <ConsoleStatusOutlet home={Boolean(homeLayout)} />
+        <ConsoleStatusOutlet />
       </section>
     </div>
     </ConsoleStatusProvider>

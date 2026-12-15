@@ -41,10 +41,10 @@ function useStatusCards(cards: StackCard[]) {
   return store;
 }
 
-export function ConsoleStatusOutlet({ home = false }: { home?: boolean }) {
+export function ConsoleStatusOutlet() {
   const store = useContext(StatusContext)!;
   const cards = useSyncExternalStore(store.subscribe, store.snapshot, () => EMPTY);
-  return <FloatingConsoleStatus cards={cards} home={home} />;
+  return <FloatingConsoleStatus cards={cards} />;
 }
 
 export function ConsoleStatusProvider({ children, diagnosticsEnabled = false }: {
@@ -63,7 +63,7 @@ export function ConsoleStatusProvider({ children, diagnosticsEnabled = false }: 
 export function ConsoleStatusCards({ cards }: { cards: StackCard[] }) {
   const store = useStatusCards(cards);
   // Also supports isolated schedule previews outside the console shell.
-  return store ? null : <FloatingConsoleStatus cards={cards} home />;
+  return store ? null : <FloatingConsoleStatus cards={cards} />;
 }
 
 /** A page-level message. Outside the console (e.g. onboarding), it stays local. */
