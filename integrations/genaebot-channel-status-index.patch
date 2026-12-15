@@ -1,3 +1,43 @@
+diff --git a/README.md b/README.md
+index 0eabbe1..9444263 100644
+--- a/README.md
++++ b/README.md
+@@ -2219,6 +2219,14 @@ collections. The initial sync, a credential/schema change, or an existence misma
+ can require a complete bootstrap. Restart and idle reconnects resume from durable
+ positions. Bootstrap and reset generations publish only at consistent boundaries.
+ 
++The `lines` operation on `POST /internal/console/facebook` and
++`POST /internal/console/telegram` also reads this shared display index, combining
++configured accounts with local sign-in status and group inventories. Responses
++include `sync` freshness metadata; an uninitialized index returns 503 instead of
++confirming an empty account list. Account configuration writes fence these reads
++until their commit reaches the index. The scoped CLI readers and all send/write
++validation continue using authoritative Firestore reads.
++
+ Visible console resources poll every 30 seconds and renew a 90-second activity
+ lease. The scheduler keeps this same stream pinned while running; without a
+ scheduler or visible-page lease it disconnects and retains the index on disk.
+diff --git a/deploy/railway/README.md b/deploy/railway/README.md
+index 0499b49..3c5494e 100644
+--- a/deploy/railway/README.md
++++ b/deploy/railway/README.md
+@@ -1818,6 +1818,16 @@ Caption-editor requests load text/capabilities only; gallery requests are explic
+ Line configuration summaries and cap settings also use the index, while actual
+ WhatsApp connection status retains the independent gateway account API.
+ 
++Facebook and Telegram account-list POST requests (`op: lines`) now use this same
++display index plus local sign-in and inventory files. They retain their account
++fields and add `sync` freshness metadata, so the console can preserve account
++cards and label unavailable status during quota outages. A cold index returns
++503; it never confirms an empty list before synchronization. Account configuration
++writes fence these displays until their commit is observed, including uncertain
++outcomes. No new flags or database migrations are required. Deploy the bot before
++the matching console; sends, mutations and other CLI operations retain fresh
++validation and the existing scoped configuration readers.
++
+ Release this bot version through the existing pipeline before the matching
+ console. Check `/internal/console/live/status` with the console bearer token:
+ `sync.state`, `sync.syncedAt`, `sync.lagSeconds` and `counters` report stream health,
 diff --git a/deploy/railway/console-api.py b/deploy/railway/console-api.py
 index 432e7ca..4946c19 100755
 --- a/deploy/railway/console-api.py
