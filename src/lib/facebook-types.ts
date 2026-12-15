@@ -1,3 +1,5 @@
+import type { ChannelAccountsView } from './channel-types';
+
 /** What the bot's Facebook route (`POST /internal/console/facebook`) answers. */
 export type FacebookLine = {
   line: string;
@@ -16,9 +18,6 @@ export type FacebookGroupRow = { jid: string; id: string; name: string; url: str
 /** Whether this workspace's bot can do Facebook at all. */
 export type FacebookAvailability = "on" | "off" | "unsupported";
 
-export type FacebookLinesView =
-  | { availability: "on"; lines: FacebookLine[] }
-  | { availability: "off" | "unsupported"; lines: [] }
-  | { availability: "error"; lines: []; detail: string };
+export type FacebookLinesView = ChannelAccountsView<FacebookLine>;
 
 export const FACEBOOK_LINE_ID = /^fb-[a-z0-9][a-z0-9_-]{0,39}$/;

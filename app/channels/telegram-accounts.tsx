@@ -2,6 +2,7 @@
 
 import { PageNotice } from "@/app/_components/console-status";
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
+import { useChannelAccounts } from './use-channel-accounts';
 import { initialChannelName, type ChannelOnboarding } from '@/src/domains/onboarding-channel';
 import { Plus, RefreshCw, ShieldCheck, Unplug } from 'lucide-react';
 import { TelegramMark } from '@/app/_components/channel-badge';
@@ -43,7 +44,7 @@ export function TelegramAccounts({ initial = null, writable, onboarding }: {
   onboarding?: ChannelOnboarding;
 }) {
   const zone = useDisplayTimezone();
-  const [view, setView] = useState<TelegramLinesView | null>(initial);
+  const { view, reload, loading, current } = useChannelAccounts(initial, loadTelegramLines, 'Telegram accounts could not be loaded. Try again shortly.');
   const [busy, setBusy] = useState<Busy>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [connecting, setConnecting] = useState<TelegramConnectDraft | null>(null);
@@ -74,11 +75,6 @@ export function TelegramAccounts({ initial = null, writable, onboarding }: {
     if (attempt) void cancelTelegramQrAction(attempt.line, attempt.attemptId).catch(() => {});
   }, []);
 
-  const reload = useCallback(async () => {
-    try { setView(await loadTelegramLines()); }
-    catch { setView({ availability: 'error', lines: [], detail: 'Telegram accounts could not be loaded. Refresh the page to try again.' }); }
-  }, []);
-  useEffect(() => { if (!initial) void reload(); }, [initial, reload]);
   const report = (outcome: TelegramOutcome) => setNotice(outcome.ok ? { ok: true, text: outcome.message } : { ok: false, text: outcome.detail });
 
   const run = (line: string, what: 'check' | 'refresh') => {
@@ -219,12 +215,12 @@ export function TelegramAccounts({ initial = null, writable, onboarding }: {
 
   const lines = view.lines;
   const signedIn = lines.filter((line) => line.signedIn && line.hasSession).length;
-  const anyBusy = pending || busy !== null;
+  const anyBusy = pending || busy !== null || loading || !current;
   const step = connecting ? CONFIRM[connecting.step] : null;
   if (onboarding) return (
     <section className="card card-pad onboarding-channel-connect">
       <h2 className="card-title">Connect Telegram</h2>
-      {view.availability === 'error' ? <p role="alert">{view.detail} <button type="button" className="btn" onClick={() => void reload()}>Retry connection</button></p> : null}
+      {!current ? <p role="alert">{view.availability === 'error' ? view.detail : 'Telegram account status is synchronizing.'} <button type="button" className="btn" disabled={loading} onClick={() => void reload()}>{loading ? 'Checking…' : 'Retry connection'}</button></p> : null}
       {connectError ? <PageNotice heading="Telegram connection failed" tone="error">{connectError}</PageNotice> : null}
       {connecting && step ? <form onSubmit={(event) => { event.preventDefault(); if (!pending && writable) connect(); }}>
         <ConnectTelegramFields draft={connecting} onChange={setConnecting} disabled={pending || !writable} hideName onResend={resend}
@@ -243,17 +239,23 @@ export function TelegramAccounts({ initial = null, writable, onboarding }: {
       meta={lines.length ? (
         <dl className="lines-summary">
           <div><dt>Accounts</dt><dd>{lines.length}</dd></div>
-          <div><dt>Signed in</dt><dd>{signedIn}</dd></div>
+          {current ? <div><dt>Signed in</dt><dd>{signedIn}</dd></div> : null}
         </dl>
       ) : null}>
-      {view.availability === 'error' ? <PageNotice heading="Telegram status unavailable" tone="error">{view.detail}</PageNotice> : null}
+      {!current ? <>
+        <PageNotice heading="Telegram status unavailable" tone="error">{view.availability === 'error' ? view.detail : 'Showing the last synchronized accounts while live status recovers.'}</PageNotice>
+        <section className="card card-pad settings-card" role="status">
+          <p className="card-note">{lines.length ? 'Showing previously loaded Telegram accounts. Their current status is unavailable.' : 'Telegram account status could not be loaded. Existing accounts may still be connected.'}</p>
+          <button type="button" className="btn" disabled={loading} onClick={() => void reload()}>{loading ? 'Checking Telegram…' : 'Retry Telegram status'}</button>
+        </section>
+      </> : null}
       {notice ? <PageNotice heading="Telegram account update" tone={notice.ok ? "success" : "error"}>{notice.text}</PageNotice> : null}
 
       {lines.map((line) => {
         const working = busy?.line === line.line ? busy.what : null;
         const connected = line.hasSession;
-        const tone = connected && line.signedIn ? 'pill-success' : 'pill-warning';
-        const label = !connected ? 'Disconnected' : line.signedIn ? 'Signed in' : 'Signed out';
+        const tone = current && connected && line.signedIn ? 'pill-success' : 'pill-warning';
+        const label = !current ? 'Status unavailable' : !connected ? 'Disconnected' : line.signedIn ? 'Signed in' : 'Signed out';
         return (
           <article key={line.line} className="card section settings-card line-card telegram-card" aria-label={`Telegram account ${line.line}`} aria-busy={working ? true : undefined}>
             <div className="card-head section-head line-card-head">
@@ -284,7 +286,7 @@ export function TelegramAccounts({ initial = null, writable, onboarding }: {
                 <span>Sign-in checked {line.checkedAt ? displayStamp(line.checkedAt, zone) : 'never'}</span>
               </p>
               {line.error && !line.signedIn ? <PageNotice heading={`${line.name}: Telegram check failed`}>Last check: {line.error}</PageNotice> : null}
-              {!connected ? <PageNotice heading={`${line.name} is disconnected`}>Not connected: its {plural(line.groupCount, "chat")} get nothing until you reconnect it.</PageNotice> : null}
+              {current && !connected ? <PageNotice heading={`${line.name} is disconnected`}>Not connected: its {plural(line.groupCount, "chat")} get nothing until you reconnect it.</PageNotice> : null}
 
               <div className="setting-row">
                 <div className="setting-label">
@@ -328,7 +330,7 @@ export function TelegramAccounts({ initial = null, writable, onboarding }: {
       })}
 
       <section className="card card-pad settings-card facebook-add">
-        {lines.length === 0 ? <p className="card-note">No Telegram accounts yet. Connect one to post campaigns into its Telegram groups.</p> : null}
+        {current && lines.length === 0 ? <p className="card-note">No Telegram accounts yet. Connect one to post campaigns into its Telegram groups.</p> : null}
         <button type="button" className={`btn${lines.length === 0 ? ' btn-primary' : ''}`} disabled={!writable || anyBusy || view.availability !== 'on'}
           onClick={() => { setConnectError(null); setConnecting({ ...EMPTY_TELEGRAM_CONNECT }); }}>
           <Plus size={16} aria-hidden="true" /> Connect a Telegram account</button>

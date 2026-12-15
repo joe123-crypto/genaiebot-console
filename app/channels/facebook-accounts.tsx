@@ -1,7 +1,8 @@
 'use client';
 
 import { PageNotice } from "@/app/_components/console-status";
-import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
+import { useChannelAccounts } from './use-channel-accounts';
 import { initialChannelName, type ChannelOnboarding } from '@/src/domains/onboarding-channel';
 import { Plus, RefreshCw, ShieldCheck, Unplug } from 'lucide-react';
 import { FacebookMark } from '@/app/_components/channel-badge';
@@ -34,7 +35,7 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
   onboarding?: ChannelOnboarding;
 }) {
   const zone = useDisplayTimezone();
-  const [view, setView] = useState<FacebookLinesView | null>(initial);
+  const { view, reload, loading, current } = useChannelAccounts(initial, loadFacebookLines, 'Facebook accounts could not be loaded. Try again shortly.');
   const [busy, setBusy] = useState<Busy>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [connecting, setConnecting] = useState<ConnectDraft | null>(null);
@@ -43,11 +44,6 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
   const [pending, startTransition] = useTransition();
   const initialized = useRef(false);
 
-  const reload = useCallback(async () => {
-    try { setView(await loadFacebookLines()); }
-    catch { setView({ availability: 'error', lines: [], detail: 'Facebook accounts could not be loaded. Refresh the page to try again.' }); }
-  }, []);
-  useEffect(() => { if (!initial) void reload(); }, [initial, reload]);
   useEffect(() => {
     if (!onboarding || initialized.current || view?.availability !== 'on') return;
     initialized.current = true;
@@ -106,7 +102,7 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
   if (onboarding) return (
     <section className="card card-pad onboarding-channel-connect">
       <h2 className="card-title">Connect Facebook</h2>
-      {view.availability === 'error' ? <p role="alert">{view.detail} <button type="button" className="btn" onClick={() => void reload()}>Retry connection</button></p> : null}
+      {!current ? <p role="alert">{view.availability === 'error' ? view.detail : 'Facebook account status is synchronizing.'} <button type="button" className="btn" disabled={loading} onClick={() => void reload()}>{loading ? 'Checking…' : 'Retry connection'}</button></p> : null}
       {connectError ? <PageNotice heading="Facebook connection failed" tone="error">{connectError}</PageNotice> : null}
       {connecting ? <form onSubmit={(event) => { event.preventDefault(); if (!pending && writable) connect(); }}>
         <ConnectFacebookFields draft={connecting} onChange={setConnecting} disabled={pending || !writable} hideName />
@@ -116,24 +112,30 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
     </section>
   );
   const signedIn = lines.filter((line) => line.signedIn && line.hasSession).length;
-  const anyBusy = pending || busy !== null;
+  const anyBusy = pending || busy !== null || loading || !current;
   return (
     <SettingsGroup id="facebook" title="Facebook accounts"
       description={<>Each account posts your campaigns into the Facebook groups it has joined, at most 10 posts a day and one post per group per day, a few minutes apart. Add its groups to campaigns on the Groups page.</>}
       meta={lines.length ? (
         <dl className="lines-summary">
           <div><dt>Accounts</dt><dd>{lines.length}</dd></div>
-          <div><dt>Signed in</dt><dd>{signedIn}</dd></div>
+          {current ? <div><dt>Signed in</dt><dd>{signedIn}</dd></div> : null}
         </dl>
       ) : null}>
-      {view.availability === 'error' ? <PageNotice heading="Facebook status unavailable" tone="error">{view.detail}</PageNotice> : null}
+      {!current ? <>
+        <PageNotice heading="Facebook status unavailable" tone="error">{view.availability === 'error' ? view.detail : 'Showing the last synchronized accounts while live status recovers.'}</PageNotice>
+        <section className="card card-pad settings-card" role="status">
+          <p className="card-note">{lines.length ? 'Showing previously loaded Facebook accounts. Their current status is unavailable.' : 'Facebook account status could not be loaded. Existing accounts may still be connected.'}</p>
+          <button type="button" className="btn" disabled={loading} onClick={() => void reload()}>{loading ? 'Checking Facebook…' : 'Retry Facebook status'}</button>
+        </section>
+      </> : null}
       {notice ? <PageNotice heading="Facebook account update" tone={notice.ok ? "success" : "error"}>{notice.text}</PageNotice> : null}
 
       {lines.map((line) => {
         const working = busy?.line === line.line ? busy.what : null;
         const connected = line.hasSession;
-        const tone = !connected ? 'pill-warning' : line.signedIn ? 'pill-success' : 'pill-warning';
-        const label = !connected ? 'Disconnected' : line.signedIn ? 'Signed in' : 'Signed out';
+        const tone = current && connected && line.signedIn ? 'pill-success' : 'pill-warning';
+        const label = !current ? 'Status unavailable' : !connected ? 'Disconnected' : line.signedIn ? 'Signed in' : 'Signed out';
         return (
           <article key={line.line} className="card section settings-card line-card facebook-card" aria-label={`Facebook account ${line.line}`} aria-busy={working ? true : undefined}>
             <div className="card-head section-head line-card-head">
@@ -163,7 +165,7 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
                 <span>Sign-in checked {line.checkedAt ? displayStamp(line.checkedAt, zone) : 'never'}</span>
               </p>
               {line.error && !line.signedIn ? <PageNotice heading={`${line.name}: Facebook check failed`}>Last check: {line.error}</PageNotice> : null}
-              {!connected ? <PageNotice heading={`${line.name} is disconnected`}>Not connected: its {plural(line.groupCount, "group")} get nothing until you reconnect it.</PageNotice> : null}
+              {current && !connected ? <PageNotice heading={`${line.name} is disconnected`}>Not connected: its {plural(line.groupCount, "group")} get nothing until you reconnect it.</PageNotice> : null}
 
               <div className="setting-row">
                 <div className="setting-label">
@@ -207,7 +209,7 @@ export function FacebookAccounts({ initial = null, writable, onboarding }: {
       })}
 
       <section className="card card-pad settings-card facebook-add">
-        {lines.length === 0 ? <p className="card-note">No Facebook accounts yet. Connect one to post campaigns into its Facebook groups.</p> : null}
+        {current && lines.length === 0 ? <p className="card-note">No Facebook accounts yet. Connect one to post campaigns into its Facebook groups.</p> : null}
         <button type="button" className={`btn${lines.length === 0 ? ' btn-primary' : ''}`} disabled={!writable || anyBusy || view.availability !== 'on'}
           onClick={() => { setConnectError(null); setConnecting({ ...EMPTY_CONNECT }); }}>
           <Plus size={16} aria-hidden="true" /> Connect a Facebook account</button>

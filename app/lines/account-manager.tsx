@@ -323,7 +323,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
             {data ? <span className="live-observed">· checked <time dateTime={data.observedAt}>{displayStamp(data.observedAt, displayZone)}</time></span> : null}
           </span>
           <button type="button" className="btn btn-icon" aria-label="Refresh" title="Check status now"
-            disabled={!available || Boolean(busy)} onClick={() => { void refresh(); void refreshMembership(); }}><RefreshCw size={15} aria-hidden="true" /></button>
+            disabled={!available || Boolean(busy)} onClick={() => { void refresh(); void refreshMembership(); notifyLiveChange(); }}><RefreshCw size={15} aria-hidden="true" /></button>
           <IconButton type="button" label="Add line" tooltip="Add line" icon={Plus} variant="primary" disabled={disabled} onClick={addLine} />
         </div>} />
       <>
