@@ -8,6 +8,15 @@ import { EMPTY_CHANNEL, type ChannelReading, type HomeChannelStatus } from "@/sr
 import type { FacebookLinesView } from "@/src/lib/facebook-types";
 import type { TelegramLinesView } from "@/src/lib/telegram-types";
 
+/**
+ * Five minutes, not the live 30 s: each Facebook or Telegram account list is a
+ * bot subprocess that reads the shared config from Firestore, whose free tier
+ * allows 50,000 document reads a day. At 30 s one open Home tab used most of
+ * that within hours. Changes made here, a return to the tab and coming back
+ * online still read at once.
+ */
+export const CHANNEL_STATUS_INTERVAL = 300_000;
+
 /** Account-list reads only: never check a sign-in or refresh discovered groups here. */
 function useChannelReading(load: () => Promise<FacebookLinesView | TelegramLinesView>): ChannelReading {
   const [reading, setReading] = useState(EMPTY_CHANNEL);
@@ -44,7 +53,7 @@ function useChannelReading(load: () => Promise<FacebookLinesView | TelegramLines
     if (document.visibilityState === "visible" && navigator.onLine) void read(controller.signal);
     return () => controller.abort();
   }, []);
-  useLivePoll(read);
+  useLivePoll(read, true, CHANNEL_STATUS_INTERVAL);
   return reading;
 }
 

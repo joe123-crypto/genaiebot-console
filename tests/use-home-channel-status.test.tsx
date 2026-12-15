@@ -2,7 +2,7 @@
 import { StrictMode } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useHomeChannelStatus } from "@/app/schedule/_components/use-home-channel-status";
+import { CHANNEL_STATUS_INTERVAL, useHomeChannelStatus } from "@/app/schedule/_components/use-home-channel-status";
 import { ScheduleCounts } from "@/app/schedule/_components/schedule-counts";
 import { homeStatus, facebookLine, telegramLine } from "./fixtures/home-channel-status";
 import type { HomeChannelStatus } from "@/src/domains/home-channel-status";
@@ -41,14 +41,17 @@ it("reads each platform once for the summary and refreshes on heartbeat, changes
   expect(readers.facebook).toHaveBeenCalledExactlyOnceWith();
   expect(readers.telegram).toHaveBeenCalledExactlyOnceWith();
   expect(screen.getByText("133")).toBeTruthy();
+  // Not on the 30 s live heartbeat: each read costs the bot Firestore reads.
   await advance(30_000);
+  expect(readers.facebook).toHaveBeenCalledTimes(1);
+  await advance(CHANNEL_STATUS_INTERVAL);
   expect(readers.facebook).toHaveBeenCalledTimes(2);
   await event(window, "genaie:changed");
   expect(readers.facebook).toHaveBeenCalledTimes(3);
   visibility.mockReturnValue("hidden");
   await event(document, "visibilitychange");
   await event(window, "genaie:changed");
-  await advance(90_000);
+  await advance(2 * CHANNEL_STATUS_INTERVAL);
   expect(readers.facebook).toHaveBeenCalledTimes(3);
   visibility.mockReturnValue("visible");
   await event(document, "visibilitychange");
@@ -56,7 +59,7 @@ it("reads each platform once for the summary and refreshes on heartbeat, changes
   online.mockReturnValue(false);
   await event(window, "offline");
   await event(window, "genaie:changed");
-  await advance(90_000);
+  await advance(2 * CHANNEL_STATUS_INTERVAL);
   expect(readers.facebook).toHaveBeenCalledTimes(4);
   online.mockReturnValue(true);
   await event(window, "online");
@@ -79,7 +82,7 @@ it("retains failed channel values, updates healthy channels independently, and r
   await flush();
   readers.facebook.mockResolvedValue({ availability: "error", lines: [], detail: "Unavailable" });
   readers.telegram.mockResolvedValue({ availability: "on", lines: [telegramLine({ groupCount: 20 })] });
-  await advance(30_000);
+  await advance(CHANNEL_STATUS_INTERVAL);
   expect(seen.facebook.health).toBe("stale");
   expect(seen.facebook.lines[0].groupCount).toBe(12);
   expect(seen.telegram.lines[0].groupCount).toBe(20);
@@ -137,7 +140,7 @@ it("stops polling on unmount and ignores a late response", async () => {
   await flush();
   view.unmount();
   await act(async () => { finish({ availability: "on", lines: [facebookLine()] }); });
-  await advance(90_000);
+  await advance(2 * CHANNEL_STATUS_INTERVAL);
   expect(readers.facebook).toHaveBeenCalledTimes(1);
   expect(seen.facebook.health).toBe("loading");
 });
