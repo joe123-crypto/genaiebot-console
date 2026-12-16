@@ -947,3 +947,28 @@ load subsequent pages, refresh, and stage pause/resume/removal with the correct
 channel IDs. A side-channel row that cannot post reads **Not posting today**,
 not **At cap**. Failed refreshes retain the displayed rows and browser draft.
 This patch changes preview reads only and does not trigger any campaign sends.
+
+## Channel account status during Firestore outages
+
+Apply `genaebot-channel-status-index.patch` to the companion bot after its scoped
+Facebook/Telegram config reads and existing live-view support. The `lines`
+operations on `/internal/console/facebook` and `/internal/console/telegram` now
+read the workspace's shared display index and local sign-in files. They retain
+the existing response fields and include `sync` freshness metadata. A cold
+index returns unavailable status instead of confirming an empty account list.
+Account configuration writes fence the index until their commit is observed.
+
+```sh
+git apply /path/to/genaiebot_console/integrations/genaebot-channel-status-index.patch
+python3 workspace/lib/test_console_live.py
+python3 deploy/test_console_api.py
+python3 deploy/test_console_facebook.py
+python3 deploy/test_console_telegram.py
+```
+
+Deploy the bot before this console. The console remains compatible with older
+bots that omit `sync`, but those bots still need Firestore for these reads.
+The console keeps loaded cards during errors, offers an inline retry, and retries
+unavailable status once a minute while visible and online. Home keeps its
+five-minute account polling interval and marks stale indexed results as last
+available. Campaign sends and mutations still require fresh validation.

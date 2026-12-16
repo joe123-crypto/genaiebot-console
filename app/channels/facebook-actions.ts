@@ -5,6 +5,7 @@ import { requireOperator, auditActor } from "@/src/lib/auth";
 import { writeDenial } from "@/src/lib/workspace-guard";
 import { WRITES_ENABLED } from "@/src/config";
 import { FacebookApiError, checkFacebookLines, facebookRequest } from "@/src/lib/facebook-client";
+import { channelSync } from "@/src/lib/channel-types";
 import { FACEBOOK_LINE_ID, type FacebookLinesView } from "@/src/lib/facebook-types";
 import { FACEBOOK_LINE_NAME, parseFacebookCookies, type CookieInput } from "@/src/domains/facebook-cookies";
 import { READ_ONLY_OUTCOME, type WriteOutcome } from "@/src/lib/write-outcome";
@@ -52,7 +53,8 @@ const validLine = (line: unknown): line is string => typeof line === "string" &&
 export async function loadFacebookLines(): Promise<FacebookLinesView> {
   await requireOperator();
   try {
-    return { availability: "on", lines: checkFacebookLines(await facebookRequest({ op: "lines" })) };
+    const body = await facebookRequest({ op: "lines" });
+    return { availability: "on", lines: checkFacebookLines(body), ...channelSync(body) };
   } catch (error) {
     if (error instanceof FacebookApiError) {
       if (error.availability) return { availability: error.availability, lines: [] };

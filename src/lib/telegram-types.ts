@@ -1,3 +1,5 @@
+import type { ChannelAccountsView } from './channel-types';
+
 /** What the bot's Telegram route (`POST /internal/console/telegram`) answers. */
 export type TelegramLine = {
   line: string;
@@ -15,10 +17,7 @@ export type TelegramLine = {
 /** Whether this workspace's bot can do Telegram at all. */
 export type TelegramAvailability = "on" | "off" | "unsupported";
 
-export type TelegramLinesView =
-  | { availability: "on"; lines: TelegramLine[] }
-  | { availability: "off" | "unsupported"; lines: [] }
-  | { availability: "error"; lines: []; detail: string };
+export type TelegramLinesView = ChannelAccountsView<TelegramLine>;
 
 export const TELEGRAM_LINE_ID = /^tg-[a-z0-9][a-z0-9_-]{0,39}$/;
 /** The name part of a Telegram line, as the bot's `telegram_lines.line_id_for` takes it. */

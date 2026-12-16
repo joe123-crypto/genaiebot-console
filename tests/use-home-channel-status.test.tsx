@@ -96,6 +96,19 @@ it("retains failed channel values, updates healthy channels independently, and r
   expect(screen.getByText("163")).toBeTruthy();
 });
 
+it("keeps stale indexed channel values out of current totals", async () => {
+  readers.facebook.mockResolvedValue({ availability: "on", lines: [facebookLine()],
+    sync: { stale: true, state: "stale", revision: "1", syncedAt: "2026-12-15T00:00:00Z" } });
+  render(<Consumer />);
+  await flush();
+  expect(seen.facebook.health).toBe("stale");
+  expect(screen.getByText("12 · Last available")).toBeTruthy();
+  expect(screen.getByText("121")).toBeTruthy();
+  // The five-minute cadence from main remains unchanged.
+  await advance(60_000);
+  expect(readers.facebook).toHaveBeenCalledTimes(1);
+});
+
 it("allows Telegram to load while Facebook is pending and handles first-read failures", async () => {
   let finish!: (value: FacebookLinesView) => void;
   readers.facebook.mockReturnValue(new Promise<FacebookLinesView>(resolve => { finish = resolve; }));

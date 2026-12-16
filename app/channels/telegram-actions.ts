@@ -6,6 +6,7 @@ import { requireOperator, auditActor } from "@/src/lib/auth";
 import { writeDenial } from "@/src/lib/workspace-guard";
 import { WRITES_ENABLED } from "@/src/config";
 import { TelegramApiError, checkTelegramLines, telegramRequest } from "@/src/lib/telegram-client";
+import { channelSync } from "@/src/lib/channel-types";
 import {
   TELEGRAM_LINE_ID, TELEGRAM_LINE_NAME, normaliseTelegramPhone, type TelegramLinesView,
 } from "@/src/lib/telegram-types";
@@ -65,7 +66,8 @@ const validLine = (line: unknown): line is string => typeof line === "string" &&
 export async function loadTelegramLines(): Promise<TelegramLinesView> {
   await requireOperator();
   try {
-    return { availability: "on", lines: checkTelegramLines(await telegramRequest({ op: "lines" })) };
+    const body = await telegramRequest({ op: "lines" });
+    return { availability: "on", lines: checkTelegramLines(body), ...channelSync(body) };
   } catch (error) {
     if (error instanceof TelegramApiError) {
       if (error.availability) return { availability: error.availability, lines: [] };

@@ -35,7 +35,8 @@ function useChannelReading(load: () => Promise<FacebookLinesView | TelegramLines
         const view = await load();
         if (signal?.aborted) return;
         if (view.availability === "error") throw new Error(view.detail);
-        setReading({ health: "live", availability: view.availability, lines: view.lines });
+        setReading({ health: view.availability === "on" && view.sync?.stale ? "stale" : "live",
+          availability: view.availability, lines: view.lines });
       } catch {
         if (!signal?.aborted) setReading(previous => ({
           ...previous, health: previous.availability !== null ? "stale" : "error",
