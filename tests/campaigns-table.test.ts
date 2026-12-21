@@ -82,6 +82,26 @@ afterEach(() => {
 });
 
 describe("rendering", () => {
+  it.each([
+    { targetCount: 10, facebookCount: 2, telegramCount: 3, total: "15 destinations", breakdown: "WhatsApp 10 · Facebook 2 · Telegram 3" },
+    { targetCount: 1, facebookCount: 0, telegramCount: 0, total: "1 destination", breakdown: "WhatsApp 1 · Facebook 0 · Telegram 0" },
+    { targetCount: 0, facebookCount: 2, telegramCount: 0, total: "2 destinations", breakdown: "WhatsApp 0 · Facebook 2 · Telegram 0" },
+    { targetCount: 0, facebookCount: 0, telegramCount: 1, total: "1 destination", breakdown: "WhatsApp 0 · Facebook 0 · Telegram 1" },
+    { targetCount: 0, facebookCount: 0, telegramCount: 0, total: "0 destinations", breakdown: "WhatsApp 0 · Facebook 0 · Telegram 0" },
+    { targetCount: 10, total: "10 destinations", breakdown: "WhatsApp 10 · Facebook 0 · Telegram 0" },
+  ])("shows the combined reach and every channel: $breakdown", ({ total, breakdown, ...counts }) => {
+    mount({ campaigns: [campaign({ slug: "fluke", ...counts })] });
+    const reach = within(rows()[0]).getAllByRole("cell")[2];
+    expect(within(reach).getByText(total)).toBeTruthy();
+    expect(within(reach).getByText(breakdown)).toBeTruthy();
+  });
+
+  it("hides all reach counts when group discovery is unavailable", () => {
+    mount({ campaigns: [campaign({ slug: "fluke", facebookCount: 2, telegramCount: 3 })], rosterAvailable: false });
+    const reach = within(rows()[0]).getAllByRole("cell")[2];
+    expect(reach.textContent).toBe("— destinations");
+  });
+
   it("lists every campaign in the order it was given", () => {
     mount();
     expect(titles()).toEqual(["Borehole Drilling", "Industrial Lighting", "CV"]);
