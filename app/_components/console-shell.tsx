@@ -10,6 +10,7 @@ import { Disclosure } from "@/app/_components/disclosure";
 import { SignOut } from "./sign-out";
 import { AccountLink } from "./account-link";
 import { ConsoleStatusOutlet, ConsoleStatusProvider, PageNotice } from "./console-status";
+import { ConsoleFrame } from "./console-frame";
 
 /**
  * The console frame: a fixed sidebar carrying the brand, navigation and operator,
@@ -25,6 +26,7 @@ export function ConsoleShell({
   homeLayout,
   campaignsLayout,
   groupsLayout,
+  contentMaxWidth,
   diagnosticsEnabled = false,
 }: {
   children: ReactNode;
@@ -34,6 +36,7 @@ export function ConsoleShell({
   homeLayout?: boolean;
   campaignsLayout?: boolean;
   groupsLayout?: boolean;
+  contentMaxWidth?: number;
   diagnosticsEnabled?: boolean;
 }) {
   const navigation = <>
@@ -47,9 +50,9 @@ export function ConsoleShell({
 
   return (
     <ConsoleStatusProvider diagnosticsEnabled={diagnosticsEnabled}>
-    <div className={groupsLayout ? "console-app console-app-home console-app-groups" : homeLayout ? "console-app console-app-home" : campaignsLayout ? "console-app console-app-campaigns" : "console-app"}>
-      <aside className="console-sidebar">
-        <div className="console-brand">
+    <ConsoleFrame className={groupsLayout ? "console-app console-app-home console-app-groups" : homeLayout ? "console-app console-app-home" : campaignsLayout ? "console-app console-app-campaigns" : "console-app"}
+      contentMaxWidth={contentMaxWidth}
+      brand={<div className="console-brand">
           <Image
             className="console-brand-mark"
             src="/logo.png"
@@ -59,12 +62,8 @@ export function ConsoleShell({
             priority
           />
           <span className="console-brand-name">{PRODUCT_NAME}</span>
-        </div>
-
-        {/* Every page collapses to the same bar once the layout is compact; wider
-            than that the disclosure is display: contents and this is the sidebar. */}
-        <Disclosure className="console-menu" label="Menu">{navigation}</Disclosure>
-      </aside>
+        </div>}
+      navigation={<Disclosure className="console-menu" label="Menu">{navigation}</Disclosure>}>
 
       <section className="console-content">
         {attention.length ? <PageNotice heading="Workspace status" actions={<>{attention.filter(item => item.href).map(item => <p key={item.label}><Link prefetch={false} href={item.href!}>Review {item.label.toLowerCase()}</Link></p>)}</>}>{attention.map(item => <p key={item.label}>
@@ -73,7 +72,7 @@ export function ConsoleShell({
         {children}
         <ConsoleStatusOutlet />
       </section>
-    </div>
+    </ConsoleFrame>
     </ConsoleStatusProvider>
   );
 }

@@ -18,7 +18,7 @@ const router = { back() {}, forward() {}, refresh() {}, push() {}, replace() {},
 
 createRoot(document.getElementById("root")!).render(
   <AppRouterContext.Provider value={router}><PathnameContext.Provider value="/subscription">
-    <ConsoleShell counts={{}} operator={{ name: "Test Operator", meta: "Workspace owner" }}>
+    <ConsoleShell contentMaxWidth={760} counts={{}} operator={{ name: "Test Operator", meta: "Workspace owner" }}>
       <SubscriptionNotice workspace={workspace} zone="Africa/Algiers" />
       <SubscriptionDetails workspace={workspace} zone="Africa/Algiers" />
     </ConsoleShell>

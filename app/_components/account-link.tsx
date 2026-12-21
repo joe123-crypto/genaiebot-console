@@ -21,6 +21,7 @@ export function AccountLink({ name, meta }: { name: string; meta: string }) {
       prefetch={false}
       href="/account"
       className="console-account-link"
+      data-sidebar-tooltip={`Account · ${name}`}
       aria-current={pathname.startsWith("/account") ? "page" : undefined}
     >
       <span className="console-avatar" aria-hidden>{avatarInitial(name)}</span>

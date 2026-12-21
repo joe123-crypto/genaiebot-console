@@ -18,8 +18,8 @@ import { SubscriptionNotice } from "./subscription-notice";
  * itself shows why. A workspace with no bot at all -- someone who skipped
  * onboarding -- asks it nothing, and the attention card says where to start.
  */
-export async function Shell({ children, overview, summary, live, homeLayout, campaignsLayout, groupsLayout, registryOnly = false }: {
-  children: ReactNode; overview?: Overview; summary?: NavigationPayload; live?: boolean; homeLayout?: boolean; campaignsLayout?: boolean; groupsLayout?: boolean;
+export async function Shell({ children, overview, summary, live, homeLayout, campaignsLayout, groupsLayout, contentMaxWidth, registryOnly = false }: {
+  children: ReactNode; overview?: Overview; summary?: NavigationPayload; live?: boolean; homeLayout?: boolean; campaignsLayout?: boolean; groupsLayout?: boolean; contentMaxWidth?: number;
   registryOnly?: boolean;
 }) {
   const user = await requireOperator();
@@ -28,17 +28,17 @@ export async function Shell({ children, overview, summary, live, homeLayout, cam
   const operator = { name: user.name, meta: await sidebarMeta(user.email, workspace) };
   children = <>{workspace ? <SubscriptionNotice workspace={workspace} zone={zone} /> : null}{children}</>;
   if (registryOnly) return <SessionBoundary uid={user.uid}><TimezoneProvider zone={zone}>
-    <ConsoleShell counts={{}} operator={operator}>{children}</ConsoleShell>
+    <ConsoleShell counts={{}} operator={operator} contentMaxWidth={contentMaxWidth}>{children}</ConsoleShell>
   </TimezoneProvider></SessionBoundary>;
   if (workspace && !hasBot(workspace)) {
     return <SessionBoundary uid={user.uid}><TimezoneProvider zone={zone}>
       <ConsoleShell counts={{}} attention={[{ label: "No bot yet", detail: "Set it up", href: "/setup" }]} operator={operator}
-        homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout}>
+        homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout} contentMaxWidth={contentMaxWidth}>
         {children}
       </ConsoleShell>
     </TimezoneProvider></SessionBoundary>;
   }
-  if (live) return <SessionBoundary uid={user.uid}><TimezoneProvider zone={zone}><LiveShell operator={operator} homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout}>{children}</LiveShell></TimezoneProvider></SessionBoundary>;
+  if (live) return <SessionBoundary uid={user.uid}><TimezoneProvider zone={zone}><LiveShell operator={operator} homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout} contentMaxWidth={contentMaxWidth}>{children}</LiveShell></TimezoneProvider></SessionBoundary>;
   let counts: { campaigns?: number; groupsNeedingReview?: number } = {};
   let attention: Attention[] = [];
   if (overview) {
@@ -65,7 +65,7 @@ export async function Shell({ children, overview, summary, live, homeLayout, cam
         counts={counts}
         attention={attention}
         operator={operator}
-        homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout}
+        homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout} contentMaxWidth={contentMaxWidth}
       >
         {children}
       </ConsoleShell>

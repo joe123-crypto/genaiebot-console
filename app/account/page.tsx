@@ -78,7 +78,7 @@ export default async function AccountPage() {
   const signedUp = workspace.createdAt ?? await signUpDate(operator.uid);
 
   return (
-    <Shell registryOnly>
+    <Shell registryOnly contentMaxWidth={820}>
       <div className="account-page-head"><PageHead title="Account" /></div>
 
       <div className="account-page">

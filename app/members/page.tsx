@@ -26,7 +26,7 @@ export default async function MembersPage() {
     manages ? listInvites(workspace).catch((): InviteSummary[] | null => null) : Promise.resolve([] as InviteSummary[]),
   ]);
   return (
-    <Shell>
+    <Shell contentMaxWidth={980}>
       <PageHead title="Members" subtitle={`Up to ${MAX_MEMBERS} people can share this workspace: its bot, WhatsApp lines, groups, campaigns and schedule.`} />
       <MembersManager
         self={operator.uid}

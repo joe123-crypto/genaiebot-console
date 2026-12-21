@@ -6,8 +6,8 @@ type NavigationCounts = { campaigns?: number; groupsNeedingReview?: number };
 const NavigationCountsContext = createContext<NavigationCounts>({});
 export const useNavigationCounts = () => useContext(NavigationCountsContext);
 
-export function LiveShell({ children, operator, homeLayout, campaignsLayout, groupsLayout }: {
-  children: ReactNode; operator: { name: string; meta: string }; homeLayout?: boolean; campaignsLayout?: boolean; groupsLayout?: boolean;
+export function LiveShell({ children, operator, homeLayout, campaignsLayout, groupsLayout, contentMaxWidth }: {
+  children: ReactNode; operator: { name: string; meta: string }; homeLayout?: boolean; campaignsLayout?: boolean; groupsLayout?: boolean; contentMaxWidth?: number;
 }) {
   const [counts, setCounts] = useState<NavigationCounts>({});
   async function read(signal?: AbortSignal) {
@@ -19,7 +19,7 @@ export function LiveShell({ children, operator, homeLayout, campaignsLayout, gro
   useEffect(() => { const controller = new AbortController(); void read(controller.signal); return () => controller.abort(); }, []);
   useLivePoll(read);
   return <NavigationCountsContext.Provider value={counts}>
-    <ConsoleShell diagnosticsEnabled counts={counts} operator={operator} homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout}>
+    <ConsoleShell diagnosticsEnabled counts={counts} operator={operator} homeLayout={homeLayout} campaignsLayout={campaignsLayout} groupsLayout={groupsLayout} contentMaxWidth={contentMaxWidth}>
       {children}
     </ConsoleShell>
   </NavigationCountsContext.Provider>;

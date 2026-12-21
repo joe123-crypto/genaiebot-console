@@ -10,5 +10,5 @@ export default async function SubscriptionPage() {
   await requireOperator();
   const workspace = await requireWorkspace({ allowExpired: true });
   const zone = await displayTimezone();
-  return <Shell registryOnly><SubscriptionDetails workspace={workspace} zone={zone} /></Shell>;
+  return <Shell registryOnly contentMaxWidth={760}><SubscriptionDetails workspace={workspace} zone={zone} /></Shell>;
 }
