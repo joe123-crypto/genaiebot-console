@@ -89,3 +89,32 @@ describe("deleting", () => {
     await expect(deleteVolume("vol-1")).rejects.toThrow();
   });
 });
+
+describe("non-destructive subscription suspension", () => {
+  it("stops live deployments and cancels queued ones, accepting only confirmed mutations", async () => {
+    const { stopDeployment } = await api();
+    fetchMock.mockResolvedValue(answer({ deploymentStop: true }));
+    await stopDeployment("deploy-one");
+    expect(sent().query).toContain("deploymentStop");
+    expect(sent().variables).toEqual({ id: "deploy-one" });
+    fetchMock.mockResolvedValue(answer({ deploymentCancel: true }));
+    await stopDeployment("queued-one", true);
+    expect(sent().query).toContain("deploymentCancel");
+    fetchMock.mockResolvedValue(answer({ deploymentStop: false }));
+    await expect(stopDeployment("deploy-one")).rejects.toThrow();
+  });
+
+  it("paginates deployments so an older overlapping deployment is not missed", async () => {
+    const { listServiceDeployments } = await api();
+    fetchMock.mockResolvedValueOnce(answer({ deployments: { edges: [{ node: { id: "new", status: "QUEUED" } }], pageInfo: { hasNextPage: true, endCursor: "cursor" } } }))
+      .mockResolvedValueOnce(answer({ deployments: { edges: [{ node: { id: "old", status: "SUCCESS" } }], pageInfo: { hasNextPage: false, endCursor: "end" } } }));
+    expect(await listServiceDeployments("svc-one")).toEqual([{ id: "new", status: "QUEUED" }, { id: "old", status: "SUCCESS" }]);
+    expect(sent().variables).toEqual({ input: { projectId: "proj-1", environmentId: "env-1", serviceId: "svc-one" }, after: "cursor" });
+  });
+
+  it("does not treat malformed deployment data as a stopped bot", async () => {
+    const { listServiceDeployments } = await api();
+    fetchMock.mockResolvedValue(answer({ deployments: { edges: [{ node: { id: "new" } }], pageInfo: { hasNextPage: false } } }));
+    await expect(listServiceDeployments("svc-one")).rejects.toThrow();
+  });
+});

@@ -14,6 +14,8 @@ import {
 import { deletionFenced, parseRun } from "@/src/domains/provision-run";
 import { firestoreAdmin } from "./firebase-admin";
 import { botOrigin, onboardingOf, type Workspace } from "./workspace";
+import { workspaceSubscriptionState, timestamp } from "@/src/domains/subscription.mjs";
+import { adminAccountUid } from "./admin-account";
 
 /**
  * Where the fleet rollout keeps its state, and who may move it.
@@ -114,6 +116,7 @@ export type FleetBot = {
  * is never touched, the same rule account deletion follows.
  */
 export async function listFleetBots(): Promise<FleetBot[]> {
+  const adminUid = await adminAccountUid();
   const snapshot = await firestoreAdmin().collection("workspaces")
     .where("provisioning.outcome", "==", "ready").get();
   const bots: FleetBot[] = [];
@@ -125,6 +128,8 @@ export async function listFleetBots(): Promise<FleetBot[]> {
     if (!serviceId || !baseUrl || typeof data.ownerUid !== "string") continue;
     bots.push({
       workspace: {
+        subscription: data.subscription,
+        ...(adminUid !== null && data.ownerUid === adminUid ? { subscriptionExempt: true } : {}),
         id: document.id, ownerUid: data.ownerUid, bot: { baseUrl }, onboarding: onboardingOf(data.onboarding, true),
         name: typeof data.name === "string" && data.name.trim() ? data.name : "Workspace",
       },
@@ -142,9 +147,15 @@ export async function listFleetBots(): Promise<FleetBot[]> {
  * transaction, so the record the step works from is the stored one.
  */
 export async function claimBot(workspaceId: string, now = Date.now()): Promise<{ release: BotRelease; holder: string } | null> {
+  const adminUid = await adminAccountUid();
   return firestoreAdmin().runTransaction(async (transaction) => {
     const snapshot = await transaction.get(workspaceRef(workspaceId));
     if (!snapshot.exists || deletionFenced(snapshot.get("deletingAt"), now)) return null;
+    const runtime = snapshot.get("subscriptionRuntime");
+    if (!workspaceSubscriptionState({ subscription: snapshot.get("subscription"),
+        subscriptionExempt: adminUid !== null && snapshot.get("ownerUid") === adminUid }, now).allowed ||
+        (timestamp(runtime?.lease?.until) ?? 0) > now ||
+        runtime?.state && runtime.state !== "running") return null;
     const release = parseBotRelease(snapshot.get("release"));
     if (leaseHeld(release.lease, now)) return null;
     const holder = randomUUID();

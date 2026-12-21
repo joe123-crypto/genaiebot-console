@@ -341,3 +341,46 @@ export async function readServiceInstance(serviceId: string): Promise<ServiceIns
     return { image: (image as string | null | undefined) ?? null, latestDeploymentId: latestId };
   });
 }
+
+/** Include queued and older overlapping deployments, not just the latest one. */
+export async function listServiceDeployments(serviceId: string): Promise<{ id: string; status: string }[]> {
+  const config = settings();
+  const result: { id: string; status: string }[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const batch: { rows: { id: string; status: string }[]; next: string | null } = await railwayRequest(config.token,
+      `query($input: DeploymentListInput!, $after: String) {
+        deployments(input: $input, first: 100, after: $after) {
+          edges { node { id status } } pageInfo { hasNextPage endCursor }
+        }
+      }`, { input: { projectId: config.projectId, environmentId: config.environmentId, serviceId }, after }, (data) => {
+        const deployments = field(data, "deployments");
+        const edges = field(deployments, "edges");
+        const pageInfo = field(deployments, "pageInfo");
+        const more = field(pageInfo, "hasNextPage");
+        const cursor = field(pageInfo, "endCursor");
+        if (!Array.isArray(edges) || typeof more !== "boolean" || more && !asString(cursor)) return null;
+        const rows: { id: string; status: string }[] = [];
+        for (const edge of edges) {
+          const node = field(edge, "node");
+          const id = asString(field(node, "id"));
+          const status = asString(field(node, "status"));
+          if (!id || !status) return null;
+          rows.push({ id, status });
+        }
+        return { rows, next: more ? cursor as string : null };
+      });
+    result.push(...batch.rows);
+    if (!batch.next) return result;
+    if (batch.next === after) throw new RailwayError("Hosting returned an invalid deployment cursor.");
+    after = batch.next;
+  }
+  throw new RailwayError("There are too many deployments to confirm suspension safely.");
+}
+
+export async function stopDeployment(id: string, cancel = false): Promise<void> {
+  const config = settings();
+  const operation = cancel ? "deploymentCancel" : "deploymentStop";
+  await railwayRequest(config.token, `mutation($id: String!) { ${operation}(id: $id) }`, { id },
+    (data) => field(data, operation) === true ? true : null);
+}

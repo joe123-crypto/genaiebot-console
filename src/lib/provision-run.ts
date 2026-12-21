@@ -11,6 +11,9 @@ import {
 } from "@/src/domains/provision-run";
 import { leaseHeld as releaseLeaseActive, parseBotRelease } from "@/src/domains/bot-release";
 import { firestoreAdmin } from "./firebase-admin";
+import { requireSubscription } from "./subscription-access";
+import { timestamp } from "@/src/domains/subscription.mjs";
+import { adminAccountUid } from "./admin-account";
 
 const releaseLeaseHeld = (value: unknown, now: number) => releaseLeaseActive(parseBotRelease(value).lease, now);
 import { WorkspaceUnavailableError, type Workspace } from "./workspace";
@@ -82,10 +85,13 @@ export async function readRun(workspace: Workspace): Promise<ProvisionRun | null
  */
 export async function startRun(workspace: Workspace, now = Date.now()): Promise<ProvisionRun> {
   const reference_ = reference(workspace);
+  const adminUid = await adminAccountUid();
   try {
     return await firestoreAdmin().runTransaction(async (transaction) => {
       const snapshot = await transaction.get(reference_);
       if (!snapshot.exists) throw new WorkspaceUnavailableError("Your workspace could not be found.");
+      requireSubscription({ subscription: snapshot.get("subscription"), subscriptionExempt: adminUid !== null && snapshot.get("ownerUid") === adminUid });
+      if ((timestamp(snapshot.get("subscriptionRuntime")?.lease?.until) ?? 0) > now) throw new ProvisioningBusyError();
       // The account is being deleted, and its bot with it: a run started now
       // could build a service after the teardown had already looked.
       if (deletionFenced(snapshot.get("deletingAt"), now)) {
@@ -120,15 +126,18 @@ export async function startRun(workspace: Workspace, now = Date.now()): Promise<
  */
 export async function claimRun(workspace: Workspace, now = Date.now()): Promise<RunClaim> {
   const reference_ = reference(workspace);
+  const adminUid = await adminAccountUid();
   try {
     return await firestoreAdmin().runTransaction(async (transaction) => {
       const snapshot = await transaction.get(reference_);
       if (!snapshot.exists) throw new WorkspaceUnavailableError("Your workspace could not be found.");
+      requireSubscription({ subscription: snapshot.get("subscription"), subscriptionExempt: adminUid !== null && snapshot.get("ownerUid") === adminUid });
       const stored = snapshot.get("provisioning");
       const run = parseRun(stored);
       if (!run) return { kind: stored === undefined ? "none" : "broken" } as RunClaim;
       // A deletion in progress is reported like a held lease: nothing moves.
-      if (run.outcome !== "running" || leaseHeld(run, now) || deletionFenced(snapshot.get("deletingAt"), now)) {
+      if (run.outcome !== "running" || leaseHeld(run, now) || deletionFenced(snapshot.get("deletingAt"), now) ||
+          (timestamp(snapshot.get("subscriptionRuntime")?.lease?.until) ?? 0) > now) {
         return { kind: "busy", run } as RunClaim;
       }
       const claimed: ProvisionRun = {
@@ -215,6 +224,9 @@ export async function beginDeletion(workspace: Workspace, now = Date.now()): Pro
     return await firestoreAdmin().runTransaction(async (transaction) => {
       const snapshot = await transaction.get(reference_);
       if (!snapshot.exists) throw new WorkspaceUnavailableError("Your workspace could not be found.");
+      if ((timestamp(snapshot.get("subscriptionRuntime")?.lease?.until) ?? 0) > now) {
+        throw new ProvisioningBusyError("Your bot is being paused or restarted. Try deleting your account again in a few minutes.");
+      }
       const run = parseRun(snapshot.get("provisioning"));
       if (run?.outcome === "running" && leaseHeld(run, now)) throw new ProvisioningBusyError();
       // A release step is changing this bot's image or settings right now; the

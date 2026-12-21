@@ -1,6 +1,7 @@
 import "server-only";
 import type { Operator } from "./auth-types";
 import { getWorkspace, loadWorkspace, type Workspace } from "./workspace";
+import { workspaceSubscriptionState, SUBSCRIPTION_REQUIRED } from "@/src/domains/subscription.mjs";
 import {
   MANAGE_ONLY_REASON, OWNER_ONLY_REASON, can, canManageMembers, memberOf, noWriteReason, type Area, type Member,
 } from "@/src/domains/workspace-access";
@@ -36,6 +37,7 @@ async function resolve(operator: Operator): Promise<{ workspace: Workspace; memb
     return { ok: false, detail: UNAVAILABLE };
   }
   if (!current || current.id !== fresh.id) return { ok: false, detail: CHANGED };
+  if (!workspaceSubscriptionState(fresh).allowed) return { ok: false, detail: SUBSCRIPTION_REQUIRED };
   const member = memberOf(fresh, operator.uid);
   if (!member) return { ok: false, detail: CHANGED };
   return { workspace: fresh, member };
@@ -80,6 +82,6 @@ export async function apiManageDenial(operator: Operator): Promise<Response | nu
 
 function asResponse(result: Denial | null): Response | null {
   if (!result) return null;
-  const status = result.detail === UNAVAILABLE ? 503 : result.detail === CHANGED ? 409 : 403;
+  const status = result.detail === UNAVAILABLE ? 503 : result.detail === CHANGED ? 409 : result.detail === SUBSCRIPTION_REQUIRED ? 402 : 403;
   return Response.json({ error: result.detail }, { status, headers: { "Cache-Control": "no-store" } });
 }

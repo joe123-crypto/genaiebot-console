@@ -1,6 +1,9 @@
 import "server-only";
 import { checkAccounts } from "./account-client";
 import { firestoreAdmin } from "./firebase-admin";
+import { startTrial } from "@/src/domains/subscription.mjs";
+import { requireSubscription } from "./subscription-access";
+import { adminAccountUid } from "./admin-account";
 import {
   botOrigin,
   botServesWorkspace,
@@ -77,14 +80,22 @@ export async function connectBot(workspace: Workspace, url: string): Promise<voi
   if (!origin) throw new BotConnectError("That is not a bare https address for a bot.");
   await checkBot(origin, workspace);
   const ref = firestoreAdmin().collection("workspaces").doc(workspace.id);
+  const adminUid = await adminAccountUid();
   // A workspace has one bot. Repointing an existing one would move a user off
   // their own data, so a caller that thought there was none is refused rather
   // than obeyed -- the callers' own checks should make this unreachable.
   await firestoreAdmin().runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) throw new BotConnectError("Your workspace could not be found.");
+    requireSubscription({ subscription: snapshot.get("subscription"), subscriptionExempt: adminUid !== null && snapshot.get("ownerUid") === adminUid });
     if (snapshot.get("bot")) throw new BotConnectError("Your workspace already has a bot connected.");
-    transaction.update(ref, { bot: { baseUrl: origin } });
+    const subscription = startTrial(snapshot.get("subscription"));
+    transaction.update(ref, { bot: { baseUrl: origin }, subscription });
+    if (!snapshot.get("subscription")?.trialStartedAt) {
+      transaction.create(ref.collection("subscriptionEvents").doc("trial-start"), {
+        action: "trial-start", at: subscription.trialStartedAt, actor: "bot-provisioning", after: subscription,
+      });
+    }
   });
   forgetCachedWorkspaces();
 }

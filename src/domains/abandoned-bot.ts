@@ -1,4 +1,5 @@
 import { parseRun, type ProvisionRun } from "./provision-run";
+import { subscriptionManaged } from "./subscription.mjs";
 
 /**
  * When a bot this console built is taken back because its owner left before
@@ -27,6 +28,7 @@ export type AbandonReason = "idle" | "cap";
 
 /** The workspace document fields these rules read. */
 export type SetupFields = {
+  subscription?: unknown;
   onboarding?: unknown;
   activatedAt?: unknown;
   lastSeenAt?: unknown;
@@ -65,6 +67,7 @@ export function consoleRun(data: SetupFields): ProvisionRun | null {
  * this module's to take.
  */
 export function abandonment(data: SetupFields, now: number): AbandonReason | null {
+  if (subscriptionManaged(data)) return null;
   if (activated(data)) return null;
   const run = consoleRun(data);
   if (!run) return null;
@@ -82,6 +85,7 @@ export function abandonment(data: SetupFields, now: number): AbandonReason | nul
  * activated workspace never pays a write for it.
  */
 export function shouldNoteActivity(data: SetupFields, now: number): boolean {
+  if (subscriptionManaged(data)) return false;
   if (activated(data) || !consoleRun(data)) return false;
   const seen = stampOf(data.lastSeenAt);
   return seen === null || now - seen >= SEEN_EVERY_MS;

@@ -40,7 +40,8 @@ function as(workspace: Workspace) {
   current = workspace;
   vi.mocked(getWorkspace).mockImplementation(async () => current);
   vi.mocked(loadWorkspace).mockImplementation(async () => current);
-  vi.mocked(requireWorkspace).mockImplementation(async () => {
+  vi.mocked(requireWorkspace).mockImplementation(async ({ allowExpired = false } = {}) => {
+    if (allowExpired) return current;
     if (current.onboarding === "pending") throw new Error("REDIRECT /onboarding");
     return current;
   });
@@ -74,6 +75,7 @@ type Page = { default: (...args: unknown[]) => unknown };
 const NAV_PAGES = ["../app/page.tsx", "../app/groups/page.tsx", "../app/campaigns/page.tsx",
   "../app/customer-bot/page.tsx", "../app/channels/page.tsx", "../app/settings/page.tsx", "../app/setup/page.tsx",
   "../app/account/page.tsx",
+  "../app/subscription/page.tsx",
   // An invite link lands outside any workspace: it reads the invite and nothing else.
   "../app/join/[token]/page.tsx",
   // Who is in the workspace is the console's own registry, bot or no bot.
@@ -81,7 +83,7 @@ const NAV_PAGES = ["../app/page.tsx", "../app/groups/page.tsx", "../app/campaign
 
 describe("a new workspace is in onboarding", () => {
   for (const [path, load] of Object.entries(pages)) {
-    if (path.includes("/login/") || path.includes("/schedule/") || path.includes("/onboarding/") || path.includes("/join/")) continue;
+    if (path.includes("/login/") || path.includes("/schedule/") || path.includes("/onboarding/") || path.includes("/join/") || path.includes("/account/") || path.includes("/subscription/")) continue;
     it(`page ${path} sends it to the wizard first`, async () => {
       await expect((await load() as Page).default(props())).rejects.toThrow("REDIRECT /onboarding");
     });

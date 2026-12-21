@@ -18,7 +18,7 @@ export async function accountRequest(route = '', body?: Record<string, unknown>,
   let target: BotTarget;
   try { target = explicit ?? await botTarget(); }
   catch (error) {
-    if (error instanceof BotUnavailableError) throw new AccountApiError(error.status === 409 ? 409 : 503, error.detail);
+    if (error instanceof BotUnavailableError) throw new AccountApiError(error.status === 409 ? 409 : error.status === 402 ? 402 : 503, error.detail);
     throw error;
   }
   let response: Response;
