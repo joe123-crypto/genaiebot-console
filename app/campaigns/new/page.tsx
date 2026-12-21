@@ -20,13 +20,13 @@ export default async function NewCampaignPage() {
     let gate = canCreateInWorkspace(WRITES_ENABLED, writes, workspace.id);
     if (gate.allowed && !await mayWrite("campaigns", workspace)) gate = { allowed: false, reason: noWriteReason("campaigns") };
     if (gate.allowed && !imageUploadConfigured()) gate = { allowed: false, reason: "Picture upload storage is not configured on the console." };
-    return <Shell live><PageHead title="New campaign" subtitle="Create an advert and choose when and where it runs."
+    return <Shell live contentMaxWidth={1040}><PageHead title="New campaign" subtitle="Create an advert and choose when and where it runs."
       actions={<Link prefetch={false} className="link" href="/campaigns">All campaigns</Link>} />
       <NewCampaignForm groups={[]} paginated gate={gate} keyPrefix={keyPrefixOf(writes)} requirements={campaignRequirements(writes)} />
     </Shell>;
   } catch (error) {
     if (!(error instanceof BotUnavailableError)) throw error;
-    return <Shell live><PageHead title="New campaign" subtitle="Create an advert and choose when and where it runs."
+    return <Shell live contentMaxWidth={1040}><PageHead title="New campaign" subtitle="Create an advert and choose when and where it runs."
       actions={<Link prefetch={false} className="link" href="/campaigns">All campaigns</Link>} />
       <NewCampaignForm groups={[]} paginated gate={{ allowed: false, reason: "Creation is unavailable until campaign data refreshes successfully." }} loadError={error.detail} /></Shell>;
   }

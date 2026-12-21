@@ -22,7 +22,7 @@ export default async function SetupPage() {
   const botRemoval = await botRemovalOf(workspace);
   const enabled = BOT_PROVISIONING !== "none";
   return (
-    <Shell>
+    <Shell contentMaxWidth={1080}>
       <PageHead
         title={enabled ? "Set up your bot" : "Your workspace"}
         subtitle="Your groups, campaigns and schedule will appear once a bot is connected."

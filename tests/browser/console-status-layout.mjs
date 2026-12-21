@@ -238,3 +238,135 @@ for (const width of [1916, 1280, 900, 375, 320]) {
   });
 }
 }
+
+const cappedPages = { members: 980, settings: 1080, setup: 1080, account: 820, "new-campaign": 1040 };
+async function assertCenteredPage(page, maximum) {
+  const main = await page.locator(".console-content").boundingBox();
+  const head = await page.locator(".page-head").boundingBox();
+  const body = await page.getByTestId("filters").boundingBox();
+  const left = head.x - main.x;
+  const right = main.x + main.width - head.x - head.width;
+  assert.ok(Math.abs(left - right) <= 1, "page margins are unequal");
+  assert.ok(Math.abs(body.x - head.x) <= 1, "heading and cards start at different positions");
+  assert.ok(Math.abs(body.width - head.width) <= 1, "heading and cards have different widths");
+  assert.ok(head.width <= maximum + 1, "page exceeded its existing width");
+  const gutter = page.viewportSize().width <= 1100 || page.viewportSize().height <= 740 ? 16 : 32;
+  assert.ok(Math.abs(head.width - Math.min(maximum, main.width - gutter * 2)) <= 1, "page did not use its available width");
+  const action = await page.getByRole("button", { name: "Page action" }).boundingBox();
+  assert.ok(Math.abs(action.x + action.width - head.x - head.width) <= 1, "page actions escaped the centered column");
+  const wash = await page.locator(".page-head").evaluate(element => {
+    const style = getComputedStyle(element, "::before");
+    const box = element.getBoundingClientRect();
+    return { left: box.left + parseFloat(style.left), right: box.right - parseFloat(style.right) };
+  });
+  assert.ok(Math.abs(wash.left - main.x) <= 1 && Math.abs(wash.right - main.x - main.width) <= 1, "heading wash no longer spans the content area");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "page overflowed horizontally");
+}
+
+for (const [kind, maximum] of Object.entries(cappedPages)) {
+for (const theme of ["light", "dark"]) {
+  test(`${kind} stays centered with either sidebar in ${theme} mode`, async () => {
+    const page = await browser.newPage({ viewport: { width: 1916, height: 925 }, reducedMotion: "reduce" });
+    try {
+      await page.goto(`${origin}/console-status-layout?page=${kind}`);
+      await page.locator(".page-title").waitFor();
+      await page.getByTestId("fixture-toolbar").evaluate(element => { element.style.display = "none"; });
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      const input = page.getByLabel("Page setting", { exact: true });
+      await input.fill("Unsaved changes");
+      await assertCenteredPage(page, maximum);
+      assert.equal((await page.locator(".console-sidebar").boundingBox()).width, 268);
+      const toggle = page.getByRole("button", { name: "Collapse navigation" });
+      await toggle.focus();
+      await page.keyboard.press("Enter");
+      assert.equal((await page.locator(".console-sidebar").boundingBox()).width, 72);
+      await assertCenteredPage(page, maximum);
+      assert.equal(await input.inputValue(), "Unsaved changes");
+      const members = page.getByRole("link", { name: "Members", exact: true });
+      await members.focus();
+      await page.getByRole("tooltip", { name: "Members", exact: true }).waitFor();
+      const label = await members.locator(".console-nav-label").boundingBox();
+      assert.ok(label.width <= 1, "rail label is not visually hidden");
+      await page.keyboard.press("Escape");
+      assert.equal(await page.getByRole("tooltip").count(), 0);
+      const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+      assert.equal(await signOut.isVisible(), true);
+      assert.equal(await signOut.locator("svg").isVisible(), true);
+      await page.reload();
+      await page.getByRole("button", { name: "Expand navigation" }).waitFor();
+      assert.equal((await page.locator(".console-sidebar").boundingBox()).width, 72);
+      await assertCenteredPage(page, maximum);
+      if (process.env.CONSOLE_LAYOUT_SCREENSHOTS && kind === "members") {
+        await page.getByTestId("fixture-toolbar").evaluate(element => { element.style.display = "none"; });
+        await page.screenshot({ path: `${process.env.CONSOLE_LAYOUT_SCREENSHOTS}/centered-${kind}-rail-${theme}.png` });
+      }
+      await page.getByRole("button", { name: "Expand navigation" }).click();
+      await assertCenteredPage(page, maximum);
+      assert.equal((await page.locator(".console-sidebar").boundingBox()).width, 268);
+    } finally { await page.close(); }
+  });
+}
+}
+
+test("desktop preference survives compact breakpoints while Menu retains full labels", async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+  try {
+    await page.goto(`${origin}/console-status-layout?page=members`);
+    await page.getByRole("button", { name: "Collapse navigation" }).click();
+    await page.getByTestId("fixture-toolbar").evaluate(element => { element.style.display = "none"; });
+    for (const viewport of [{ width: 1100, height: 800 }, { width: 1280, height: 740 }, { width: 760, height: 800 }, { width: 375, height: 812 }, { width: 320, height: 360 }]) {
+      await page.setViewportSize(viewport);
+      await assertCenteredPage(page, 980);
+      assert.equal(await page.getByRole("button", { name: "Expand navigation" }).isVisible(), false);
+      const menu = page.getByRole("button", { name: "Menu", exact: true });
+      await menu.click();
+      const members = page.getByRole("link", { name: "Members", exact: true });
+      const label = await members.locator(".console-nav-label").boundingBox();
+      assert.ok(label.width > 20 && label.height > 10, "compact-menu labels stayed hidden");
+      assert.equal(await page.getByText("Test Operator", { exact: true }).isVisible(), true);
+      const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+      await signOut.scrollIntoViewIfNeeded();
+      assert.equal(await signOut.isVisible(), true);
+      await page.keyboard.press("Escape");
+      assert.equal(await menu.getAttribute("aria-expanded"), "false");
+      assert.equal(await menu.evaluate(element => element === document.activeElement), true);
+    }
+    await page.setViewportSize({ width: 1101, height: 741 });
+    await page.getByRole("button", { name: "Expand navigation" }).waitFor();
+    assert.equal((await page.locator(".console-sidebar").boundingBox()).width, 72);
+    await assertCenteredPage(page, 980);
+    const nav = page.locator(".console-nav");
+    await nav.evaluate(element => { element.style.maxHeight = "90px"; });
+    const settings = nav.getByRole("link", { name: "Settings", exact: true });
+    await settings.focus();
+    await page.getByRole("tooltip", { name: "Settings", exact: true }).waitFor();
+    const tooltip = await page.getByRole("tooltip").boundingBox();
+    assert.ok(tooltip.x >= 72, "rail tooltip was clipped inside navigation");
+  } finally { await page.close(); }
+});
+
+for (const kind of ["home", "groups", "campaigns", "channels", "customer-bot", "campaign-detail"]) {
+  test(`collapsing navigation gives ${kind} more room and preserves floating status`, async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+    try {
+      await page.route("**/api/live/**", serveSummary);
+      await page.goto(`${origin}/console-status-layout?page=${kind}`);
+      await page.getByRole("button", { name: "Toggle fixture warnings" }).click();
+      await page.getByLabel("Expand Bot needs attention").click();
+      const deck = page.locator(".floating-console-status");
+      const beforeDeck = await deck.boundingBox();
+      const before = await page.locator(".page-head").boundingBox();
+      const scroller = page.getByTestId("scroller");
+      if (await scroller.count()) await scroller.evaluate(element => { element.scrollTop = 100; });
+      const scrollTop = await scroller.count() ? await scroller.evaluate(element => element.scrollTop) : null;
+      await page.getByRole("button", { name: "Collapse navigation" }).click();
+      const after = await page.locator(".page-head").boundingBox();
+      assert.equal(after.width - before.width, 196, "full-width content did not gain the freed space");
+      assert.deepEqual(await deck.boundingBox(), beforeDeck, "rail displaced floating status");
+      await assertPlacement(page);
+      await assertDetails(page);
+      if (scrollTop !== null) assert.equal(await scroller.evaluate(element => element.scrollTop), scrollTop, "rail reset table scrolling");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    } finally { await page.close(); }
+  });
+}

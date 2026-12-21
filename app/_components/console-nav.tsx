@@ -47,10 +47,12 @@ export function ConsoleNav({ counts }: { counts: NavCounts }) {
             key={href}
             href={href}
             className="console-nav-item"
+            aria-label={count ? `${label} ${count}` : label}
+            data-sidebar-tooltip={count ? `${label} (${count})` : label}
             aria-current={active ? "page" : undefined}
           >
             <Icon size={17} strokeWidth={2} aria-hidden />
-            <span>{label}</span>
+            <span className="console-nav-label">{label}</span>
             {count ? <span className="console-nav-count">{count}</span> : null}
           </Link>
         );
