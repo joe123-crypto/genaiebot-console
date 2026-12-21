@@ -7,6 +7,8 @@ import { SessionBoundary } from "@/app/_components/session-boundary";
 import { SignOut } from "@/app/_components/sign-out";
 import { TimezoneProvider } from "@/app/_components/timezone-context";
 import { displayTimezone } from "@/src/lib/display-timezone";
+import { getWorkspace } from "@/src/lib/workspace";
+import { SubscriptionNotice } from "@/app/_components/subscription-notice";
 import type { Operator } from "@/src/lib/auth-types";
 import { ONBOARDING_STEPS, ONBOARDING_STEP_LABEL, type OnboardingStep } from "@/src/domains/onboarding";
 import { skipOnboardingCampaignAction } from "../actions";
@@ -29,9 +31,10 @@ type FrameProps = {
  */
 export async function OnboardingFrame(props: FrameProps) {
   const zone = await displayTimezone();
+  const workspace = await getWorkspace();
   return (
     <SessionBoundary uid={props.operator.uid}><TimezoneProvider zone={zone}>
-      <OnboardingLayout {...props} />
+      <OnboardingLayout {...props}>{workspace ? <SubscriptionNotice workspace={workspace} zone={zone} /> : null}{props.children}</OnboardingLayout>
     </TimezoneProvider></SessionBoundary>
   );
 }

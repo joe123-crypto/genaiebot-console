@@ -43,7 +43,7 @@ export default {
       console.error("CONSOLE_URL or FLEET_TICK_TOKEN is not set, so nothing was called.");
       return;
     }
-    const calls = [call(env, "/api/internal/onboarding/sweep")];
+    const calls = [call(env, "/api/internal/subscriptions/reconcile"), call(env, "/api/internal/onboarding/sweep")];
     if (new Date(controller.scheduledTime).getUTCMinutes() % 10 === 0) calls.push(call(env, "/api/internal/fleet/tick"));
     context.waitUntil(Promise.all(calls));
   },

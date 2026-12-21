@@ -1,5 +1,6 @@
 import "server-only";
 import { redirect } from "next/navigation";
+import { workspaceSubscriptionState } from "@/src/domains/subscription.mjs";
 import { requireOperator } from "./auth";
 import type { Operator } from "./auth-types";
 import { connectedAccounts } from "./account-client";
@@ -42,6 +43,7 @@ export async function requireOnboarding(step?: OnboardingStep): Promise<{
   const operator = await requireOperator();
   const workspace = await getWorkspace();
   if (!workspace) redirect("/login");
+  if (!workspaceSubscriptionState(workspace).allowed) redirect("/subscription");
   const member = memberOf(workspace, operator.uid);
   const invited = workspace.memberOnboarding !== undefined;
   if (!member || (invited ? workspace.memberOnboarding !== "pending"

@@ -3,6 +3,7 @@ import { BOT_PROVISIONING } from "@/src/config";
 import type { ProvisionState } from "@/src/domains/bot-provisioning";
 import { BotUnavailableError } from "./bot-errors";
 import type { Workspace } from "./workspace";
+import { requireSubscription } from "./subscription-access";
 
 /**
  * Creating a workspace's bot.
@@ -34,6 +35,7 @@ export function provisioningEnabled(): boolean {
  * must say ready rather than refuse because there is nothing left to create.
  */
 export async function readProvisionState(workspace: Workspace): Promise<ProvisionState> {
+  requireSubscription(workspace);
   if (workspace.bot) return { status: "ready", readyAt: new Date().toISOString() };
   if (BOT_PROVISIONING === "railway") return (await import("./bot-provisioning-railway")).readProvisionState(workspace);
   if (BOT_PROVISIONING === "stub") return (await import("./bot-provisioning-stub")).readProvisionState(workspace);
@@ -43,6 +45,7 @@ export async function readProvisionState(workspace: Workspace): Promise<Provisio
 /** Starting is "start, or tell me about the run already going": a second tab,
  *  or a second click, never creates a second bot. */
 export async function startProvisioning(workspace: Workspace): Promise<ProvisionState> {
+  requireSubscription(workspace);
   if (workspace.bot) return { status: "ready", readyAt: new Date().toISOString() };
   if (BOT_PROVISIONING === "railway") return (await import("./bot-provisioning-railway")).startProvisioning(workspace);
   if (BOT_PROVISIONING === "stub") return (await import("./bot-provisioning-stub")).startProvisioning(workspace);

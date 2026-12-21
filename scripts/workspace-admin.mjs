@@ -71,6 +71,8 @@
 // says so and changes nothing without --write.
 import { createHmac, randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { subscriptionCommand, verifyRailwayMapping, requestReconciliation } from "./subscription-admin.mjs";
+import { pendingSubscription, startTrial } from "../src/domains/subscription.mjs";
 
 export const WORKSPACE_ID = /^[A-Za-z0-9_-]{6,40}$/;
 export const USERS_COLLECTION = "consoleUsers";
@@ -248,13 +250,14 @@ async function create({ email, name }) {
     transaction.create(db.collection("workspaces").doc(id), {
       name: (name || `${user.displayName || email}'s workspace`).slice(0, 120), ownerUid: user.uid,
       createdAt: FieldValue.serverTimestamp(), bot: null,
+      subscription: pendingSubscription(),
     });
     transaction.create(userRef, { email, workspaceId: id, createdAt: FieldValue.serverTimestamp() });
   });
   return `created workspace ${id} for ${email} (uid ${user.uid})`;
 }
 
-async function connectBot({ workspace, url }) {
+async function connectBot({ workspace, url, service }) {
   if (!workspace || !url) throw new Error("connect-bot needs --workspace and --url");
   const origin = botOrigin(url);
   const writes = await checkBot(origin, workspace);
@@ -262,10 +265,18 @@ async function connectBot({ workspace, url }) {
   const ref = db.collection("workspaces").doc(workspace);
   const snapshot = await ref.get();
   if (!snapshot.exists) throw new Error(`no workspace ${workspace}`);
-  await ref.update({ bot: { baseUrl: origin } });
+  const mapping = service ? await verifyRailwayMapping(workspace, { ...snapshot.data(), bot: { baseUrl: origin } }, service, { checkBot }) : null;
+  await db.runTransaction(async (transaction) => {
+    const current = await transaction.get(ref);
+    if (!current.exists) throw new Error("workspace no longer exists");
+    if (current.get("deletingAt") || Date.parse(current.get("subscriptionRuntime")?.lease?.until ?? "") > Date.now()) throw new Error("workspace is busy");
+    transaction.update(ref, { bot: { baseUrl: origin }, ...(mapping ? {
+      subscriptionBot: mapping, subscription: startTrial(current.get("subscription"), current.readTime.toMillis()),
+    } : {}) });
+  });
   const prefix = writes?.campaignCreation?.keyPrefix;
   return `connected ${origin} to workspace ${workspace} (pictures under ${prefix ?? "an unreported prefix"}). ` +
-    "The console picks it up within 30 seconds.";
+    "The console picks it up within 30 seconds." + (mapping ? " Its subscription trial is recorded." : " Subscription enrollment requires a verified Railway mapping; use subscription map and migrate.");
 }
 
 async function show({ email }) {
@@ -631,6 +642,16 @@ async function mergeSignIn({ primary: primaryUid, secondary: secondaryUid, disca
 }
 
 export async function main(argv) {
+  if (argv[0] === "subscription") {
+    const { db } = await admin();
+    // Firestore supplies the clock, not the developer laptop's timezone or skew.
+    const clock = await db.collection("consoleSubscriptions").doc("rollout").get();
+    return subscriptionCommand(argv[1], argsOf(["subscription", ...argv.slice(2)]).options, {
+      db, now: clock.readTime.toMillis(),
+      verifyMapping: (id, data, serviceId) => verifyRailwayMapping(id, data, serviceId, { checkBot, now: clock.readTime.toMillis() }),
+      reconcile: requestReconciliation,
+    });
+  }
   if (argv[0] === "fleet") return fleet(argv[1], argsOf(["fleet", ...argv.slice(2)]).options);
   const { command, options } = argsOf(argv);
   if (command === "create") return create(options);
@@ -640,7 +661,7 @@ export async function main(argv) {
   if (command === "link") return link(options);
   if (command === "sweep-bots") return sweepBots(options);
   if (command === "merge-sign-in") return mergeSignIn(options);
-  throw new Error("usage: workspace-admin.mjs create|token|connect-bot|show|link|sweep-bots|merge-sign-in|fleet (see the top of this file)");
+  throw new Error("usage: workspace-admin.mjs create|token|connect-bot|show|link|sweep-bots|merge-sign-in|fleet|subscription (see docs/subscriptions.md)");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

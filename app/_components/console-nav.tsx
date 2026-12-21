@@ -8,6 +8,7 @@ import {
   Megaphone,
   MessageCircle,
   SlidersHorizontal,
+  CalendarClock,
   Users,
   UsersRound,
 } from "lucide-react";
@@ -23,6 +24,7 @@ const items: ReadonlyArray<{ href: string; label: string; icon: LucideIcon }> = 
   { href: "/channels", label: "Channels", icon: MessageCircle },
   { href: "/members", label: "Members", icon: UsersRound },
   { href: "/settings", label: "Settings", icon: SlidersHorizontal },
+  { href: "/subscription", label: "Subscription", icon: CalendarClock },
 ];
 
 export function ConsoleNav({ counts }: { counts: NavCounts }) {

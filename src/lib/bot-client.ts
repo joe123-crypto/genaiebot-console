@@ -24,6 +24,7 @@ import { deduplicateRead, invalidateRemoteReads, withReadSlot } from "@/src/lib/
 import { botErrorMetadata, type BotErrorMetadata } from "@/src/lib/bot-error-metadata";
 import { BotUnavailableError, WriteRefusedError } from "./bot-errors";
 import { botTarget, getWorkspace } from "./workspace";
+import { requireSubscription } from "./subscription-access";
 import type { GroupJoinResult } from "@/src/domains/group-join";
 
 const run = promisify(execFile);
@@ -141,6 +142,7 @@ async function runBridge<T>(bridge: string, args: string[], input?: unknown): Pr
   // signed-in user's own, never the root collections by default.
   const workspace = await getWorkspace();
   if (!workspace) throw new BotUnavailableError("Sign in to continue.", 401);
+  requireSubscription(workspace);
   // Checked up front: python3 exists, so spawning it against a missing script
   // succeeds and python reports the problem as exit 2, which reads far worse
   // than saying which path we looked at.

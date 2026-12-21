@@ -98,6 +98,13 @@ The same build runs locally and on Vercel:
 
 ## Running it
 
+Workspaces receive a seven-day free trial once their bot is ready. Subscription
+payments are arranged directly with the developer through `/subscription`, and
+access is activated using the workspace administration CLI. Expiry locks console
+operations and the background worker stops the bot without deleting its data.
+See [manual subscriptions](docs/subscriptions.md) for existing-workspace migration,
+payment grants, suspension, renewal and rollout verification.
+
 ```bash
 npm install
 npm run dev

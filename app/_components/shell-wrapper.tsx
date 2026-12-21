@@ -10,6 +10,7 @@ import { SessionBoundary } from "./session-boundary";
 import { displayTimezone } from "@/src/lib/display-timezone";
 import { getWorkspace, hasBot } from "@/src/lib/workspace";
 import { sidebarMeta } from "@/src/lib/workspace-view";
+import { SubscriptionNotice } from "./subscription-notice";
 
 /**
  * Every page renders inside the same frame. The counts and attention card come
@@ -17,13 +18,18 @@ import { sidebarMeta } from "@/src/lib/workspace-view";
  * itself shows why. A workspace with no bot at all -- someone who skipped
  * onboarding -- asks it nothing, and the attention card says where to start.
  */
-export async function Shell({ children, overview, summary, live, homeLayout, campaignsLayout, groupsLayout }: {
+export async function Shell({ children, overview, summary, live, homeLayout, campaignsLayout, groupsLayout, registryOnly = false }: {
   children: ReactNode; overview?: Overview; summary?: NavigationPayload; live?: boolean; homeLayout?: boolean; campaignsLayout?: boolean; groupsLayout?: boolean;
+  registryOnly?: boolean;
 }) {
   const user = await requireOperator();
   const zone = await displayTimezone();
   const workspace = await getWorkspace().catch(() => null);
   const operator = { name: user.name, meta: await sidebarMeta(user.email, workspace) };
+  children = <>{workspace ? <SubscriptionNotice workspace={workspace} zone={zone} /> : null}{children}</>;
+  if (registryOnly) return <SessionBoundary uid={user.uid}><TimezoneProvider zone={zone}>
+    <ConsoleShell counts={{}} operator={operator}>{children}</ConsoleShell>
+  </TimezoneProvider></SessionBoundary>;
   if (workspace && !hasBot(workspace)) {
     return <SessionBoundary uid={user.uid}><TimezoneProvider zone={zone}>
       <ConsoleShell counts={{}} attention={[{ label: "No bot yet", detail: "Set it up", href: "/setup" }]} operator={operator}

@@ -61,7 +61,7 @@ function Fact({ name, hint, children }: { name: string; hint?: ReactNode; childr
  */
 export default async function AccountPage() {
   const operator = await requireOperator();
-  const workspace = await requireWorkspace();
+  const workspace = await requireWorkspace({ allowExpired: true });
   const botRemoval = await botRemovalOf(workspace);
   const role = memberOf(workspace, operator.uid)?.role ?? "member";
   const people = headcount(workspace);
@@ -78,7 +78,7 @@ export default async function AccountPage() {
   const signedUp = workspace.createdAt ?? await signUpDate(operator.uid);
 
   return (
-    <Shell>
+    <Shell registryOnly>
       <div className="account-page-head"><PageHead title="Account" /></div>
 
       <div className="account-page">

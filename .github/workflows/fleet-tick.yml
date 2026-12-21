@@ -61,6 +61,21 @@ jobs:
               exit 1 ;;
           esac
 
+      - name: Reconcile workspace subscriptions
+        if: always()
+        env:
+          CONSOLE_URL: ${{ vars.CONSOLE_URL }}
+          FLEET_TICK_TOKEN: ${{ secrets.FLEET_TICK_TOKEN }}
+        run: |
+          if [ -z "$CONSOLE_URL" ] || [ -z "$FLEET_TICK_TOKEN" ]; then exit 0; fi
+          status=$(curl -sS --max-time 90 -o "$RUNNER_TEMP/subscriptions.json" -w '%{http_code}' -X POST \
+            "${CONSOLE_URL%/}/api/internal/subscriptions/reconcile" -H "Authorization: Bearer $FLEET_TICK_TOKEN") || status=000
+          cat "$RUNNER_TEMP/subscriptions.json" 2>/dev/null; echo
+          case "$status" in
+            200) ;;
+            *) echo "::error::Subscription reconciliation failed ($status); inspect pending bot operations."; exit 1 ;;
+          esac
+
       - name: Take back unfinished bots
         if: always()
         env:

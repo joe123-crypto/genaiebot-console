@@ -16,6 +16,7 @@ import {
 } from "@/src/domains/bot-release";
 import { botVariables, unreadableShared } from "@/src/domains/bot-variables";
 import { deletionFenced } from "@/src/domains/provision-run";
+import { workspaceSubscriptionState } from "@/src/domains/subscription.mjs";
 import { connectedAccounts } from "./account-client";
 import { checkBot } from "./bot-connect";
 import {
@@ -109,7 +110,7 @@ export async function advanceFleet(now = Date.now()): Promise<FleetSummary> {
 }
 
 async function tick(fleet: FleetRelease, now: number): Promise<FleetSummary> {
-  const bots = (await listFleetBots()).filter((bot) => !deletionFenced(bot.deletingAt, now));
+  const bots = (await listFleetBots()).filter((bot) => !deletionFenced(bot.deletingAt, now) && workspaceSubscriptionState(bot.workspace, now).allowed);
   const summary: FleetSummary = {
     target: fleet.image, paused: fleet.paused ?? null, waiting: [],
     upToDate: bots.filter((bot) => !inFlight(bot.release) && !behind(bot.release, fleet)

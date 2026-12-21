@@ -11,6 +11,9 @@ import { firestoreAdmin } from "./firebase-admin";
 import { USERS_COLLECTION } from "./sign-in-alias";
 import { canManageMembers, memberOf, parseMembers, type Member } from "@/src/domains/workspace-access";
 import { SEEN_EVERY_MS, botRemovedAt, shouldNoteActivity } from "@/src/domains/abandoned-bot";
+import { pendingSubscription, workspaceSubscriptionState } from "@/src/domains/subscription.mjs";
+import { requireSubscription } from "./subscription-access";
+import { adminOwnsWorkspace } from "./admin-account";
 
 /**
  * Whose data a request may see.
@@ -64,6 +67,11 @@ import { SEEN_EVERY_MS, botRemovedAt, shouldNoteActivity } from "@/src/domains/a
 export type OnboardingStatus = "pending" | "done";
 
 export type Workspace = {
+  /** Stored once for the workspace, never derived from an individual sign-in. */
+  subscription?: unknown;
+  /** Derived from verified Firebase identity and server configuration on each load. */
+  subscriptionExempt?: boolean;
+  subscriptionRuntime?: { state?: string; detail?: string };
   id: string;
   name: string;
   ownerUid: string;
@@ -198,6 +206,9 @@ function parseWorkspace(id: string, data: DocumentData | undefined): Workspace {
   if (data.bot && !bot) throw new WorkspaceUnavailableError("Your workspace's bot address is invalid.");
   return {
     id, ownerUid: data.ownerUid,
+    subscription: data.subscription,
+    subscriptionRuntime: data.subscriptionRuntime && typeof data.subscriptionRuntime === "object"
+      ? { state: data.subscriptionRuntime.state, detail: data.subscriptionRuntime.detail } : undefined,
     name: typeof data.name === "string" && data.name.trim() ? data.name : "Workspace",
     bot: bot ? { baseUrl: bot } : null,
     onboarding: onboardingOf(data.onboarding, Boolean(bot)),
@@ -217,7 +228,10 @@ function parseWorkspace(id: string, data: DocumentData | undefined): Workspace {
 export async function readWorkspace(id: string): Promise<Workspace | null> {
   if (!WORKSPACE_ID.test(id)) return null;
   const snapshot = await firestoreAdmin().collection("workspaces").doc(id).get();
-  return snapshot.exists ? parseWorkspace(id, snapshot.data()) : null;
+  if (!snapshot.exists) return null;
+  const workspace = parseWorkspace(id, snapshot.data());
+  if (await adminOwnsWorkspace(workspace.ownerUid)) workspace.subscriptionExempt = true;
+  return workspace;
 }
 
 /**
@@ -256,6 +270,7 @@ function newWorkspaceDocument(operator: Operator) {
   return {
     name: `${operator.name}'s workspace`.slice(0, 120), ownerUid: operator.uid,
     createdAt: FieldValue.serverTimestamp(), bot: null,
+    subscription: pendingSubscription(),
     onboarding: { status: "pending", at: FieldValue.serverTimestamp() },
   };
 }
@@ -347,6 +362,7 @@ export async function loadWorkspace(operator: Operator, { fresh = false } = {}):
       const usable = snapshot.exists ? parseWorkspace(id, snapshot.data()) : null;
       if (usable && canAccess(usable, operator.uid)) {
         workspace = usable;
+        if (await adminOwnsWorkspace(workspace.ownerUid)) workspace.subscriptionExempt = true;
         if (joinedId === id && usable.ownerUid !== operator.uid) {
           const joined = user.get("joined") as { onboarding?: unknown };
           workspace.memberOnboarding = onboardingOf(joined.onboarding, false);
@@ -426,6 +442,7 @@ export async function botTarget(): Promise<BotTarget> {
 
 /** Only call with a workspace freshly authorized for this request. */
 export function targetForWorkspace(workspace: Workspace): BotTarget {
+  requireSubscription(workspace);
   if (!workspace.bot) throw new NoBotError();
   return { baseUrl: workspace.bot.baseUrl, token: deriveBotToken(workspace.id), workspaceId: workspace.id };
 }
@@ -442,9 +459,11 @@ export function hasBot(workspace: Pick<Workspace, "bot">): boolean {
  * Invitees have their own setup status. Ending it never ends the owner's
  * wizard, and an owner who has finished does not skip an invitee's setup.
  */
-export async function requireWorkspace(): Promise<Workspace> {
+export async function requireWorkspace({ allowExpired = false }: { allowExpired?: boolean } = {}): Promise<Workspace> {
   const workspace = await getWorkspace();
   if (!workspace) redirect("/login");
+  if (allowExpired) return workspace;
+  if (!workspaceSubscriptionState(workspace).allowed) redirect("/subscription");
   if (workspace.memberOnboarding === "pending" ||
       (workspace.memberOnboarding === undefined && workspace.onboarding === "pending" && runsWorkspace(workspace, (await getOperator())?.uid))) redirect("/onboarding");
   return workspace;
