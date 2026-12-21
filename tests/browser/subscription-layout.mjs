@@ -26,13 +26,30 @@ after(async () => { await browser?.close(); await server?.close(); });
 
 for (const width of [375, 1280]) for (const state of ["trial", "expired", "active", "pending"]) {
   test(`${state} subscription at ${width}px`, async () => {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     try {
       await page.route("**/_next/image?**", route => route.fulfill({ path: fileURLToPath(new URL("../../public/logo.png", import.meta.url)), contentType: "image/png" }));
       await page.goto(`${origin}/subscription-layout?state=${state}`);
       await page.getByRole("heading", { name: "Contact developer to subscribe", exact: true }).waitFor();
+      const assertCentered = async () => {
+        const main = await page.locator(".console-content").boundingBox();
+        const head = await page.locator(".page-head").boundingBox();
+        const body = await page.locator(".subscription-page").boundingBox();
+        assert.ok(Math.abs(head.x - main.x - (main.x + main.width - head.x - head.width)) <= 1, "subscription page is not centered");
+        assert.ok(Math.abs(body.x - head.x) <= 1 && Math.abs(body.width - head.width) <= 1, "subscription heading does not align with the cards");
+        assert.ok(body.width <= 761, "subscription exceeded its existing width");
+      };
+      await assertCentered();
+      if (width > 1100) {
+        await page.getByRole("button", { name: "Collapse navigation" }).click();
+        await assertCentered();
+        assert.equal((await page.locator(".console-sidebar").boundingBox()).width, 72);
+        assert.equal(await page.getByRole("link", { name: "Subscription", exact: true }).getAttribute("aria-current"), "page");
+        await page.getByRole("button", { name: "Expand navigation" }).click();
+        await assertCentered();
+      }
       const contacts = page.locator(".subscription-contacts a");
       assert.equal(await contacts.count(), 3);
       for (const link of await contacts.all()) {
