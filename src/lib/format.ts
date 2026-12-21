@@ -11,6 +11,10 @@ export function campaignTargetCount(campaign: Pick<Campaign, "targetCount" | "fa
   return campaign.targetCount + (campaign.facebookCount ?? 0) + (campaign.telegramCount ?? 0);
 }
 
+export function campaignTargetBreakdown(campaign: Pick<Campaign, "targetCount" | "facebookCount" | "telegramCount">) {
+  return `WhatsApp ${campaign.targetCount} · Facebook ${campaign.facebookCount ?? 0} · Telegram ${campaign.telegramCount ?? 0}`;
+}
+
 export function groupLabel(group: Pick<Group, "name" | "jid">) {
   return group.name ?? "Unnamed group";
 }

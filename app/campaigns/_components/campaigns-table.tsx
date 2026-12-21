@@ -24,7 +24,7 @@ import {
   type CampaignFilter,
   type CampaignStatusChoice,
 } from "@/src/domains/campaign-filter";
-import { campaignLabel, campaignOffLabel, plural } from "@/src/lib/format";
+import { campaignLabel, campaignOffLabel, campaignTargetBreakdown, campaignTargetCount, plural } from "@/src/lib/format";
 import { displaySlotLabel } from "@/src/lib/timezone";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
 import { READ_ONLY_REASON, type WriteGate } from "@/src/lib/write-capabilities";
@@ -202,14 +202,8 @@ export function CampaignsTable({
                   ) : null}
                 </td>
                 <td>
-                  <span className="cell-strong">{rosterAvailable ? campaign.targetCount : "—"}</span>{" "}
-                  <span className="cell-muted">groups</span>
-                  {rosterAvailable && campaign.facebookCount ? (
-                    <div className="cell-muted">+ {campaign.facebookCount} on Facebook</div>
-                  ) : null}
-                  {rosterAvailable && campaign.telegramCount ? (
-                    <div className="cell-muted">+ {campaign.telegramCount} on Telegram</div>
-                  ) : null}
+                  <span className="cell-strong">{rosterAvailable ? plural(campaignTargetCount(campaign), "destination") : "— destinations"}</span>
+                  {rosterAvailable ? <div className="cell-muted">{campaignTargetBreakdown(campaign)}</div> : null}
                   {rosterAvailable && campaign.weeklyCount > 0 ? (
                     <StatusLabel className="" style={{ marginTop: 4 }}>
                       {campaign.weeklyCount} weekly only
