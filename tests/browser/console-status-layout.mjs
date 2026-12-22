@@ -203,7 +203,7 @@ test("phone warnings follow header and bottom bar height and leave More accessib
   } finally { await page.close(); }
 });
 
-for (const viewport of [{ width: 320, height: 812 }, { width: 375, height: 812 }, { width: 760, height: 800 }, { width: 375, height: 360 }]) {
+for (const viewport of [{ width: 320, height: 812 }, { width: 375, height: 812 }, { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 760, height: 800 }, { width: 375, height: 360 }]) {
 for (const theme of ["dark", "light"]) {
   test(`bottom tabs and More work at ${viewport.width}×${viewport.height} (${theme})`, async () => {
     const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
@@ -217,10 +217,12 @@ for (const theme of ["dark", "light"]) {
       const more = nav.getByRole("button", { name: "More", exact: true });
       assert.equal(await page.getByRole("button", { name: "Menu", exact: true }).isVisible(), false);
       assert.equal(await page.getByRole("navigation", { name: "Console sections", exact: true }).count(), 0, "hidden sidebar is exposed to assistive technology");
-      assert.deepEqual(await nav.locator(".console-mobile-tab > span:last-child").allTextContents(), ["Home", "Groups", "Campaigns", "Channels", "More"]);
+      assert.deepEqual(await nav.locator("a.console-mobile-tab > span:last-child").allTextContents(), ["Home", "Groups", "Campaigns", "Channels"]);
       assert.equal(await nav.getByRole("link", { name: "Channels", exact: true }).getAttribute("aria-current"), "page");
       const original = await bar.boundingBox();
-      assert.equal(original.y + original.height, viewport.height);
+      assert.equal(original.y + original.height, viewport.height - 12);
+      assert.equal(original.x * 2 + original.width, viewport.width);
+      assert.ok(original.x >= 8 && original.width <= 368);
       assert.equal(original.height, 64);
       assert.equal(await nav.locator(".console-mobile-tab").evaluateAll(tabs => tabs.every(tab => {
         const bounds = tab.getBoundingClientRect();
@@ -240,6 +242,8 @@ for (const theme of ["dark", "light"]) {
       const panel = nav.getByRole("group", { name: "More", exact: true });
       await panel.waitFor();
       const panelBox = await panel.boundingBox();
+      const trigger = await more.boundingBox();
+      assert.equal(panelBox.x + panelBox.width, trigger.x + trigger.width);
       assert.ok(panelBox.y >= 0 && panelBox.y + panelBox.height <= original.y, "More extends offscreen or covers the bar");
       assert.equal(await nav.getByRole("status").count(), 1);
       const settings = panel.getByRole("link", { name: "Settings", exact: true });

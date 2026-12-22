@@ -100,11 +100,10 @@ export function MobileConsoleNav({ counts, operator }: {
     }}>
     <div className="console-mobile-bar">
       {mobileItems.map(item => <NavigationLink key={item.href} item={item} pathname={pathname} counts={counts} mobile />)}
-      <button type="button" className="console-mobile-tab" ref={trigger}
+      <button type="button" className="console-mobile-tab console-more-trigger" aria-label="More" ref={trigger}
         data-active={moreActive || open || undefined}
         aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(value => !value)}>
         <span className="console-nav-icon"><Ellipsis size={22} strokeWidth={2} aria-hidden /></span>
-        <span>More</span>
       </button>
     </div>
     <div className="console-mobile-more" id={panelId} hidden={!open} role="group" aria-label="More">
