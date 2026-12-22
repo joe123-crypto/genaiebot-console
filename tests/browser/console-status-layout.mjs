@@ -275,6 +275,9 @@ for (const theme of ["dark", "light"]) {
       await page.setViewportSize({ width: 761, height: 800 });
       await page.getByRole("button", { name: "Menu", exact: true }).waitFor();
       assert.equal(await nav.isVisible(), false);
+      // CSS hides the bar before matchMedia listeners and React effects run.
+      // Observe More closing before crossing the breakpoint again.
+      await page.waitForFunction(() => document.querySelector('.console-mobile-tab[aria-expanded]')?.getAttribute("aria-expanded") === "false");
       await page.setViewportSize(viewport);
       await more.waitFor();
       assert.equal(await more.getAttribute("aria-expanded"), "false", "More reopens after resizing");
