@@ -22,7 +22,7 @@ before(async () => {
       configureServer(vite) {
         vite.middlewares.use("/console-status-layout", async (_req, res, next) => {
           try {
-            const html = await vite.transformIndexHtml("/console-status-layout", '<!doctype html><html data-theme="dark"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/fixtures/console-status-layout.tsx"></script></body></html>');
+            const html = await vite.transformIndexHtml("/console-status-layout", '<!doctype html><html data-theme="dark"><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body><div id="root"></div><script type="module" src="/tests/fixtures/console-status-layout.tsx"></script></body></html>');
             res.setHeader("Content-Type", "text/html"); res.end(html);
           } catch (error) { next(error); }
         });
@@ -64,6 +64,8 @@ async function assertDetails(page) {
   // The panel overlaps the face by two pixels to join their borders.
   if (viewport.width <= 760) {
     assert.ok(box.y > face.y && box.y >= face.y + face.height - 2, "phone details do not open downward");
+    const bar = await page.locator(".console-mobile-bar").boundingBox();
+    assert.ok(box.y + box.height <= bar.y, "phone warning details cover bottom navigation");
   } else {
     assert.ok(box.y < face.y && box.y + box.height <= face.y + 2, "details do not open upward");
   }
@@ -155,7 +157,7 @@ for (const viewport of [{ width: 1916, height: 925 }, { width: 1280, height: 800
 }
 }
 
-test("phone warnings follow navigation height and leave the menu accessible while scrolling", async () => {
+test("phone warnings follow header and bottom bar height and leave More accessible while scrolling", async () => {
   const page = await browser.newPage({ viewport: { width: 375, height: 812 }, reducedMotion: "reduce" });
   page.setDefaultTimeout(10_000);
   try {
@@ -173,21 +175,159 @@ test("phone warnings follow navigation height and leave the menu accessible whil
     });
     await assertPlacement(page);
     await assertDetails(page);
-    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    // Simulate a larger reserved safe area and check ResizeObserver updates the warning bounds.
+    await page.locator(".console-app").evaluate(element => element.style.setProperty("--mobile-nav-height", "88px"));
+    await page.waitForFunction(() => {
+      const details = document.querySelector('.floating-console-status .card-stack-item[data-depth="0"] .summary-warning-extra').getBoundingClientRect();
+      return details.bottom <= document.querySelector(".console-mobile-bar").getBoundingClientRect().top;
+    });
+    await assertDetails(page);
+    const bar = page.locator(".console-mobile-bar");
+    const menu = page.getByRole("button", { name: "More", exact: true });
     await menu.click();
-    assert.equal(await page.getByRole("group", { name: "Menu", exact: true }).isVisible(), true);
-    const link = page.locator(".console-menu").getByRole("link", { name: "Channels", exact: true });
+    assert.equal(await page.getByRole("group", { name: "More", exact: true }).isVisible(), true);
+    const link = page.locator(".console-mobile-more").getByRole("link", { name: "Members", exact: true });
     await link.scrollIntoViewIfNeeded();
     assert.equal(await link.evaluate(element => {
       const box = element.getBoundingClientRect();
       return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     }), true, "warning covers the menu");
     await menu.click();
+    const barBeforeScroll = await bar.boundingBox();
     await page.evaluate(() => window.scrollTo(0, 200));
     await page.waitForFunction(() => window.scrollY > 0);
     await assertPlacement(page);
     await assertDetails(page);
+    assert.deepEqual(await bar.boundingBox(), barBeforeScroll, "bottom navigation moved with document scrolling");
     assert.equal(await page.getByLabel("Collapse Bot needs attention").count(), 1, "scrolling collapsed details");
+  } finally { await page.close(); }
+});
+
+for (const viewport of [{ width: 320, height: 812 }, { width: 375, height: 812 }, { width: 760, height: 800 }, { width: 375, height: 360 }]) {
+for (const theme of ["dark", "light"]) {
+  test(`bottom tabs and More work at ${viewport.width}×${viewport.height} (${theme})`, async () => {
+    const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
+    page.setDefaultTimeout(10_000);
+    try {
+      await page.goto(`${origin}/console-status-layout?page=channels`);
+      await page.locator(".page-title").waitFor();
+      await page.locator("html").evaluate((element, value) => element.dataset.theme = value, theme);
+      const nav = page.getByRole("navigation", { name: "Mobile console sections" });
+      const bar = page.locator(".console-mobile-bar");
+      const more = nav.getByRole("button", { name: "More", exact: true });
+      assert.equal(await page.getByRole("button", { name: "Menu", exact: true }).isVisible(), false);
+      assert.equal(await page.getByRole("navigation", { name: "Console sections", exact: true }).count(), 0, "hidden sidebar is exposed to assistive technology");
+      assert.deepEqual(await nav.locator(".console-mobile-tab > span:last-child").allTextContents(), ["Home", "Groups", "Campaigns", "Channels", "More"]);
+      assert.equal(await nav.getByRole("link", { name: "Channels", exact: true }).getAttribute("aria-current"), "page");
+      const original = await bar.boundingBox();
+      assert.equal(original.y + original.height, viewport.height);
+      assert.equal(original.height, 64);
+      assert.equal(await nav.locator(".console-mobile-tab").evaluateAll(tabs => tabs.every(tab => {
+        const bounds = tab.getBoundingClientRect();
+        const label = tab.lastElementChild;
+        return bounds.width >= 44 && bounds.height >= 44 && label.scrollWidth <= label.clientWidth;
+      })), true, "bottom tabs truncate labels or have undersized targets");
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      assert.deepEqual(await bar.boundingBox(), original, "bottom bar moves with page scroll");
+      const last = await page.locator('[data-testid="content"] input').last().boundingBox();
+      assert.ok(last.y + last.height <= original.y, "the last page control is obscured by the bar");
+      if (process.env.CONSOLE_LAYOUT_SCREENSHOTS && viewport.width === 375 && viewport.height === 812) {
+        // Leave production UI unobstructed in the visual reference.
+        await page.getByRole("button", { name: "Toggle fixture warnings" }).locator("..").evaluate(element => element.style.visibility = "hidden");
+        await page.screenshot({ path: `${process.env.CONSOLE_LAYOUT_SCREENSHOTS}/bottom-nav-${theme}.png` });
+      }
+      await more.click();
+      const panel = nav.getByRole("group", { name: "More", exact: true });
+      await panel.waitFor();
+      const panelBox = await panel.boundingBox();
+      assert.ok(panelBox.y >= 0 && panelBox.y + panelBox.height <= original.y, "More extends offscreen or covers the bar");
+      assert.equal(await nav.getByRole("status").count(), 1);
+      const settings = panel.getByRole("link", { name: "Settings", exact: true });
+      await settings.scrollIntoViewIfNeeded();
+      assert.equal(await settings.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }), true, "More links cannot be tapped");
+      if (process.env.CONSOLE_LAYOUT_SCREENSHOTS && viewport.width === 375 && viewport.height === 812) {
+        await page.screenshot({ path: `${process.env.CONSOLE_LAYOUT_SCREENSHOTS}/bottom-nav-more-${theme}.png` });
+      }
+      await settings.click();
+      await page.waitForURL("**/settings");
+      await page.waitForFunction(() => document.querySelector(".page-title")?.textContent === "Settings");
+      assert.equal(await more.getAttribute("aria-expanded"), "false");
+      assert.equal(await more.getAttribute("data-active"), "true");
+      await more.click();
+      await panel.getByRole("link", { name: /Test Operator/ }).click();
+      await page.waitForURL("**/account");
+      await more.click();
+      assert.equal(await panel.getByRole("link", { name: /Test Operator/ }).getAttribute("aria-current"), "page");
+      await page.keyboard.press("Escape");
+      assert.equal(await more.evaluate(element => element === document.activeElement), true);
+      await nav.getByRole("link", { name: /Campaigns/ }).click();
+      await page.waitForURL("**/campaigns");
+      await page.getByRole("link", { name: "Campaign 1", exact: true }).click();
+      await page.waitForURL("**/campaigns/fixture");
+      assert.equal(await nav.getByRole("link", { name: /Campaigns/ }).getAttribute("aria-current"), "page");
+      assert.equal(await more.getAttribute("data-active"), null);
+      await page.goBack();
+      await page.waitForURL("**/campaigns");
+      await more.click();
+      await page.setViewportSize({ width: 761, height: 800 });
+      await page.getByRole("button", { name: "Menu", exact: true }).waitFor();
+      assert.equal(await nav.isVisible(), false);
+      await page.setViewportSize(viewport);
+      await more.waitFor();
+      assert.equal(await more.getAttribute("aria-expanded"), "false", "More reopens after resizing");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    } finally { await page.close(); }
+  });
+}
+}
+
+for (const width of [761, 900, 1280]) {
+  test(`existing navigation is preserved at ${width}px`, async () => {
+    const page = await browser.newPage({ viewport: { width, height: 800 } });
+    try {
+      await page.goto(`${origin}/console-status-layout?page=channels`);
+      await page.locator(".page-title").waitFor();
+      assert.equal(await page.locator(".console-mobile-nav").isVisible(), false);
+      if (width <= 1100) await page.getByRole("button", { name: "Menu", exact: true }).click();
+      else assert.equal(await page.getByRole("button", { name: "Menu", exact: true }).isVisible(), false);
+      const nav = page.getByRole("navigation", { name: "Console sections", exact: true });
+      assert.equal(await nav.getByRole("link").count(), 8);
+      assert.equal(await page.getByRole("link", { name: /Test Operator/ }).isVisible(), true);
+      assert.equal(await page.getByRole("button", { name: "Sign out", exact: true }).isVisible(), true);
+    } finally { await page.close(); }
+  });
+}
+
+test("More supports keyboard traversal and yields to confirmation dialogs", async () => {
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  try {
+    await page.goto(`${origin}/console-status-layout?page=channels`);
+    const more = page.getByRole("button", { name: "More", exact: true });
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    const customerBot = page.getByRole("group", { name: "More", exact: true }).getByRole("link", { name: "Customer Bot", exact: true });
+    assert.equal(await customerBot.evaluate(element => element === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await more.evaluate(element => element === document.activeElement), true);
+    await more.click();
+    await page.getByTestId("filters").getByRole("textbox").focus();
+    assert.equal(await more.getAttribute("aria-expanded"), "false", "More stays open after focus leaves navigation");
+    await more.click();
+    // Programmatic activation leaves focus in More until the real dialog takes it.
+    await page.getByRole("button", { name: "Open fixture modal" }).evaluate(element => element.click());
+    await page.getByRole("alertdialog", { name: "Fixture confirmation" }).waitFor();
+    assert.equal(await more.getAttribute("aria-expanded"), "false", "More stays open behind a focused modal");
+    assert.equal(await more.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      return !!document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)?.closest(".modal-backdrop");
+    }), true, "bottom navigation covers the confirmation backdrop");
+    await page.getByRole("button", { name: "Confirm", exact: true }).click();
+    await more.click();
+    assert.equal(await more.getAttribute("aria-expanded"), "true");
   } finally { await page.close(); }
 });
 const compactTimelinePositions = new Map();
@@ -308,7 +448,7 @@ for (const theme of ["light", "dark"]) {
 }
 }
 
-test("desktop preference survives compact breakpoints while Menu retains full labels", async () => {
+test("desktop preference survives compact breakpoints while Menu and More retain full labels", async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
   try {
     await page.goto(`${origin}/console-status-layout?page=members`);
@@ -318,12 +458,12 @@ test("desktop preference survives compact breakpoints while Menu retains full la
       await page.setViewportSize(viewport);
       await assertCenteredPage(page, 980);
       assert.equal(await page.getByRole("button", { name: "Expand navigation" }).isVisible(), false);
-      const menu = page.getByRole("button", { name: "Menu", exact: true });
+      const menu = page.getByRole("button", { name: viewport.width <= 760 ? "More" : "Menu", exact: true });
       await menu.click();
       const members = page.getByRole("link", { name: "Members", exact: true });
       const label = await members.locator(".console-nav-label").boundingBox();
       assert.ok(label.width > 20 && label.height > 10, "compact-menu labels stayed hidden");
-      assert.equal(await page.getByText("Test Operator", { exact: true }).isVisible(), true);
+      assert.equal(await page.getByRole("link", { name: /Test Operator/ }).isVisible(), true);
       const signOut = page.getByRole("button", { name: "Sign out", exact: true });
       await signOut.scrollIntoViewIfNeeded();
       assert.equal(await signOut.isVisible(), true);
