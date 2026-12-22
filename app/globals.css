@@ -209,7 +209,8 @@ a { color: inherit; text-decoration: none; }
 
 .console-app {
   --console-nav-width: var(--sidebar-width);
-  --mobile-nav-height: calc(64px + env(safe-area-inset-bottom));
+  --mobile-nav-height: 64px;
+  --mobile-nav-offset: calc(12px + env(safe-area-inset-bottom));
   display: grid;
   grid-template-columns: var(--console-nav-width) minmax(0, 1fr);
   min-height: 100vh;
@@ -3173,25 +3174,28 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .console-sidebar > .console-menu { display: none; }
   .console-app > .console-content,
   :is(.console-app-home, .console-app-campaigns) > .console-content {
-    padding-block-end: calc(40px + var(--mobile-nav-height));
+    padding-block-end: calc(40px + var(--mobile-nav-height) + var(--mobile-nav-offset));
   }
   :is(.console-app-home, .console-app-campaigns) > .console-content { display: block; }
 
   .console-mobile-nav {
     display: block;
     position: fixed;
-    inset-inline: 0;
-    bottom: 0;
+    inset-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+    margin-inline: auto;
+    max-width: 368px;
+    bottom: var(--mobile-nav-offset);
     z-index: 48;
   }
   .console-mobile-bar {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr)) clamp(48px, 14vw, 56px);
     height: var(--mobile-nav-height);
-    padding: 0 max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left));
-    gap: 2px;
+    padding: 5px;
     background: var(--surface);
-    border-top: 1px solid var(--border);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow-pop);
   }
   .console-mobile-tab {
     display: flex;
@@ -3221,7 +3225,19 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
     border-radius: var(--radius-pill);
   }
   .console-mobile-tab:is([aria-current="page"], [data-active]) { color: var(--primary-text); }
-  .console-mobile-tab:is([aria-current="page"], [data-active]) .console-nav-icon { background: var(--primary-soft); }
+  .console-more-trigger {
+    position: relative;
+    margin-inline-start: 4px;
+    border-radius: 12px;
+  }
+  .console-more-trigger::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: -3px;
+    height: 24px;
+    border-inline-start: 1px solid var(--border-strong);
+  }
+  .console-more-trigger[data-active] { background: var(--primary-soft); }
   .console-mobile-tab:hover { color: var(--primary-text); }
   .console-mobile-tab:focus-visible { outline: 2px solid var(--primary-text); outline-offset: -3px; }
   .console-mobile-tab .console-nav-count {
@@ -3239,8 +3255,9 @@ table.data .group-selection-cell { width: 1%; text-align: center; }
   .console-mobile-more {
     position: absolute;
     bottom: calc(100% + 8px);
-    inset-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
-    max-height: min(32rem, 60dvh, calc(100dvh - var(--mobile-nav-height) - env(safe-area-inset-top) - 24px));
+    inset-inline-end: 6px;
+    width: min(264px, 100% - 12px);
+    max-height: min(32rem, 60dvh, calc(100dvh - var(--mobile-nav-height) - var(--mobile-nav-offset) - env(safe-area-inset-top) - 24px));
     overflow: auto;
     overscroll-behavior: contain;
     padding: 10px;
