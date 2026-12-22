@@ -8,7 +8,7 @@ import { PageNotice } from "@/app/_components/console-status";
 const reads = vi.hoisted(() => ({ liveFetch: vi.fn(), polls: [] as (() => Promise<void>)[] }));
 vi.mock("@/app/_components/use-live", () => ({ liveFetch: reads.liveFetch, useLivePoll: (read: () => Promise<void>) => { reads.polls.push(read); } }));
 vi.mock("@/app/_components/live-batch", () => ({ enableLiveBatch: vi.fn() }));
-vi.mock("@/app/_components/console-nav", () => ({ ConsoleNav: () => <nav>Navigation</nav> }));
+vi.mock("@/app/_components/console-nav", () => ({ ConsoleNav: () => <nav>Navigation</nav>, MobileConsoleNav: () => null }));
 vi.mock("@/app/_components/sign-out", () => ({ SignOut: () => <button>Sign out</button> }));
 vi.mock("@/app/_components/account-link", () => ({ AccountLink: () => <span>Joe</span> }));
 vi.mock("@/app/_components/auto-refresh", () => ({ AutoRefresh: () => null }));

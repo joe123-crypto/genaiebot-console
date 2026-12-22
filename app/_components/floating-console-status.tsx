@@ -17,11 +17,14 @@ export function FloatingConsoleStatus({ cards }: { cards: StackCard[] }) {
     const nav = document.querySelector(".console-sidebar")?.getBoundingClientRect();
     const bounds = element.getBoundingClientRect();
     const navBottom = nav && nav.right > bounds.left && nav.left < bounds.right ? nav.bottom : viewportTop;
+    const bar = document.querySelector(".console-mobile-bar")?.getBoundingClientRect();
+    const viewportBottom = viewportTop + (viewport?.height ?? window.innerHeight);
+    const detailsBottom = mobile && bar?.height ? Math.min(viewportBottom, bar.top) : viewportBottom;
     if (mobile) element.style.setProperty("--status-top", `${Math.max(viewportTop, navBottom)}px`);
     const face = element.querySelector<HTMLElement>('.card-stack-item[data-depth="0"] .summary-warning')?.getBoundingClientRect();
     const details = element.querySelector<HTMLElement>('.card-stack-item[data-depth="0"] details[open] .summary-warning-extra');
     const space = mobile
-      ? viewportTop + (viewport?.height ?? window.innerHeight) - (details?.getBoundingClientRect().top ?? face?.bottom ?? bounds.bottom) - 16
+      ? detailsBottom - (details?.getBoundingClientRect().top ?? face?.bottom ?? bounds.bottom) - 16
       : (face?.top ?? bounds.top) - Math.max(viewportTop, navBottom) - 16;
     element.style.setProperty("--status-details-space", `${Math.max(0, space)}px`);
   }, []);
@@ -34,6 +37,8 @@ export function FloatingConsoleStatus({ cards }: { cards: StackCard[] }) {
     observer?.observe(element);
     const nav = document.querySelector(".console-sidebar");
     if (nav) observer?.observe(nav, { box: "border-box" });
+    const bar = document.querySelector(".console-mobile-bar");
+    if (bar) observer?.observe(bar, { box: "border-box" });
     element.addEventListener("toggle", measure, true);
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);

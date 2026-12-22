@@ -4,7 +4,7 @@ import Image from "next/image";
 import { PRODUCT_NAME } from "@/src/config";
 // Type-only, so this drags none of that module's bot adapters in.
 import type { Attention } from "@/src/domains/console";
-import { ConsoleNav, type NavCounts } from "@/app/_components/console-nav";
+import { ConsoleNav, MobileConsoleNav, type NavCounts } from "@/app/_components/console-nav";
 import { AutoRefresh } from "@/app/_components/auto-refresh";
 import { Disclosure } from "@/app/_components/disclosure";
 import { SignOut } from "./sign-out";
@@ -16,7 +16,7 @@ import { ConsoleFrame } from "./console-frame";
  * The console frame: a fixed sidebar carrying the brand, navigation and operator,
  * plus one floating status deck shared by every page;
  * everything else renders to the right. Narrow or short, the sidebar becomes a
- * bar across the top and the nav waits behind its Menu button.
+ * bar across the top. Tablets use its Menu button; phones use bottom tabs.
  */
 export function ConsoleShell({
   children,
@@ -72,6 +72,7 @@ export function ConsoleShell({
         {children}
         <ConsoleStatusOutlet />
       </section>
+      <MobileConsoleNav counts={counts} operator={operator} />
     </ConsoleFrame>
     </ConsoleStatusProvider>
   );
