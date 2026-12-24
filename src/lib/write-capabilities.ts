@@ -201,3 +201,14 @@ export function canAddScheduleEntry(consoleWrites: boolean, writes: WriteCapabil
   if (!gate.allowed) return gate;
   return writes?.scheduleEditing?.weekdays ? gate : { allowed: false, reason: "Deploy the companion bot update to add campaigns with posting weekdays." };
 }
+
+export function canRandomDelivery(consoleWrites: boolean, writes: WriteCapabilities | undefined): WriteGate {
+  const gate = canWrite(consoleWrites, writes, "settings", "random_delivery_enabled");
+  if (!gate.allowed) return gate;
+  const capability = writes?.randomDelivery;
+  if (!writes?.affectsProduction || capability?.version !== 1 || !capability.edit || !Array.isArray(capability.channels) ||
+      !["whatsapp", "facebook", "telegram"].every(channel => capability.channels?.includes(channel))) {
+    return { allowed: false, reason: "Deploy the companion bot update for random delivery across all three platforms." };
+  }
+  return gate;
+}

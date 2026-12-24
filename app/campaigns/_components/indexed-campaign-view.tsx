@@ -8,6 +8,8 @@ import { PageHead, Section } from "@/app/_components/ui";
 import { SyncNotice, useLivePage, useRosterFreshness } from "@/app/_components/live-page";
 import { liveFetch, LoadMore, useLivePoll } from "@/app/_components/use-live";
 import { useDisplayTimezone } from "@/app/_components/timezone-context";
+import { RandomDeliveryStatus } from "@/app/_components/random-delivery-status";
+import { randomDeliveryActive, RANDOM_DELIVERY_WINDOW } from "@/src/domains/random-delivery";
 import { CampaignDelivery } from "./campaign-delivery";
 import { CampaignClicks } from "./campaign-clicks";
 import { CampaignGroups } from "./campaign-groups";
@@ -32,7 +34,7 @@ type DetailResult = { data: Details } | { error: string };
 function campaignSummary(campaign: CampaignRow | null | undefined, zone: string, rosterAvailable = true) {
   if (!campaign) return undefined;
   const slot = displaySlotLabel(campaign, zone);
-  const when = slot === "--:--" ? "No run time set"
+  const when = randomDeliveryActive(campaign.randomDelivery) ? `Random delivery ${RANDOM_DELIVERY_WINDOW}` : slot === "--:--" ? "No run time set"
     : `${campaignOffLabel(campaign) ? "Would run" : "Runs"} at ${slot} ${zone}`;
   return [when, (rosterAvailable ? plural(campaignTargetCount(campaign), "destination") : "Destination count unavailable"), plural(campaign.captionCount, "caption variant")].join(" · ");
 }
@@ -99,9 +101,10 @@ export function IndexedCampaignView({ slug, initial, initialError, writable }: {
     {campaign === null ? <PageNotice heading="Campaign no longer exists">This campaign no longer exists. Any open draft is retained.</PageNotice> : null}
     {campaign?.cronEnabled === false ? <NoCronNotice /> : null}
 
+    <RandomDeliveryStatus delivery={campaign?.randomDelivery} />
     <div className="page-columns">
       <div className="page-stack">
-        {campaign ? <CampaignDelivery key={slug} slug={slug} mode={campaign.deliveryMode} delivery={campaign.delivery}
+        {campaign ? <CampaignDelivery key={slug} slug={slug} mode={campaign.deliveryMode} delivery={campaign.delivery} randomDelivery={randomDeliveryActive(campaign.randomDelivery)}
           gate={error || rosterExpired || summary?.sync.stale
             ? { allowed: false, reason: "Posting pace cannot be saved until campaign data refreshes successfully." }
             : canSpreadDelivery(writable, writes)} /> : null}

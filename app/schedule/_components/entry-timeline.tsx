@@ -73,7 +73,8 @@ const editable = (slot: DaySlot) => Boolean(slot.scheduleEdit) && slot.scheduleE
 /** `summary` and `warnings` are passed in rather than read here: the counts and
  * the other warning cards poll their own sources, and this component stays free
  * of live fetching. `warnings` comes most urgent first; the overlaps join last. */
-export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, addUnavailableReason, summary, safetyContext, warnings = [], onEditingChange, lines }: {
+export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, saveUnavailableReason, entriesUnavailableReason, addUnavailableReason, summary, safetyContext, warnings = [], onEditingChange, lines, randomDelivery = false }: {
+  randomDelivery?: boolean;
   slots: DaySlot[]; nowMinutes: number; timezone: string; date: string;
   /** Each line's live state. Groups on a disconnected line are taken out of
    *  every run's length here, at render time, rather than out of `slots`: the
@@ -136,17 +137,20 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     const minutes = slot.scheduleEdit.confirmedMinutes;
     return typeof minutes === "number" ? [{ ...slot, minutes, time: clockLabel(minutes) }] : [];
   }), lines);
-  const running = runningNow(activeView, nowMinutes);
+  const running = randomDelivery ? [] : runningNow(activeView, nowMinutes);
   /** Keyed by the minute the run was judged at, not just the slot: a pending move is judged at
    * its confirmed time while its bar is drawn at the unconfirmed one, and highlighting that bar
    * would call a run active before it starts. */
   const runningAt = new Map(running.map((slot) => [slotKey(slot), slot.minutes]));
-  const upcoming = nextUp(activeView, nowMinutes);
+  const upcoming = randomDelivery ? undefined : nextUp(activeView, nowMinutes);
   /** What is wrong with the day that moving a bar cannot put right. Computed
    *  per render rather than memoised: a drag changes `view` every frame, so a
    *  memo keyed on it would recompute anyway, and a dozen slots across two
    *  lines is not work worth caching. */
-  const found = sendSafety(dirty ? posted : activeView, { ...safetyContext, clock: (minutes) => displayTimelineClock(minutes, shift) });
+  const found = sendSafety(dirty ? posted : activeView, {
+    ...safetyContext, clock: (minutes) => displayTimelineClock(minutes, shift),
+  }).filter(warning => !randomDelivery || warning.id.startsWith("line-daily:") ||
+    warning.id === "caps-off" || warning.id.startsWith("one-caption:"));
   const warningRows = found.map((warning) => <div key={warning.id} className={warning.severity === "danger" ? "schedule-risk" : undefined}>{warning.text}</div>);
 
   /** Start times a run may not take, because taking one would put it in flight
@@ -158,7 +162,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
    *  both starts the drag and applies a time, and `dragging` is still null in
    *  that pass -- taking the ranges from it would let the first frame of every
    *  drag through unguarded. */
-  const rangesFor = (slot: DaySlot) => blockedRanges(posted.find((row) => slotKey(row) === slotKey(slot)) ?? slot, posted);
+  const rangesFor = (slot: DaySlot) => randomDelivery ? [] : blockedRanges(posted.find((row) => slotKey(row) === slotKey(slot)) ?? slot, posted);
   /** The run the bands and the held-back line are drawn for: the one under the
    *  pointer, or the one whose options are open and whose arrow keys move it. */
   const guarded = posted.find((slot) => slotKey(slot) === (dragging ?? selected));
@@ -287,7 +291,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     setDraft((previous) => ({ date, base: touch(previous, slot),
       slots: (previous?.slots ?? slots).map((row) => slotKey(row) === slotKey(slot) ? { ...row, ...values } : row) }));
   }
-  function move(slot: DaySlot, minutes: number) { edit(slot, { minutes, time: clockLabel(minutes) }); }
+  function move(slot: DaySlot, minutes: number) { if (randomDelivery) return; edit(slot, { minutes, time: clockLabel(minutes) }); }
   /** Every way a start time gets picked goes through here, so the drag, the
    *  arrow keys and the two paste routes cannot disagree about what is legal.
    *  `from` is where the run is coming from, which decides which side of a
@@ -424,7 +428,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
   }
   function pointerDown(event: PointerEvent<HTMLSpanElement>, slot: DaySlot) {
     suppressClick.current = false;
-    if (locked || slot.deleted || !editable(slot) || event.button !== 0) return;
+    if (randomDelivery || locked || slot.deleted || !editable(slot) || event.button !== 0) return;
     const width = event.currentTarget.closest(".timeline-track")?.getBoundingClientRect().width ?? 0;
     if (!width) return;
     event.preventDefault();
@@ -470,7 +474,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
     {adding && <AddCampaignDialog timezone={timezone} close={() => setAdding(false)} add={addCampaign} />}
     <section className="card day-timeline" aria-labelledby="day-timeline-title">
       <div className="card-head"><div className="heading-with-info"><h2 className="card-title" id="day-timeline-title">Day timeline</h2>
-          <InfoPopover label="Day timeline">Click a bar for options. Drag to change its start time, or use arrow keys for five-minute steps and Shift for one minute. Bar length shows the worst-case estimate, or the delivery window for spread delivery. Purple uses the ads line; blue uses the default line. Edits take effect after saving. Pending runs retain their last-confirmed times; live updates pause while you edit.</InfoPopover></div>
+          <InfoPopover label="Day timeline">{randomDelivery ? "These are saved recurrence times for fixed scheduling. Click a bar to pause, skip, copy or delete a run. New runs change daily volume; their saved time applies when fixed scheduling resumes." : <>Click a bar for options. Drag to change its start time, or use arrow keys for five-minute steps and Shift for one minute. Bar length shows the worst-case estimate, or the delivery window for spread delivery. Purple uses the ads line; blue uses the default line. Edits take effect after saving. Pending runs retain their last-confirmed times; live updates pause while you edit.</>}</InfoPopover></div>
         <div className="timeline-actions">{draft && <IconButton type="button" label="Reset" tooltip="Reset" icon={RotateCcw} onClick={reset} disabled={locked} />}
           <IconButton type="button" label={uncertain ? "Retry original request" : "Save changes"} tooltip={(saveUnavailableReason ?? (uncertain ? "Retry original request" : "Save changes")) ?? (uncertain ? "Retry original request" : "Save changes")} icon={Save} variant="primary" pending={pending} disabled={pending || Boolean(saveUnavailableReason) || !date || (!uncertain && (!dirty || stale))} onClick={save} />
           <IconButton type="button" label="Add campaign" tooltip={addUnavailableReason ?? entriesUnavailableReason ?? "Add campaign"} icon={Plus}
@@ -489,7 +493,7 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
             <div className="timeline-status" role="status"><span className={`run-dot${running.length && !dirty ? " is-live" : ""}`} aria-hidden />
               <span className="cell-mono">{displayClock(nowMinutes, shift)} in {displayZone}</span>
               {shift !== 0 && <span className="card-note">Campaign day planned in {timezone}.</span>}
-              <span>{dirty ? "If saved: " : ""}{running.length ? `${[...new Set(running.map(label))].join(" and ")} could still be sending.`
+              <span>{dirty ? "If saved: " : ""}{randomDelivery ? "Random delivery is active. These are saved recurrence times, not today’s dispatch times." : running.length ? `${[...new Set(running.map(label))].join(" and ")} could still be sending.`
                 : upcoming ? `Nothing sending. ${label(upcoming)} is next at ${shown(upcoming)}.` : "Nothing sending. The day's runs are over."}</span></div>
             {copied && <p className="card-note" role="status">Copied {campaignTitle(copied)}. Click an empty time on its row or use Paste below. Added runs recur every day until deleted.</p>}
           </div>
@@ -538,16 +542,16 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
                 return <span key={key}>
                   {moved && <span className="timeline-ghost" style={{ left: `${base.minutes / 1440 * 100}%` }} title={`saved time ${shown(base)}`} aria-hidden />}
                   <span ref={(element) => { if (element) barRefs.current.set(key, element); else barRefs.current.delete(key); }}
-                    className={`timeline-fill is-draggable${(slot.accounts.ads ?? 0) > (slot.accounts.default ?? 0) ? " is-ads" : ""}${runningAt.get(key) === slot.minutes && activeSlot(slot) ? " is-running" : ""}${runEndsAt(slot) <= nowMinutes ? " is-done" : ""}${!activeSlot(slot) ? " is-inactive" : ""}${moved ? " is-moved" : ""}${dragging === key ? " is-dragging" : ""}${selected === key ? " is-selected" : ""}`}
-                    role="slider" tabIndex={0} aria-disabled={locked || slot.deleted || !editable(slot)}
+                    className={`timeline-fill${randomDelivery ? "" : " is-draggable"}${(slot.accounts.ads ?? 0) > (slot.accounts.default ?? 0) ? " is-ads" : ""}${runningAt.get(key) === slot.minutes && activeSlot(slot) ? " is-running" : ""}${!randomDelivery && runEndsAt(slot) <= nowMinutes ? " is-done" : ""}${!activeSlot(slot) ? " is-inactive" : ""}${moved ? " is-moved" : ""}${dragging === key ? " is-dragging" : ""}${selected === key ? " is-selected" : ""}`}
+                    role="slider" tabIndex={0} aria-disabled={randomDelivery || locked || slot.deleted || !editable(slot)}
                     aria-label={`${label(slot)} run ${index + 1} start time`} aria-valuemin={0} aria-valuemax={1439} aria-valuenow={slot.minutes}
-                    aria-valuetext={`${shown(slot)}, to ${endsAt} at worst`} aria-haspopup="dialog" aria-controls={selected === key ? "timeline-options" : undefined}
-                    title={`${shown(slot)} to ${endsAt} at worst — click for options or drag to change`}
+                    aria-valuetext={randomDelivery ? `Saved recurrence time ${shown(slot)}` : `${shown(slot)}, to ${endsAt} at worst`} aria-haspopup="dialog" aria-controls={selected === key ? "timeline-options" : undefined}
+                    title={randomDelivery ? `Saved recurrence time ${shown(slot)} — click for options` : `${shown(slot)} to ${endsAt} at worst — click for options or drag to change`}
                     onClick={(event) => { event.stopPropagation(); openOptions(slot, event.currentTarget); }} onPointerDown={(event) => pointerDown(event, slot)}
                     onPointerMove={(event) => pointerMove(event, slot)} onPointerUp={(event) => pointerUp(event)} onPointerCancel={(event) => pointerUp(event, true)}
                     onKeyDown={(event) => keyDown(event, slot)}
                     style={{ left: `${slot.minutes / 1440 * 100}%`, right: "auto", width: `${Math.min(minutes, 1440 - slot.minutes) / 1440 * 100}%`, minWidth: 0 }}>
-                    <span className="timeline-duration">{shown(slot)} – {endsAt} · {Math.round(minutes)}m {slot.delivery ? "delivery window" : "at worst"}</span></span>
+                    <span className="timeline-duration">{randomDelivery ? `Saved ${shown(slot)}` : <>{shown(slot)} – {endsAt} · {Math.round(minutes)}m {slot.delivery ? "delivery window" : "at worst"}</>}</span></span>
                 </span>;
               })}<span className="timeline-now" style={{ left: nowOffset }} aria-hidden />
             </div>
@@ -558,13 +562,13 @@ export function EntryTimeline({ slots: serverSlots, nowMinutes, timezone, date, 
           onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeOptions(); } }}>
           <div className="timeline-pop-head"><h3 id="timeline-options-title">{label(selectedSlot)}</h3>
             <button type="button" className="icon-btn" aria-label="Close options" title="Close options" onClick={closeOptions}><X size={15} aria-hidden /></button></div>
-          <p className="timeline-pop-meta">{shown(selectedSlot)} – {displayTimelineClock(runEndsAt(selectedSlot), shift)} · {Math.round(runDurationSeconds(selectedSlot) / 60)}m {selectedSlot.delivery ? "delivery window" : "at worst"}
+          <p className="timeline-pop-meta">{randomDelivery ? `Saved recurrence time ${shown(selectedSlot)}` : <>{shown(selectedSlot)} – {displayTimelineClock(runEndsAt(selectedSlot), shift)} · {Math.round(runDurationSeconds(selectedSlot) / 60)}m {selectedSlot.delivery ? "delivery window" : "at worst"}</>}
             {selectedSlot.recurrence && <> · {selectedSlot.recurrence.weekdays.length === 7 ? "every day" : selectedSlot.recurrence.weekdays.map((day) => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day]).join(", ")}</>}</p>
-          {selectedSlot.delivery ? <>
+          {selectedSlot.delivery && !randomDelivery ? <>
             <DeliveryDetails delivery={selectedSlot.delivery} />
             {dirty ? <p className="card-note">Delivery estimates update after saving your schedule changes.</p> : null}
           </> : null}
-          <label className="timeline-time-input">Start <input aria-label="Start time" type="time" value={shown(selectedSlot)} disabled={locked || selectedSlot.deleted || !editable(selectedSlot)}
+          <label className="timeline-time-input">Start <input aria-label="Start time" type="time" value={shown(selectedSlot)} disabled={randomDelivery || locked || selectedSlot.deleted || !editable(selectedSlot)}
             onChange={(event) => { if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(event.target.value)) { const [hour, minute] = event.target.value.split(":").map(Number); move(selectedSlot, botMinutes(hour * 60 + minute, shift)); } }} /></label>
           {entriesEnabled && <fieldset disabled={locked || stale || !editable(selectedSlot) || selectedSlot.deleted} className="timeline-pop-actions">
             <button type="button" className="icon-btn" aria-label={selectedSlot.paused ? "Resume" : "Pause"} title={selectedSlot.paused ? "Resume" : "Pause"}

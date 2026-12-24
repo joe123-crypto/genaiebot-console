@@ -9,18 +9,19 @@ import { BotError, Empty, PageHead, Section } from "@/app/_components/ui";
 import { SettingsGroup } from "@/app/_components/settings-group";
 import { CapSettingsForm } from "@/app/settings/_components/cap-settings-form";
 import { DisplayTimezoneForm } from "@/app/settings/_components/display-timezone-form";
+import { RandomDeliveryForm } from "@/app/settings/_components/random-delivery-form";
 import { AppearanceForm } from "@/app/settings/_components/appearance-form";
 import { getLiveView } from "@/src/lib/live-client";
 import type { ConfigurationPayload } from "@/src/lib/bot-client";
 import { BotUnavailableError } from "@/src/lib/bot-client";
 import { BOT_TIMEZONE, WRITES_ENABLED } from "@/src/config";
-import { canWrite } from "@/src/lib/write-capabilities";
+import { canWrite, canRandomDelivery } from "@/src/lib/write-capabilities";
 import { displayTimezone } from "@/src/lib/display-timezone";
 import { displayTheme } from "@/src/lib/display-theme";
 
 export const dynamic = "force-dynamic";
 
-const SUBTITLE = "How the console looks to you, and how many adverts each group gets.";
+const SUBTITLE = "Appearance, advert delivery, and daily group caps.";
 
 const DISPLAY_NOTE = `What you see in this browser. Campaigns still go out on ${BOT_TIMEZONE} time, and your other devices keep their own choice.`;
 const CAPS_NOTE = "How many adverts each group gets a day, from any campaign. A group's tier sets its range, and when its campaigns have more posts scheduled than it allows, they take turns.";
@@ -35,7 +36,7 @@ export default async function SettingsPage() {
 
   // The clock and the theme are the console's own settings, so they are
   // offered even without a bot, or when it cannot be reached for the caps.
-  const page = (caps: ReactNode, live: boolean) => (
+  const page = (caps: ReactNode, live: boolean, delivery?: ReactNode) => (
     <Shell live={live} contentMaxWidth={1080}>
       <PageHead title="Settings" subtitle={SUBTITLE} />
       <div className="settings-page">
@@ -45,6 +46,7 @@ export default async function SettingsPage() {
             <AppearanceForm theme={theme} />
           </Section>
         </SettingsGroup>
+        {delivery ? <SettingsGroup id="delivery" title="Delivery" description="How individual adverts are spread through the day.">{delivery}</SettingsGroup> : null}
         <SettingsGroup id="caps" title="Daily caps" description={CAPS_NOTE}><ReadOnlyNotice area="settings" />{caps}</SettingsGroup>
       </div>
     </Shell>
@@ -61,7 +63,7 @@ export default async function SettingsPage() {
   });
   if (!loaded.ok) return page(<BotError detail={loaded.detail} />, true);
 
-  const { capSettings, writes } = loaded.overview;
+  const { capSettings, writes, randomDelivery } = loaded.overview;
   const writable = WRITES_ENABLED && await mayWrite("settings", workspace);
   return page(capSettings ? (
     <CapSettingsForm
@@ -74,5 +76,6 @@ export default async function SettingsPage() {
     />
   ) : (
     <Empty>This bot predates cap settings in the console. Deploy a newer genaebot to see and change them here.</Empty>
-  ), true);
+  ), true, randomDelivery ? <RandomDeliveryForm delivery={randomDelivery} gate={canRandomDelivery(writable, writes)} />
+    : <Empty>Deploy the companion bot update to enable random delivery.</Empty>);
 }

@@ -1,0 +1,1908 @@
+diff --git a/README.md b/README.md
+index 9444263..1a5473d 100644
+--- a/README.md
++++ b/README.md
+@@ -2454,3 +2454,27 @@ rollback. Validate unchanged schedules and connected lines without smoke-test ad
+ The acceptance targets are under 5,000 background reads and under 25,000 project
+ reads over a complete Pacific quota day under the observed normal workload; they
+ are targets until Google usage and local counters have been compared for that day.
++
++### Workspace random delivery
++
++Settings can enable `random_delivery_enabled` for a workspace. The default is
++false. It replaces run times with random opportunities between 05:00 and 22:00
++Africa/Harare; existing recurrence entries still determine volume and weekdays.
++Individual ads mix across campaigns, WhatsApp, Facebook, Telegram, and accounts.
++Destinations retain their assigned accounts and supported failover, with a
++30-minute destination cooldown in addition to existing channel pacing and caps.
++
++The read-only `run-random-delivery` child is supervised by console-api and reads
++its shared SQLite config index without starting another Firestore stream. It
++never inherits console write credentials. Queue claims and uncertain submission
++barriers live in workspace-scoped private SQLite state on the existing volume.
++Display reads never create plans. Mode writes require `expectedRevision` and
++commit the setting, revision, and audit atomically before changing local dispatch
++ownership. Existing runners check ownership immediately before submission.
++
++Random WhatsApp ads use the existing live socket action worker, rather than the
++gateway's deferred outbound queue, so the worker can reject an expired request.
++Facebook checks expiry before Post; Telegram checks before every send and retry.
++`GENAIE_GROUP_ACTIONS=0` disables random-delivery editing. No mode change retries
++an uncertain delivery. Turning off restores future fixed runs without replaying
++past runs. At 22:00 untouched targets become deferred, without carryover.
+diff --git a/deploy/railway/console-api.py b/deploy/railway/console-api.py
+index 4946c19..e319565 100755
+--- a/deploy/railway/console-api.py
++++ b/deploy/railway/console-api.py
+@@ -92,6 +92,7 @@ import os
+ import re
+ import secrets
+ import sqlite3
++from pathlib import Path
+ import subprocess
+ import sys
+ import threading
+@@ -725,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
+             payload = json.loads(self.rfile.read(size))
+             if not isinstance(payload, dict):
+                 raise ValueError()
+-            if set(payload) - ({"changes", "actor", "dryRun"} if is_batch else {"fields", "delete", "reason", "actor", "dryRun"}):
++            if set(payload) - ({"changes", "actor", "dryRun"} if is_batch else {"fields", "delete", "reason", "actor", "dryRun", "expectedRevision"}):
+                 raise ValueError()
+             # Exactly one operation: change named fields, or delete the document.
+             # Which collections may be deleted, and what a legal reason is, is
+@@ -743,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
+             return
+ 
+         request = {"collection": "groups"} if is_batch else {"collection": parts[1], "id": doc_id}
+-        for name in ("fields", "delete", "reason", "actor", "dryRun", "changes"):
++        for name in ("fields", "delete", "reason", "actor", "dryRun", "changes", "expectedRevision"):
+             if name in payload:
+                 request[name] = payload[name]
+ 
+@@ -1367,6 +1368,30 @@ def main():
+                 retry_at = time.monotonic() + delay
+             wake_reconcile.wait(min(delay, 300))
+     threading.Thread(target=reconcile_campaigns, daemon=True).start()
++    def random_worker():
++        environment = dict(os.environ)
++        for key in (WRITE_KEY_VAR, GATE_TOKEN_VAR, "CONSOLE_API_TOKEN", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"):
++            environment.pop(key, None)
++        command = [sys.executable, str(Path(bridge_path).with_name("run-random-delivery"))]
++        while not stop_reconcile.is_set():
++            child = None
++            try:
++                live_views(server.console).index.pin()
++                child = subprocess.Popen(command, env=environment)
++                while not stop_reconcile.wait(1) and child.poll() is None:
++                    pass
++            except Exception as exc:
++                log("random delivery worker unavailable (%s)" % type(exc).__name__)
++            finally:
++                if child is not None and child.poll() is None:
++                    child.terminate()
++                    try:
++                        child.wait(timeout=5)
++                    except subprocess.TimeoutExpired:
++                        child.kill()
++                        child.wait()
++            stop_reconcile.wait(30)
++    threading.Thread(target=random_worker, daemon=True, name="random-delivery").start()
+     log("listening on %s:%d, bridge %s" % (bind, port, bridge_path))
+     try:
+         server.serve_forever()
+diff --git a/deploy/railway/random-delivery.test.mjs b/deploy/railway/random-delivery.test.mjs
+new file mode 100644
+index 0000000..31589df
+--- /dev/null
++++ b/deploy/railway/random-delivery.test.mjs
+@@ -0,0 +1,60 @@
++import assert from 'node:assert/strict';
++import fs from 'node:fs/promises';
++import os from 'node:os';
++import path from 'node:path';
++import { randomUUID } from 'node:crypto';
++import test from 'node:test';
++import { createWhatsAppGroupActions, sendCampaignAd } from './whatsapp-group-actions.mjs';
++
++const request = () => ({ jid: '123456@g.us', text: 'Hello', image: null, expiresAt: Date.now() + 60_000 });
++test('a random WhatsApp ad uses the selected live socket once', async () => {
++  const calls = [];
++  const result = await sendCampaignAd({ sendMessage: async (...args) => { calls.push(args); return { key: { id: 'm1' } }; } },
++    request(), { root: '/unused', active: () => true });
++  assert.deepEqual(result, { messageId: 'm1' });
++  assert.deepEqual(calls, [['123456@g.us', { text: 'Hello' }]]);
++});
++test('expiry, account changes, and unknown acknowledgements are never retried', async () => {
++  let calls = 0;
++  const sock = { sendMessage: async () => { calls++; throw new Error('private provider error'); } };
++  assert.equal((await sendCampaignAd(sock, { ...request(), expiresAt: Date.now() - 1 }, { root: '/unused', active: () => true })).error, 'expired');
++  assert.equal((await sendCampaignAd(sock, request(), { root: '/unused', active: () => false })).error, 'line_unavailable');
++  assert.equal(calls, 0);
++  assert.equal((await sendCampaignAd(sock, request(), { root: '/unused', active: () => true })).error, 'uncertain');
++  assert.equal(calls, 1);
++});
++test('deadline and availability are checked again after image preparation', async t => {
++  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'random-media-'));
++  t.after(() => fs.rm(root, { recursive: true, force: true }));
++  const image = path.join(root, 'ad.jpg'); await fs.writeFile(image, 'image');
++  let checks = 0, sent = false;
++  const answer = await sendCampaignAd({ sendMessage: async () => { sent = true; } }, { ...request(), image },
++    { root, active: () => ++checks === 1 });
++  assert.equal(answer.error, 'line_unavailable'); assert.equal(sent, false);
++});
++test('durable socket barriers survive lost or expired result receipts', async t => {
++  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'random-socket-'));
++  t.after(() => fs.rm(root, { recursive: true, force: true }));
++  const directory = path.join(root, 'runtime/whatsapp-group-actions/default');
++  await fs.mkdir(path.join(directory, 'requests'), { recursive: true });
++  await fs.mkdir(path.join(directory, 'results'), { recursive: true });
++  let calls = 0;
++  const actions = createWhatsAppGroupActions({ root, accountId: 'default', canJoin: () => true,
++    setIntervalFn: () => ({ unref() {} }), clearIntervalFn: () => {} });
++  t.after(() => actions.stop());
++  const id = randomUUID(), filename = path.join(directory, 'requests', `${id}.json`);
++  const payload = { ...request(), id, operation: 'campaign-ad' };
++  await fs.writeFile(filename, JSON.stringify(payload));
++  actions.start({ ws: { isOpen: true }, groupLeave: async () => {}, sendMessage: async () => { calls++; return { key: { id: 'sent' } }; } });
++  await actions.poll();
++  const receipt = path.join(directory, 'results', `${id}.json`);
++  assert.equal(JSON.parse(await fs.readFile(receipt)).messageId, 'sent');
++  await fs.rm(receipt); await fs.writeFile(filename, JSON.stringify(payload)); await actions.poll();
++  assert.equal(JSON.parse(await fs.readFile(receipt)).error, 'uncertain');
++  assert.equal(calls, 1);
++});
++test('account restrictions retain the existing marketing recovery fence', async () => {
++  const result = await sendCampaignAd({ sendMessage: async () => { throw { output: { statusCode: 463 }, message: 'private account restriction detail' }; } },
++    request(), { root: '/unused', active: () => true });
++  assert.deepEqual(result, { error: 'rate-overlimit' });
++});
+diff --git a/deploy/railway/whatsapp-group-actions.mjs b/deploy/railway/whatsapp-group-actions.mjs
+index eba24f5..a8c8400 100644
+--- a/deploy/railway/whatsapp-group-actions.mjs
++++ b/deploy/railway/whatsapp-group-actions.mjs
+@@ -195,6 +195,32 @@ export function createWhatsAppGroupActions({ accountId,
+       return;
+     }
+ 
++    if (request?.operation === 'campaign-ad') {
++      const receipt = path.join(results, `${id}.json`);
++      const attempts = path.join(directory, 'campaign-attempts');
++      const barrier = path.join(attempts, `${id}.json`);
++      try {
++        await fs.access(receipt);
++        await fs.rm(filename, { force: true });
++        return;
++      } catch { /* no completed receipt */ }
++      await fs.mkdir(attempts, { recursive: true, mode: 0o700 });
++      let outcome;
++      try {
++        // Exclusive creation survives monitor replacement and process restart.
++        const handle = await fs.open(barrier, 'wx', 0o600);
++        await handle.writeFile(JSON.stringify({ id, outcome: 'uncertain' }));
++        await handle.sync();
++        await handle.close();
++        outcome = await sendCampaignAd(sock, request, { root, active: () => active(sock, current), now });
++      } catch {
++        outcome = { error: 'uncertain' };
++      }
++      await atomicWrite(receipt, { id, ...outcome, finishedAt: now().toISOString() });
++      await fs.rm(filename, { force: true });
++      return;
++    }
++
+     if (request?.operation === 'join') {
+       // A completed receipt is retained for retries; never run that ID again.
+       try {
+@@ -283,3 +309,35 @@ export function createWhatsAppGroupActions({ accountId,
+   }
+   return { start, stop, poll };
+ }
++
++/** Single random ad: never a deferred gateway send and never a transport retry. */
++export async function sendCampaignAd(sock, request, { root, active, now = () => new Date() }) {
++  if (!GROUP.test(request.jid ?? '') || typeof request.text !== 'string' || request.text.length > 60000 ||
++      !Number.isFinite(request.expiresAt) || request.expiresAt > now().getTime() + 18 * 3600_000) return { error: 'invalid_request' };
++  if (!active() || typeof sock.sendMessage !== 'function') return { error: 'line_unavailable' };
++  let content = { text: request.text };
++  if (request.image !== null && request.image !== undefined) {
++    try {
++      const actualRoot = await fs.realpath(root);
++      const filename = await fs.realpath(request.image);
++      if (!filename.startsWith(actualRoot + path.sep)) return { error: 'invalid_image' };
++      const stat = await fs.stat(filename);
++      if (stat.size > 16 * 1024 * 1024) return { error: 'invalid_image' };
++      content = { image: await fs.readFile(filename), caption: request.text };
++    } catch { return { error: 'invalid_image' }; }
++  }
++  // All asynchronous preparation precedes the final socket/deadline checks.
++  if (!active()) return { error: 'line_unavailable' };
++  if (now().getTime() >= request.expiresAt) return { error: 'expired' };
++  try {
++    const answer = await sock.sendMessage(request.jid, content);
++    return answer?.key?.id ? { messageId: answer.key.id } : { error: 'uncertain' };
++  } catch (error) {
++    const status = error?.output?.statusCode ?? error?.data?.statusCode ?? error?.status;
++    const message = String(error?.message ?? '').toLowerCase();
++    if ([429, 463].includes(status) || /rate[-_ ]overlimit|reach[-_ ]?out.*timelock|account\s+(?:\w+\s+){0,3}restrict/.test(message)) {
++      return { error: 'rate-overlimit' };
++    }
++    return { error: 'uncertain' };
++  }
++}
+diff --git a/deploy/test_console_read.py b/deploy/test_console_read.py
+index 3f05369..81d9a70 100644
+--- a/deploy/test_console_read.py
++++ b/deploy/test_console_read.py
+@@ -54,7 +54,7 @@ PREVIEW_KEYS = {
+ }
+ CAMPAIGN_KEYS = {
+     "slug", "name", "cron", "hour", "minute", "timezone",
+-    "failureAlertTo", "timeoutSeconds", "captions", "tracking", "trackClicks", "deliveryMode",
++    "failureAlertTo", "timeoutSeconds", "captions", "tracking", "trackClicks", "deliveryMode", "randomDelivery",
+     "images", "assets", "targetCount", "weeklyCount", "accounts", "source",
+     "error", "enabled", "storeEnabled", "cronEnabled", "scheduleMinutes", "scheduleEdit",
+     "jobName", "scheduleStatus", "scheduleEntries",
+diff --git a/deploy/test_console_write_api.py b/deploy/test_console_write_api.py
+index a48dae4..2d69af0 100644
+--- a/deploy/test_console_write_api.py
++++ b/deploy/test_console_write_api.py
+@@ -140,6 +140,13 @@ class WriteRouteTests(Harness):
+                          {"collection": "groups", "id": JID,
+                           "fields": {"status": "on-hold"}, "actor": "joe"})
+ 
++    def test_random_delivery_revision_reaches_the_writer(self):
++        base = self.serve()
++        status, body = self.post(base, self.route("settings", "defaults"),
++            {"fields": {"random_delivery_enabled": True}, "expectedRevision": "initial", "actor": "operator"})
++        self.assertEqual(status, 200)
++        self.assertEqual(json.loads(body)["echo"]["expectedRevision"], "initial")
++
+     def test_an_encoded_jid_survives_the_round_trip(self):
+         # A group JID carries an "@" and dashes; the id is the one part of the
+         # path that is not a fixed vocabulary.
+diff --git a/deploy/test_random_delivery.py b/deploy/test_random_delivery.py
+new file mode 100644
+index 0000000..07c4109
+--- /dev/null
++++ b/deploy/test_random_delivery.py
+@@ -0,0 +1,307 @@
++"""Deterministic queue, transition and eligibility tests; no live sends."""
++import datetime as dt
++import os
++from pathlib import Path
++import random
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++from zoneinfo import ZoneInfo
++ROOT = Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / "workspace/lib"), str(ROOT / "deploy")]
++import random_delivery as rd
++import promo_fixture
++import operator_config
++import operator_writer
++from test_console_campaigns import MemoryStore
++DAY = dt.date(2026, 12, 24)
++def at(hour, minute=0):
++    return dt.datetime.combine(DAY, dt.time(hour, minute), ZoneInfo(rd.ZONE)).timestamp()
++def task(n, campaign="alpha", platform="whatsapp", account="default", entry="primary"):
++    destination = "%d@g.us" % n
++    return dict(id=rd.identity(str(DAY), campaign, entry, platform, destination), day=str(DAY),
++                campaign=campaign, entry=entry, platform=platform, destination=destination, account=account, targetDay=str(DAY))
++class QueueTests(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
++        self.env = {"OPENCLAW_STATE_DIR": tmp.name, "GENAIE_WORKSPACE_ID": "wk-test1"}
++        self.now = at(5)
++        self.store = rd.Store(self.env, now=lambda: self.now, rng=random.Random(17))
++        self.settings = dict(random_delivery_enabled=True, random_delivery_revision="a"*32)
++        rd.publish(self.settings, self.env)
++    def ready(self, tasks):
++        self.store.sync(tasks, "a"*32); self.now = at(21, 59)
++    def claim(self):
++        return self.store.claim("a"*32, lambda task: task["account"])
++    def status(self, item):
++        with self.store.db() as db:
++            return db.execute("SELECT status FROM tasks WHERE id=?", (item["id"],)).fetchone()[0]
++    def test_read_does_not_create_state(self):
++        store = rd.Store({"OPENCLAW_STATE_DIR": str(Path(self.env["OPENCLAW_STATE_DIR"]) / "absent")}, now=lambda: self.now)
++        self.assertEqual(store.report(self.settings)["status"], "pending")
++        self.assertFalse(store.path.parent.exists())
++    def test_window_and_expiry(self):
++        self.ready([task(1)]); self.now = at(4,59); self.assertIsNone(self.claim())
++        self.now = at(22); self.assertIsNone(self.claim())
++        self.store.sync([task(1)], "a"*32)
++        self.assertEqual(self.status(task(1)), "deferred")
++    def test_restart_preserves_random_opportunities(self):
++        tasks = [task(i) for i in range(20)]; self.store.sync(tasks, "a"*32)
++        with self.store.db() as db:
++            before = [tuple(row) for row in db.execute("SELECT id,due FROM opportunities ORDER BY due")]
++        rd.Store(self.env, now=lambda: self.now, rng=random.Random(999)).sync(tasks, "a"*32)
++        with self.store.db() as db:
++            self.assertEqual(before, [tuple(row) for row in db.execute("SELECT id,due FROM opportunities ORDER BY due")])
++        self.assertTrue(all(at(5) <= due < at(22) for _, due in before))
++        self.assertGreater(len({round(before[i+1][1]-before[i][1]) for i in range(19)}), 10)
++    def test_mixing_prefers_all_alternative_dimensions(self):
++        self.ready([task(i, "alpha" if i%2 else "beta", "whatsapp" if i%2 else "telegram", "a" if i%2 else "b") for i in range(6)])
++        first = self.claim(); self.assertTrue(self.store.authorize(first, first["account"]))
++        self.store.finish(first, "confirmed"); second = self.claim()
++        for key in ("campaign", "platform", "account"): self.assertNotEqual(first[key], second[key])
++    def test_one_inflight_per_account_and_independent_accounts(self):
++        self.ready([task(1), task(2), task(3, account="other")])
++        first, second = self.claim(), self.claim()
++        self.assertNotEqual(first["account"], second["account"]); self.assertIsNone(self.claim())
++    def test_same_destination_gap_across_campaigns_and_accounts(self):
++        self.now = at(5); self.store.sync([task(1), task(1, campaign="beta", account="other")], "a"*32)
++        with self.store.db() as db: db.execute("UPDATE opportunities SET due=?", (at(5),))
++        first = self.claim(); self.store.authorize(first, first["account"]); self.store.finish(first, "confirmed")
++        self.now += 1799; self.assertIsNone(self.claim())
++        self.now += 1; self.assertIsNotNone(self.claim())
++    def test_unknown_attempt_is_not_replayed_on_restart_or_mode_switch(self):
++        self.ready([task(1)]); item = self.claim(); self.store.authorize(item, item["account"])
++        self.store.finish(item, "pending"); self.assertEqual(self.status(item), "uncertain")
++        self.store.sync([task(1)], "a"*32); self.assertIsNone(self.claim())
++        rd.publish(dict(random_delivery_enabled=False, random_delivery_revision="b"*32), self.env)
++        self.assertIsNone(rd.fixed_reserve(item["id"], lambda: self.fail("duplicate"), self.env))
++    def test_claim_cannot_cross_disable_or_reenable(self):
++        self.ready([task(1)]); item = self.claim()
++        for mode, epoch in [(False,"b"*32),(True,"c"*32)]:
++            rd.publish(dict(random_delivery_enabled=mode, random_delivery_revision=epoch), self.env)
++            self.assertFalse(self.store.authorize(item, item["account"]))
++    def test_live_additions_removals_preserve_completed(self):
++        self.ready([task(1)]); item=self.claim(); self.store.authorize(item,item["account"]); self.store.finish(item,"confirmed")
++        self.now=at(12); self.store.sync([task(1),task(2)],"a"*32)
++        self.assertEqual(self.status(task(1)),"confirmed");self.assertEqual(self.status(task(2)),"pending")
++        self.store.sync([task(1)],"a"*32);self.assertEqual(self.status(task(2)),"cancelled")
++    def test_dead_owner_recovers_claim_not_attempt_and_releases_accounts(self):
++        self.ready([task(1),task(2,account="other")]); a,b=self.claim(),self.claim();self.store.authorize(b,b["account"])
++        with patch("delivery_receipts.owner_alive",return_value=False):self.store.recover()
++        self.assertEqual(self.status(a),"pending");self.assertEqual(self.status(b),"uncertain")
++        with self.store.db() as db:self.assertEqual(db.execute("SELECT count(*) FROM accounts WHERE task IS NOT NULL").fetchone()[0],0)
++    def test_cutoff_and_routing_rechecked_at_submission(self):
++        self.ready([task(1)]);item=self.claim();self.assertFalse(self.store.authorize(item,"different"))
++        self.now=at(22);self.assertFalse(self.store.authorize(item,item["account"]))
++    def test_identity_preserves_wa_entries_and_side_daily_limit(self):
++        self.assertNotEqual(task(1)["id"],task(1,entry="second")["id"])
++        self.assertEqual(task(1,platform="telegram")["id"],task(1,platform="telegram",entry="second",account="other")["id"])
++    def test_builder_weekdays_pauses_unscheduled_and_channels(self):
++        m=promo_fixture.membership();m["defaults"]["caps_enabled"]=False;c=promo_fixture.campaign("alpha","23:55",images=0)
++        c["scheduleEntries"]={"primary":{"cron":"55 23 * * *","timezone":rd.ZONE},"second":{"cron":"0 1 * * *","timezone":rd.ZONE}}
++        m["promos"]={"alpha":c,"unscheduled":promo_fixture.campaign("unscheduled",None)}
++        m["groups"]=dict([promo_fixture.group(1,["alpha"],account="default"),promo_fixture.group(2,["alpha"],paused=["alpha"]),promo_fixture.group(3,["alpha"],weekly={"alpha":["Mon"]})])
++        for platform in ("facebook","telegram"):m["groups"]["123@"+platform]={"status":"active","promos":["alpha"],"account":platform}
++        with patch("facebook_lines.enabled",return_value=True),patch("telegram_lines.enabled",return_value=True):
++            tasks=rd.tasks_for(dict(membership=m,storeSwitches={"alpha":True,"unscheduled":True}),DAY)
++        self.assertEqual(sorted(t["platform"] for t in tasks),["facebook","telegram","whatsapp","whatsapp"])
++    def test_cas_audit_and_failed_commit_do_not_change_ownership(self):
++        config=MemoryStore();result=rd.write_setting(True,"initial","operator",self.env,store=config)
++        self.assertEqual(len(config.commits[-1]),2);epoch=result["after"]["random_delivery_revision"]
++        self.assertEqual(rd.ownership(self.env)["epoch"],epoch)
++        with self.assertRaises(operator_writer.WriteRefused):rd.write_setting(False,"initial","operator",self.env,store=config)
++        config.fail_commit=True
++        with self.assertRaises(operator_config.ConfigUnavailable):rd.write_setting(False,epoch,"operator",self.env,store=config)
++        self.assertIsNone(rd.ownership(self.env)["enabled"])
++        self.assertFalse(rd.fixed_allowed(self.env))
++    def test_report_and_workspace_isolation(self):
++        self.ready([task(1),task(2,platform="telegram",account="tg")]);item=self.claim();self.store.authorize(item,item["account"]);self.store.finish(item,"confirmed")
++        report=self.store.report(self.settings);self.assertEqual(report["counts"],dict(confirmed=1,pending=1))
++        self.assertEqual(set(report["byPlatform"]),{"whatsapp","telegram"})
++        self.assertNotEqual(rd.root(self.env),rd.root({**self.env,"GENAIE_WORKSPACE_ID":"other"}))
++
++    def test_claims_reserve_distinct_dispatch_opportunities(self):
++        self.ready([task(1),task(2,account="other")])
++        a,b=self.claim(),self.claim()
++        self.assertNotEqual(a["opportunity"],b["opportunity"])
++
++    def test_receipt_reconciliation_cannot_release_an_inflight_account(self):
++        self.ready([task(1),task(2)]);item=self.claim();self.store.authorize(item,item["account"])
++        self.store.reconcile(item,"uncertain")
++        self.assertIsNone(self.claim())
++
++    def test_cooldown_starts_after_slow_provider_acknowledgement(self):
++        self.store.sync([task(1),task(1,campaign="beta",account="other")],"a"*32)
++        with self.store.db() as db:db.execute("UPDATE opportunities SET due=?",(at(5),))
++        item=self.claim();self.store.authorize(item,item["account"]);self.now+=600;self.store.finish(item,"confirmed")
++        self.now+=1799;self.assertIsNone(self.claim());self.now+=1;self.assertIsNotNone(self.claim())
++
++    def test_old_fixed_runner_cannot_revive_after_mode_is_enabled_then_disabled(self):
++        rd.publish(dict(random_delivery_enabled=False,random_delivery_revision="b"*32),self.env)
++        self.assertIsNone(rd.fixed_reserve(task(1)["id"],lambda:self.fail("old runner revived"),self.env,expected_epoch="initial"))
++
++    def test_cap_rotation_preserves_one_post_when_two_entries_compete(self):
++        m=promo_fixture.membership();m["defaults"].update(bands={"normal":[1,1]},caps_enabled=True)
++        c=promo_fixture.campaign("alpha","23:55",images=0)
++        c["scheduleEntries"]={"primary":{"cron":"55 23 * * *","timezone":rd.ZONE},"second":{"cron":"0 1 * * *","timezone":rd.ZONE}}
++        m["promos"]={"alpha":c};m["groups"]=dict([promo_fixture.group(1,["alpha"],account="default")])
++        with patch.dict(os.environ,self.env):
++            tasks=rd.tasks_for(dict(membership=m,storeSwitches={"alpha":True}),DAY)
++        self.assertEqual(len(tasks),1)
++
++
++    def test_reenable_replans_only_unused_opportunities_in_remaining_window(self):
++        tasks=[task(i) for i in range(10)];self.store.sync(tasks,"a"*32)
++        with self.store.db() as db:old={row[0] for row in db.execute("SELECT id FROM opportunities WHERE used=0")}
++        self.now=at(12);self.store.sync(tasks,"b"*32)
++        with self.store.db() as db:
++            rows=list(db.execute("SELECT id,due FROM opportunities WHERE used=0"))
++        self.assertFalse(old.intersection(row[0] for row in rows))
++        self.assertTrue(all(self.now<=row[1]<at(22) for row in rows))
++
++    def test_stale_completion_cannot_release_new_generation_claim(self):
++        self.ready([task(1)]);old=self.claim();self.store.cancel_pending()
++        rd.publish(dict(random_delivery_enabled=True,random_delivery_revision="c"*32),self.env)
++        self.store.sync([task(1)],"c"*32)
++        with self.store.db() as db:db.execute("UPDATE opportunities SET due=? WHERE used=0",(self.now,))
++        new=self.store.claim("c"*32,lambda item:item["account"]);self.assertTrue(self.store.authorize(new,new["account"]))
++        self.store.finish(old,"pending")
++        self.assertEqual(self.status(new),"uncertain")
++        with self.store.db() as db:self.assertEqual(db.execute("SELECT task FROM accounts WHERE task IS NOT NULL").fetchone()[0],new["id"])
++        self.store.finish(new,"confirmed");self.assertEqual(self.status(new),"confirmed")
++
++    def test_inflight_receipt_can_finish_after_a_mode_generation_change(self):
++        self.ready([task(1)]);old=self.claim();self.store.authorize(old,old["account"])
++        rd.publish(dict(random_delivery_enabled=True,random_delivery_revision="c"*32),self.env)
++        self.store.sync([task(1)],"c"*32);self.store.finish(old,"confirmed")
++        self.assertEqual(self.status(old),"confirmed")
++
++    def test_outside_window_is_ready_rather_than_perpetually_pending(self):
++        self.now=at(22);self.store.sync([task(1)],"a"*32)
++        self.assertEqual(self.store.report(self.settings)["status"],"ready")
++
++
++    def test_offline_targets_remain_pending_without_authorizing_dispatch(self):
++        import random_delivery_runtime
++        saved=promo_fixture.membership();saved["defaults"]["caps_enabled"]=False
++        saved["promos"]={"alpha":promo_fixture.campaign("alpha","09:05",images=0)}
++        saved["groups"]=dict([promo_fixture.group(1,["alpha"],account="default")])
++        projected={**saved,"groups":{}}
++        tasks=rd.tasks_for(dict(membership=projected,savedMembership=saved,storeSwitches={"alpha":True}),DAY)
++        self.assertEqual(len(tasks),1)
++        self.assertIsNone(random_delivery_runtime.account_for(tasks[0],projected,self.env))
++
++
++    def test_stale_index_cannot_overwrite_a_just_saved_delivery_mode(self):
++        import random_delivery_runtime
++        from unittest.mock import Mock
++        stale=dict(random_delivery_enabled=False,random_delivery_revision="initial")
++        read=Mock(return_value=self.settings)
++        live=random_delivery_runtime.synchronize_ownership(stale,self.env,True,read)
++        self.assertTrue(live["random_delivery_enabled"]);read.assert_called_once()
++        self.assertTrue(rd.ownership(self.env)["enabled"])
++
++    def test_ownership_read_and_publish_are_serialized_with_a_setting_write(self):
++        import random_delivery_runtime
++        import threading
++        reading=threading.Event();release=threading.Event();saved=threading.Event()
++        def read():
++            reading.set();self.assertTrue(release.wait(2));return self.settings
++        worker=threading.Thread(target=lambda:random_delivery_runtime.synchronize_ownership(self.settings,self.env,False,read))
++        worker.start();self.assertTrue(reading.wait(2))
++        def write():
++            with rd.ownership_lock(self.env):rd.publish(dict(random_delivery_enabled=False,random_delivery_revision="b"*32),self.env)
++            saved.set()
++        writer=threading.Thread(target=write);writer.start()
++        self.assertFalse(saved.wait(0.02));release.set();worker.join(2);writer.join(2)
++        self.assertTrue(saved.is_set());self.assertFalse(rd.ownership(self.env)["enabled"])
++
++
++    def test_legacy_receipts_keep_the_campaign_native_date(self):
++        import json
++        import random_delivery_runtime
++        import console_campaigns
++        folder=Path(self.env["OPENCLAW_STATE_DIR"])/"legacy";folder.mkdir()
++        item=task(1);item["targetDay"]=str(DAY+dt.timedelta(days=1))
++        (folder/"state.json").write_text(json.dumps({"sent":{item["destination"]:item["targetDay"]}}))
++        with patch.object(console_campaigns,"state_directory",return_value=folder):
++            self.assertEqual(random_delivery_runtime.suppressed(item,{"schedule":{}},self.env),"uncertain")
++            self.assertIsNone(random_delivery_runtime.suppressed(item,{"scheduleEntries":{}},self.env))
++
++
++class AdapterTests(unittest.TestCase):
++    def test_whatsapp_single_target_reuses_captions_receipts_and_pacing(self):
++        import io
++        from contextlib import redirect_stdout, redirect_stderr
++        import test_campaign_delivery as fixture
++        import promo_broadcast as pb
++        import group_roster
++        import campaign_delivery
++        from unittest.mock import Mock
++        with tempfile.TemporaryDirectory() as directory:
++            env = {"OPENCLAW_STATE_DIR": directory}
++            config = fixture.fixture(3)
++            config["defaults"]["caps_enabled"] = False
++            for group in config["groups"].values():
++                group.update(postingAccounts=["default"],memberAccounts=["default"],canPost=True,postingAccount="default")
++            target = next(iter(config["groups"]))
++            clock = fixture.Clock(campaign_delivery.start_at(config["promos"]["alpha"],"primary",fixture.DAY))
++            dispatch = Mock(task={"deadline":clock.now()+3600})
++            dispatch.authorize.return_value = True
++            source = dict(mode="firestore", source="firestore", enabled=True, membership=config, savedMembership=config,
++                switches={"alpha":True,"beta":True},doc={"groups":list(config["groups"])},rosterEnv=env)
++            arguments = dict(text="Hello",image=[],text_only=True,state_file=str(Path(directory)/"state.json"),
++                promo_name="alpha-promo",run_day=fixture.DAY,caps=None,argv=[],only_target=target,dispatch=dispatch,
++                account_status=lambda accounts:{a:True for a in accounts},resolve_config=lambda *args:source,
++                delivery_store=campaign_delivery.Store(env,now=clock.now,sleep=clock.sleep),delivery_eligible=lambda *args:True,
++                start_jitter=0,sleep=clock.sleep)
++            with patch.dict(os.environ,env),patch.object(group_roster,"resolve",return_value=(config,{})), \
++                 patch("random_whatsapp.send",return_value=(True,'{"messageId":"one"}')) as send, \
++                 redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):
++                self.assertEqual(pb.broadcast(**arguments),0)
++                self.assertEqual(pb.broadcast(**arguments),0)
++            self.assertEqual(send.call_count,1)
++            self.assertEqual(send.call_args.args[1],target)
++            dispatch.observe.assert_any_call("confirmed")
++            # Both ads read the same initial state and complete together. Their
++            # independent receipts must merge instead of replacing one another.
++            import concurrent.futures
++            import json
++            import threading
++            targets = list(config["groups"])[:2]
++            config["groups"][targets[1]].update(postingAccounts=["ads"], memberAccounts=["ads"], postingAccount="ads")
++            barrier = threading.Barrier(2)
++            concurrent_state = str(Path(directory) / "concurrent.json")
++            def together(*args):
++                barrier.wait(timeout=5)
++                return True, '{"messageId":"concurrent"}'
++            with patch.dict(os.environ,env),patch.object(group_roster,"resolve",return_value=(config,{})), \
++                 patch("random_whatsapp.send",side_effect=together), redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()), \
++                 concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
++                futures=[pool.submit(pb.broadcast,**{**arguments,"only_target":jid,"state_file":concurrent_state}) for jid in targets]
++                for future in futures:self.assertEqual(future.result(timeout=10),0)
++            self.assertEqual(set(json.loads(Path(concurrent_state).read_text())["sent"]),set(targets))
++
++    def test_each_side_channel_accepts_one_target_and_propagates_deadline(self):
++        import io
++        import group_roster
++        from unittest.mock import Mock
++        for platform,target in [("facebook","111@facebook"),("telegram","-1001111@telegram")]:
++            module=__import__("test_"+platform+"_groups")
++            fixture=module.DeliveryTests("runTest");fixture.setUp()
++            try:
++                membership=module.membership()
++                projected,_=group_roster.resolve(membership,fixture.env)
++                deadline=fixture.clock.now()+3600
++                dispatch=Mock(task={"deadline":deadline});dispatch.authorize.return_value=True
++                engine=__import__(platform+"_delivery")
++                engine.run(slug="sale",campaign=projected["promos"]["sale"],membership=projected,day=module.DAY,
++                    image_paths=[],state_dir=fixture.state,env=fixture.env,driver=fixture.driver,now=fixture.clock.now,
++                    sleep=fixture.clock.sleep,out=io.StringIO(),only_target=target,dispatch=dispatch)
++                self.assertEqual(len(fixture.calls),1)
++                self.assertEqual(fixture.calls[0]["expiresAt"],deadline*1000)
++                dispatch.observe.assert_called_with("posted")
++            finally:fixture.doCleanups()
++
++if __name__=="__main__":unittest.main()
+diff --git a/workspace/bin/console-read b/workspace/bin/console-read
+index 839239a..265c774 100755
+--- a/workspace/bin/console-read
++++ b/workspace/bin/console-read
+@@ -370,6 +370,8 @@ def campaign_records(day, only_slug=None, include_assets=True, delivery_env=None
+         # assemble() lifts the campaign switch out of the definition, so put it
+         # back: the schedule fields read it as a plain document field.
+         doc = {**(m.get("promos") or {}).get(row["slug"], {}), "enabled": row["storeEnabled"]}
++        import random_delivery
++        row["randomDelivery"] = random_delivery.Store(delivery_env).report(m.get("defaults") or {}, row["slug"])
+         row["assets"] = asset_entries(row["slug"]) if include_assets else []
+         row.update(console_schedule.read_fields(doc, day, row["slug"]))
+         import campaign_delivery
+@@ -604,6 +606,7 @@ def write_capabilities():
+                        for collection, names in operator_writer.EDITABLE.items()),
+         "delete": list(operator_writer.DELETABLE),
+         "spreadDelivery": {"version": 1, "edit": True},
++        "randomDelivery": {"version": 1, "edit": os.environ.get("GENAIE_GROUP_ACTIONS") != "0", "channels": ["whatsapp", "facebook", "telegram"]},
+         "campaignDeletion": __import__("campaign_deletion").capability(),
+         "scheduleEditing": {"edit": os.path.isfile(str(Path(__file__).with_name("console-schedule"))),
+                             "entries": os.path.isfile(str(Path(__file__).with_name("run-schedule-entry"))),
+@@ -689,6 +692,7 @@ def overview(day):
+         "accounts": accounts(m),
+         "capsEnabled": bool((m.get("defaults") or {}).get("caps_enabled")),
+         "capSettings": cap_settings(m),
++        "randomDelivery": __import__("random_delivery").Store().report(m.get("defaults") or {}),
+         "writes": write_capabilities(),
+         "actions": action_capabilities(),
+         "configSource": config_source_status(),
+@@ -786,7 +790,7 @@ def main(argv):
+         if command == "capabilities":
+             payload = {"writes": write_capabilities()}
+         elif command == "settings":
+-            payload = {"capSettings": cap_settings(membership()), "writes": write_capabilities(),
++            payload = {"capSettings": cap_settings(membership()), "randomDelivery": __import__("random_delivery").Store().report(membership().get("defaults") or {}), "writes": write_capabilities(),
+                        "accounts": accounts(membership())}
+         elif command == "navigation":
+             payload = navigation()
+diff --git a/workspace/bin/console-write b/workspace/bin/console-write
+index 8535417..f7f8bc8 100755
+--- a/workspace/bin/console-write
++++ b/workspace/bin/console-write
+@@ -65,7 +65,7 @@ REQUIRED = ("collection", "id")
+ # delete the document. Never both -- a request that both edited and deleted would
+ # leave the audit trail saying two contradictory things about one moment.
+ OPERATIONS = ("fields", "delete")
+-OPTIONAL = ("actor", "dryRun", "reason")
++OPTIONAL = ("actor", "dryRun", "reason", "expectedRevision")
+ 
+ 
+ def write_env(env=None):
+@@ -162,7 +162,7 @@ def main(argv, stdin=None, stdout=None, env=None):
+                 result = operator_writer.write(
+                     request["collection"], request["id"].strip(), request["fields"],
+                     request.get("actor"), env=write_env(env),
+-                    dry_run=bool(request.get("dryRun")))
++                    dry_run=bool(request.get("dryRun")), expected_revision=request.get("expectedRevision"))
+     except operator_writer.WriteRefused as ex:
+         payload = {"ok": False, "status": ex.status, "error": str(ex),
+                    "problems": ex.problems}
+diff --git a/workspace/bin/run-random-delivery b/workspace/bin/run-random-delivery
+new file mode 100755
+index 0000000..149ed86
+--- /dev/null
++++ b/workspace/bin/run-random-delivery
+@@ -0,0 +1,23 @@
++#!/usr/bin/env python3
++"""Read-only sender, supervised by console-api; reuse its published SQLite index."""
++from pathlib import Path
++import signal
++import sys
++import threading
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
++import console_live_index
++import promo_config
++import random_delivery_runtime
++
++if __name__ == "__main__":
++    stop = threading.Event()
++    signal.signal(signal.SIGTERM, lambda *args: stop.set())
++    signal.signal(signal.SIGINT, lambda *args: stop.set())
++    index = console_live_index.Index()
++    def source():
++        config, _ = index.snapshot()
++        return promo_config.resolve(None, config_loader=lambda *args, **kwargs: config)
++    try:
++        random_delivery_runtime.run(stop, source)
++    finally:
++        index.close()
+diff --git a/workspace/lib/console_campaigns.py b/workspace/lib/console_campaigns.py
+index de784f0..652d4ae 100644
+--- a/workspace/lib/console_campaigns.py
++++ b/workspace/lib/console_campaigns.py
+@@ -830,6 +830,9 @@ def run_campaign(slug, argv=None, now=None, resolve=None, broadcast=None, ensure
+     dry = "--dry-run" in (argv or []) or "--refs" in (argv or [])
+     if not dry and (source.get("enabled") is not True or campaign.get("scheduleStatus") != "ready"):
+         return 0
++    import random_delivery
++    if not dry and (random_delivery.enabled(source["membership"]) or not random_delivery.fixed_allowed()):
++        return 0
+     now = now or dt.datetime.now(dt.timezone.utc)
+     entry_id = os.environ.get("GENAIE_SCHEDULE_ENTRY", "primary")
+     need(SLUG.fullmatch(entry_id) is not None, "invalid schedule entry ID")
+diff --git a/workspace/lib/console_live_api.py b/workspace/lib/console_live_api.py
+index f0a1c6a..9ade598 100644
+--- a/workspace/lib/console_live_api.py
++++ b/workspace/lib/console_live_api.py
+@@ -135,6 +135,7 @@ class LiveViews:
+         model = {"roster": roster, "date": str(day), "groups": groups, "campaigns": campaigns, "config": config,
+                  "context": {"accounts": bridge.accounts(config["membership"]),
+                     "capSettings": bridge.cap_settings(config["membership"]),
++                    "randomDelivery": __import__("random_delivery").Store(self.env).report(config["membership"].get("defaults") or {}),
+                     "writes": bridge.write_capabilities(), "actions": bridge.action_capabilities()},
+                  "disabledPromos": sorted(bridge.disabled_promos(day))}
+         self.cache = (signature, model)
+@@ -258,7 +259,7 @@ class LiveViews:
+                         independent.extend(slot for slot in slots if slot["slug"] == row["slug"])
+                 slots = independent
+                 payload = {"date": model["date"], "timezone": "Africa/Harare", "slots": slots,
+-                           "writes": model["context"]["writes"]}
++                           "writes": model["context"]["writes"], "randomDelivery": model["context"]["randomDelivery"]}
+                 revision = digest(payload)
+                 return self._with_roster({"sync": sync, "revision": revision, **({"unchanged": True} if params.get("since") == revision else payload)})
+             if route == "group":
+diff --git a/workspace/lib/facebook_delivery.py b/workspace/lib/facebook_delivery.py
+index b82930c..d56f4e5 100644
+--- a/workspace/lib/facebook_delivery.py
++++ b/workspace/lib/facebook_delivery.py
+@@ -208,7 +208,8 @@ def image_files(campaign, paths):
+ 
+ 
+ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, env=None,
+-        driver=call_driver, now=time.time, sleep=time.sleep, out=None, rng=random):
++        driver=call_driver, now=time.time, sleep=time.sleep, out=None, rng=random,
++        only_target=None, dispatch=None):
+     """Post ``slug`` to its Facebook groups. Returns 0, or 1 when any group
+     failed or a line had to stop; ``None`` when there is nothing to do."""
+     env = os.environ if env is None else env
+@@ -216,7 +217,14 @@ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, e
+     argv = argv or []
+     if not facebook_lines.enabled(env) or "--refs" in argv:
+         return None
++    import random_delivery
++    if dispatch is None and "--dry-run" not in argv and random_delivery.enabled(membership):
++        return 0
++    fixed_epoch = random_delivery.ownership(env).get("epoch")
+     targets = todays_targets(membership, slug, day)
++    if only_target is not None:
++        targets = {line: [key for key in keys if key == only_target] for line, keys in targets.items()}
++        targets = {line: keys for line, keys in targets.items() if keys}
+     if not targets:
+         return None
+     import promo_broadcast
+@@ -280,6 +288,9 @@ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, e
+             return
+         for key in keys:
+             if sent.get(key) == str(day):
++                if dispatch:
++                    previous = (state.get("deliveries") or {}).get(key, {}).get("outcome", "uncertain")
++                    dispatch.observe(previous)
+                 continue
+             hold = facebook_target_holds.held(line, key, env)
+             if hold:
+@@ -290,11 +301,23 @@ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, e
+                 if ledger.read(day)["posts"] >= daily_limit(env):
+                     out.write("[facebook] %s: %s reached its %d posts today; stopping.\n" % (slug, line, daily_limit(env)))
+                     return
+-                ledger.wait_gap(day, rng.uniform(*gap_bounds(env)))
++                gap = rng.uniform(*gap_bounds(env))
++                if dispatch and ledger.read(day)["lastPostAt"] + gap >= dispatch.task["deadline"]:
++                    return
++                ledger.wait_gap(day, gap)
+                 request = {"op": "post", "statePath": str(facebook_lines.session_path(line, env)),
+                                  "screenshotDir": str(facebook_lines.line_dir(line, env) / "screenshots"),
+                                  "groupId": facebook_lines.group_id(key), "text": caption(key), "images": images}
+-                if not channel_delivery_state.record(state_path, Path(state_dir) / LOG_FILE, key, day, "uncertain", reserve=True):
++                import random_delivery
++                if dispatch and not dispatch.authorize(line):
++                    return
++                if dispatch:
++                    request["expiresAt"] = dispatch.task["deadline"] * 1000
++                def reserve_attempt():
++                    return channel_delivery_state.record(state_path, Path(state_dir) / LOG_FILE, key, day, "uncertain", reserve=True)
++                reserved = reserve_attempt() if dispatch else random_delivery.fixed_reserve(
++                    random_delivery.identity(str(day), slug, "daily", "facebook", key), reserve_attempt, env, expected_epoch=fixed_epoch)
++                if not reserved:
+                     continue
+                 import delivery_receipts
+                 delivery_receipts.target("facebook", key, "uncertain", env=env)
+@@ -307,6 +330,8 @@ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, e
+                     outcome = "uncertain"
+                 if outcome == "page" and "No post box" in (answer.get("error") or ""):
+                     facebook_target_holds.update(line, key, reason="No post box was found. Verify the group address, membership and posting permissions before resuming.", env=env)
++                if dispatch:
++                    dispatch.observe(outcome if outcome in SENT else "failed")
+                 if outcome in SENT:
+                     ledger.record(day)
+                     mark_sent(key, outcome)
+diff --git a/workspace/lib/facebook_groups.mjs b/workspace/lib/facebook_groups.mjs
+index c0b3d49..0640aff 100644
+--- a/workspace/lib/facebook_groups.mjs
++++ b/workspace/lib/facebook_groups.mjs
+@@ -78,6 +78,10 @@ export function parseRequest(request) {
+     }
+     Object.assign(parsed, { groupId: request.groupId, text: request.text, images, dryRun: request.dryRun === true });
+   }
++  if (request.expiresAt !== undefined) {
++    if (!Number.isFinite(request.expiresAt) || request.expiresAt <= 0) throw usage("expiresAt must be a timestamp in milliseconds.");
++    parsed.expiresAt = request.expiresAt;
++  }
+   return parsed;
+ }
+ 
+@@ -259,6 +263,9 @@ export async function post(page, request, checkSession) {
+     return { status: "dry-run", groupUrl, screenshot: await screenshot(page, request.screenshotDir, `dry-run-${request.groupId}`) };
+   }
+ 
++  if (request.expiresAt !== undefined && Date.now() >= request.expiresAt) {
++    throw new DriverError("page", "Delivery window ended before posting.");
++  }
+   try {
+     await postButton.click();
+     await dialog.waitFor({ state: "detached", timeout: 90000 }).catch(async () => {
+diff --git a/workspace/lib/facebook_groups.test.mjs b/workspace/lib/facebook_groups.test.mjs
+index aabe380..ad1704d 100644
+--- a/workspace/lib/facebook_groups.test.mjs
++++ b/workspace/lib/facebook_groups.test.mjs
+@@ -76,3 +76,18 @@ test('the command answers a bad request with one JSON usage error', () => {
+   const garbage = JSON.parse(spawnSync(process.execPath, [DRIVER], { input: 'nope', encoding: 'utf8' }).stdout);
+   assert.equal(garbage.kind, 'usage');
+ });
++
++test('random delivery expiry is checked after preparation and before clicking Post', async () => {
++  let clicked = false;
++  const opener = { or() { return this; }, first() { return this; }, waitFor: async () => {}, click: async () => {} };
++  const postButton = { ...opener, getAttribute: async () => null, isDisabled: async () => false,
++    click: async () => { clicked = true; } };
++  const dialog = { filter() { return this; }, last() { return this; }, getByRole(role) { return role === 'textbox' ? opener : postButton; } };
++  const page = { goto: async () => {}, getByRole: role => role === 'dialog' ? dialog : opener,
++    locator: () => opener, keyboard: { press: async () => {}, insertText: async () => {} } };
++  const expiresAt = Date.now() - 1;
++  assert.equal(parseRequest({ op: 'post', statePath: '/v/s.json', groupId: '111', text: 'sale', expiresAt }).expiresAt, expiresAt);
++  await assert.rejects(post(page, { facebookUrl: 'https://fb.test', groupId: '111', text: 'sale', images: [], expiresAt }, async () => {}),
++    error => error.kind === 'page');
++  assert.equal(clicked, false);
++});
+diff --git a/workspace/lib/operator_writer.py b/workspace/lib/operator_writer.py
+index 76273f2..c617e84 100644
+--- a/workspace/lib/operator_writer.py
++++ b/workspace/lib/operator_writer.py
+@@ -78,7 +78,7 @@ EDITABLE = {
+     "lines": ("number", "channel", "name", "facebookUserId", "telegramUserId", "phone"),
+     "campaigns": ("enabled", "comment", "weekly_comment", "dir", "captions", "tracking", "trackClicks", "deliveryMode", "failureAlertTo"),
+     "settings": ("activity", "caps_enabled", "rotation_enabled", "contact_account",
+-                 "bands"),
++                 "bands", "random_delivery_enabled"),
+ }
+ # Collections a patch may bring into existence. A group is discovered on
+ # WhatsApp and a line is linked to it; both exist before the document does.
+@@ -143,7 +143,7 @@ def plan_writes(desired, existing):
+     return writes, strays, unchanged
+ 
+ 
+-def commit(project, token, writes, deletes, *, opener=None, sleep=None, env=None):
++def commit(project, token, writes, deletes, *, opener=None, sleep=None, env=None, field_masks=None):
+     """Apply full-document replaces and deletes, ``COMMIT_BATCH`` at a time.
+     A replace without an update mask overwrites the whole document, which is what
+     makes re-running the seed idempotent.
+@@ -157,6 +157,11 @@ def commit(project, token, writes, deletes, *, opener=None, sleep=None, env=None
+     operations = [{"update": {"name": "%s/%s/%s" % (base, write[0], write[1]),
+                               "fields": operator_config.encode_fields(write[2])}}
+                   for write in writes]
++    if field_masks:
++        for operation, write in zip(operations, writes):
++            fields = field_masks.get((write[0], write[1]))
++            if fields is not None:
++                operation["updateMask"] = {"fieldPaths": fields}
+     operations += [{"delete": "%s/%s/%s" % (base, collection, doc_id)}
+                    for collection, doc_id in deletes]
+     url = "%s/%s:commit" % (operator_config.API_ROOT, operator_config.database_documents(project))
+@@ -443,7 +448,7 @@ def audit_document(actor, collection, doc_id, before, after, now=None, reason=No
+ 
+ 
+ def write(collection, doc_id, patch, actor, env=None, *, opener=None, signer=None,
+-          now=None, sleep=None, dry_run=False):
++          now=None, sleep=None, dry_run=False, expected_revision=None):
+     """Validate and commit one change. Returns what happened::
+ 
+         {"collection", "id", "change": "created" | "updated" | "unchanged",
+@@ -455,6 +460,13 @@ def write(collection, doc_id, patch, actor, env=None, *, opener=None, signer=Non
+     read at all -- a write must never be applied to a guess at the current state.
+     """
+     env = os.environ if env is None else env
++    if collection == "settings" and "random_delivery_enabled" in patch:
++        if doc_id != "defaults" or set(patch) != {"random_delivery_enabled"}:
++            raise WriteRefused("Save random delivery separately from other settings.")
++        import random_delivery
++        return random_delivery.write_setting(patch["random_delivery_enabled"], expected_revision, actor, env, dry_run=dry_run)
++    if expected_revision is not None:
++        raise WriteRefused("A revision is accepted only for random delivery settings.")
+     if collection == "groups":
+         from console_campaigns import Store
+         results = []
+@@ -504,7 +516,8 @@ def write(collection, doc_id, patch, actor, env=None, *, opener=None, signer=Non
+     commit(project, token,
+            [(collection, doc_id, fields, before is not None),
+             (AUDIT_COLLECTION, entry_id, entry, False)],
+-           [], opener=opener, sleep=sleep, env=env)
++           [], opener=opener, sleep=sleep, env=env,
++           field_masks={(collection, doc_id): list(patch)} if collection == "settings" else None)
+     result["audit"] = entry_id
+     return result
+ 
+diff --git a/workspace/lib/promo_broadcast.py b/workspace/lib/promo_broadcast.py
+index 7949a97..e9bee25 100644
+--- a/workspace/lib/promo_broadcast.py
++++ b/workspace/lib/promo_broadcast.py
+@@ -1121,7 +1121,8 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+               cron_timeout=None, start_jitter=None,
+               caps=_PROBE_CAPS, account_status=None,
+               resolve_config=None, run_day=None, cap_day=None, text_only=False,
+-              delivery_store=None, delivery_source=None, delivery_eligible=None):
++              delivery_store=None, delivery_source=None, delivery_eligible=None,
++              only_target=None, dispatch=None, schedule_entry=None, schedule_day=None):
+     """Resolve targets, skip groups already sent today (and weekly-limited groups
+     off their configured weekday), then send the advert to each pending group,
+     committing state per group so a crash or retry never double-posts. Returns a
+@@ -1276,13 +1277,17 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+             "(%s) has no account_numbers map; check the lines configured in the "
+             "console" % source["source"])
+ 
+-    entry_id = os.environ.get("GENAIE_SCHEDULE_ENTRY", "primary")
++    import random_delivery
++    fixed_epoch = random_delivery.ownership().get("epoch")
++    if dispatch is None and not dry and random_delivery.enabled(source["membership"]):
++        return 0
++    entry_id = schedule_entry or os.environ.get("GENAIE_SCHEDULE_ENTRY", "primary")
+     campaign_doc = (source.get("membership", {}).get("promos") or {}).get(promo_config.promo_key(promo_name), {})
+     if "scheduleEntries" in campaign_doc or entry_id != "primary":
+         import console_schedule_entries
+         import campaign_deletion
+         import datetime as scheduled_datetime
+-        occurrence_day = scheduled_datetime.date.fromisoformat(os.environ["GENAIE_SCHEDULE_DAY"]) if os.environ.get("GENAIE_SCHEDULE_DAY") else scheduled_datetime.datetime.now(ZoneInfo("Africa/Harare")).date()
++        occurrence_day = schedule_day or (scheduled_datetime.date.fromisoformat(os.environ["GENAIE_SCHEDULE_DAY"]) if os.environ.get("GENAIE_SCHEDULE_DAY") else scheduled_datetime.datetime.now(ZoneInfo("Africa/Harare")).date())
+         if not dry and not console_schedule_entries.allowed(campaign_deletion.live_campaign(promo_config.promo_key(promo_name)), entry_id, occurrence_day):
+             return 0
+         if entry_id != "primary":
+@@ -1291,6 +1296,18 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+             state_file = state_file + ".entry-" + entry_id
+         today = occurrence_day.isoformat()
+     st = load_state(state_file)
++    def save_progress():
++        if dispatch is None:
++            return save_state(state_file, st)
++        # Independent ads from different accounts may finish concurrently.
++        # Merge only this target's receipt while holding the JSON file lock.
++        def merge(current):
++            current.setdefault("sent", {})
++            if only_target in st["sent"]:
++                current["sent"][only_target] = st["sent"][only_target]
++            current.setdefault("resolved", {}).update(st.get("resolved") or {})
++            return True
++        return json_store.locked_update_json(state_file, merge, default={})
+     jids = resolve_targets(all_entries, st, dry=dry)
+     if not jids:
+         sys.stderr.write("No resolvable group targets.\n")
+@@ -1319,6 +1336,10 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+                                          switches=source["switches"],
+                                          entry=entry_id)
+     sent_map = st["sent"]
++    if only_target is not None:
++        eligible = [j for j in eligible if j == only_target]
++        if dispatch and sent_map.get(only_target) == today:
++            dispatch.observe("uncertain")
+     pending = [j for j in eligible if sent_map.get(j) != today]
+ 
+     if show_refs:
+@@ -1355,8 +1376,8 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+         workload = promo_config.resolve(None)
+     paced_lines = campaign_delivery.trial_lines(workload["membership"], workload["switches"])
+     saved_plan = delivery.saved(delivery_plan["occurrence"])
+-    spread = spread or saved_plan is not None
+-    delivery_deadline = None
++    spread = (spread or saved_plan is not None) and dispatch is None
++    delivery_deadline = dispatch.task["deadline"] if dispatch else None
+     planned_items = {}
+     if spread:
+         proposal = saved_plan or campaign_delivery.make_plan(promo_key(promo_name), entry_id, occurrence_day,
+@@ -1441,7 +1462,7 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+             ledger_day = dt.datetime.fromtimestamp(delivery.now(), ZoneInfo("Africa/Harare")).date()
+         if delivery_eligible is not None:
+             return delivery_eligible(jid, account)
+-        if not spread and account not in paced_lines:
++        if dispatch is None and not spread and account not in paced_lines:
+             return True
+         # Fail closed on a live read failure. Use one group, never the full
+         # directory, and never a fallback snapshot for dispatch authorization.
+@@ -1515,7 +1536,7 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+                 "SEND FAILED for %s: no advertised number for account %r "
+                 "(check membership.json defaults.accounts)\n" % (jid, account))
+             continue
+-        with delivery.turn(account, enforce=spread or account in paced_lines,
++        with delivery.turn(account, enforce=bool(dispatch) or spread or account in paced_lines,
+                            deadline=delivery_deadline, planned=item.get("planned", 0)) as paced:
+             if paced is None:
+                 deferred += 1
+@@ -1562,14 +1583,51 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+                         promo_posts.release(ledger_day, jid, slot_token)
+                     deferred += 1
+                     continue
+-                attempt_id = delivery.begin_attempt(delivery_plan, jid, account, paced=paced,
+-                                                    planned=item.get("planned", scheduled_start), gap=item.get("gap"), pause=item.get("pause"))
++                import random_delivery
++                if dispatch and not dispatch.authorize(account):
++                    if reserved:
++                        promo_posts.release(ledger_day, jid, slot_token)
++                    deferred += 1
++                    continue
++                def reserve_attempt():
++                    return delivery.begin_attempt(delivery_plan, jid, account, paced=paced,
++                        planned=item.get("planned", scheduled_start), gap=item.get("gap"), pause=item.get("pause"))
++                attempt_id = reserve_attempt() if dispatch else random_delivery.fixed_reserve(
++                    random_delivery.identity(str(occurrence_day), campaign_slug, entry_id, "whatsapp", jid), reserve_attempt, expected_epoch=fixed_epoch)
+                 if attempt_id is None:
+                     continue
+-                ok, out = send_ad(jid, caption, variant_images.get(idx, image_path), account=account)
++                if dispatch:
++                    import random_whatsapp
++                    # Reserve the legacy receipt too, before submitting. Fixed
++                    # scheduling and a backend rollback must see the same barrier.
++                    sent_map[jid] = today
++                    save_progress()
++                    ok, out = random_whatsapp.send(dispatch.task, jid, caption, variant_images.get(idx, image_path), account)
++                else:
++                    ok, out = send_ad(jid, caption, variant_images.get(idx, image_path), account=account)
+                 outcome = ("confirmed" if ok else "queued" if is_not_dispatched_error(out) and not is_permission_error(out)
+                            else "skipped" if is_permission_error(out) else "failed")
++                if dispatch and not ok:
++                    try:
++                        rejection = json.loads(out).get("error")
++                    except (ValueError, AttributeError):
++                        rejection = None
++                    known = rejection in ("expired", "line_unavailable", "invalid_image", "invalid_request", "rate-overlimit")
++                    outcome = "deferred" if rejection == "expired" else "failed" if known else "uncertain"
++                    if known:
++                        def release_receipt(current):
++                            if (current.get("sent") or {}).get(jid) == today:
++                                current["sent"].pop(jid, None)
++                                return True
++                            return False
++                        json_store.locked_update_json(state_file, release_receipt, default={})
++                        sent_map.pop(jid, None)
+                 delivery.complete_attempt(attempt_id, outcome)
++                if dispatch:
++                    dispatch.observe(outcome)
++        if dispatch and outcome == "uncertain":
++            queued += 1
++            continue
+         attempted += 1
+         if not ok and is_account_limited(out):
+             whatsapp_recovery.record_restriction(account, recovery_env, jid=jid)
+@@ -1590,7 +1648,7 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+             # ad twice, so mark it sent and do not retry. Receipted before the
+             # recovery wait below, so a kill during that wait cannot re-send it.
+             sent_map[jid] = today
+-            save_state(state_file, st)
++            save_progress()
+             queued += 1
+             sys.stderr.write(
+                 "QUEUED (link mid-reconnect; gateway replays it, not re-sent) %s:\n%s\n"
+@@ -1610,7 +1668,7 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+                 continue
+         if ok:
+             sent_map[jid] = today
+-            save_state(state_file, st)  # commit per group: crash/retry never double-posts
++            save_progress()  # commit per group: crash/retry never double-posts
+             sent += 1
+         elif is_permission_error(out):
+             # Bot can't post here (e.g. admins-only group). Expected and
+@@ -1629,7 +1687,7 @@ def broadcast(*, text, image, state_file, promo_name, send_delay=None, argv=None
+ 
+     if spread:
+         delivery.finish_pending(delivery_plan["occurrence"])
+-    save_state(state_file, st)  # persist any newly-cached invite resolutions
++    save_progress()  # persist any newly-cached invite resolutions
+ 
+     if deferred and spread:
+         sys.stderr.write("DEFERRED %d targets: delivery window or current eligibility/availability; "
+diff --git a/workspace/lib/random_delivery.py b/workspace/lib/random_delivery.py
+new file mode 100644
+index 0000000..721e116
+--- /dev/null
++++ b/workspace/lib/random_delivery.py
+@@ -0,0 +1,391 @@
++"""Workspace-wide, durable random ad dispatch. Display reads never create state.
++
++A task's identity intentionally excludes its account. Claims are recoverable;
++submissions are uncertain until confirmed and never recovered into pending work.
++"""
++from contextlib import contextmanager
++import datetime as dt
++import fcntl
++import hashlib
++import json
++import os
++from pathlib import Path
++import random
++import sqlite3
++import time
++import uuid
++from zoneinfo import ZoneInfo
++
++ZONE = "Africa/Harare"
++CHANNELS = ("whatsapp", "facebook", "telegram")
++GAP = 1800
++TERMINAL = ("confirmed", "pendingApproval", "queued", "uncertain", "failed", "skipped")
++SCHEMA = """
++CREATE TABLE IF NOT EXISTS tasks (
++ id TEXT PRIMARY KEY, day TEXT NOT NULL, campaign TEXT NOT NULL, entry_id TEXT NOT NULL,
++ platform TEXT NOT NULL, destination TEXT NOT NULL, account TEXT NOT NULL, body TEXT NOT NULL,
++ status TEXT NOT NULL, claimed REAL, owner TEXT, attempted REAL, finished REAL, epoch TEXT);
++CREATE INDEX IF NOT EXISTS tasks_day ON tasks(day,status);
++CREATE TABLE IF NOT EXISTS opportunities (id TEXT PRIMARY KEY, day TEXT, due REAL, used INTEGER DEFAULT 0);
++CREATE TABLE IF NOT EXISTS destinations (id TEXT PRIMARY KEY, next_at REAL);
++CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, task TEXT, next_at REAL DEFAULT 0);
++CREATE TABLE IF NOT EXISTS metadata (id TEXT PRIMARY KEY, body TEXT);
++"""
++
++
++def root(env=None):
++    env = os.environ if env is None else env
++    # The writer uses a separate Firestore cache directory; ownership must not.
++    scope = hashlib.sha256((env.get("GENAIE_WORKSPACE_ID") or "local").encode()).hexdigest()[:24]
++    return Path(env.get("OPENCLAW_STATE_DIR") or str(Path.home() / ".openclaw")) / "runtime" / "random-delivery" / scope
++
++
++def enabled(membership):
++    return (membership.get("defaults") or {}).get("random_delivery_enabled") is True
++
++
++def revision(settings):
++    return settings.get("random_delivery_revision") or "initial"
++
++
++def window(now):
++    local = dt.datetime.fromtimestamp(now, ZoneInfo(ZONE))
++    day = local.date()
++    return str(day), dt.datetime.combine(day, dt.time(5), ZoneInfo(ZONE)).timestamp(), dt.datetime.combine(day, dt.time(22), ZoneInfo(ZONE)).timestamp()
++
++
++def stamp(at):
++    return dt.datetime.fromtimestamp(at, dt.timezone.utc).isoformat().replace("+00:00", "Z") if at is not None else None
++
++
++@contextmanager
++def ownership_lock(env=None):
++    directory = root(env)
++    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
++    with (directory / "ownership.lock").open("a") as handle:
++        fcntl.flock(handle, fcntl.LOCK_EX)
++        yield
++
++
++def publish(settings, env=None, *, blocked=False):
++    directory = root(env)
++    directory.mkdir(parents=True, exist_ok=True)
++    value = {"enabled": None if blocked else settings.get("random_delivery_enabled") is True, "epoch": revision(settings)}
++    temporary = directory / (uuid.uuid4().hex + ".tmp")
++    with os.fdopen(os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as handle:
++        handle.write(json.dumps(value))
++        handle.flush()
++        os.fsync(handle.fileno())
++    os.replace(temporary, directory / "ownership.json")
++    return value
++
++
++def ownership(env=None):
++    try:
++        return json.loads((root(env) / "ownership.json").read_text())
++    except FileNotFoundError:
++        return {"enabled": False, "epoch": "initial"}
++    except (OSError, ValueError):
++        return {"enabled": None, "epoch": None}  # fail closed
++
++
++def fixed_allowed(env=None):
++    if not (root(env) / "ownership.json").exists():
++        return True
++    with ownership_lock(env):
++        return ownership(env).get("enabled") is False
++
++
++def fixed_reserve(task_id, reserve, env=None, expected_epoch=None):
++    if not (root(env) / "ownership.json").exists():
++        return reserve()
++    with ownership_lock(env):
++        mode = ownership(env)
++        if mode.get("enabled") is not False or expected_epoch is not None and mode.get("epoch") != expected_epoch:
++            return None
++        path = root(env) / "queue.sqlite"
++        if path.exists():
++            with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
++                row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
++                if row and row[0] in ("uncertain", "queued", "confirmed", "pendingApproval"):
++                    return None
++        return reserve()
++
++
++def identity(day, campaign, entry, platform, destination):
++    # Side channels deliberately preserve their existing once-per-day policy.
++    return json.dumps([day, campaign, entry if platform == "whatsapp" else "daily", platform, destination], separators=(",", ":"))
++
++
++def tasks_for(source, day):
++    import console_campaigns
++    import console_schedule_entries
++    import promo_membership
++    from promo_broadcast import _parse_weekday
++    # Offline discovery is dispatch availability, not removal of the operator's
++    # daily intent. Keep those ads pending so they can become deferred at expiry.
++    membership = source.get("savedMembership", source["membership"])
++    switches = source.get("storeSwitches", source.get("switches", {}))
++    result = {}
++    for slug, doc in membership.get("promos", {}).items():
++        if not switches.get(slug) or doc.get("deleted") or doc.get("kind") != "console":
++            continue
++        entries = console_schedule_entries.entries({**doc, "enabled": True})
++        for entry_id in console_campaigns.occurrences_for_day({**doc, "enabled": True}, day):
++            entry = entries[entry_id]
++            import campaign_delivery
++            target_day = campaign_delivery.target_day(doc, entry_id, day)
++            for platform in CHANNELS:
++                if platform != "whatsapp":
++                    module = __import__(platform + "_lines")
++                    if not module.enabled(source.get("rosterEnv")):
++                        continue
++                daily, weekly = promo_membership.groups_for_promo(membership, slug, channel=platform)
++                permitted = None
++                if platform == "whatsapp" and promo_membership.caps_enabled(membership):
++                    import promo_caps
++                    permitted = set(promo_caps.filter_for_promo(membership, slug, list(daily) + list(weekly), day=day,
++                        record=False, disabled=[key for key, on in switches.items() if not on], entry=entry_id,
++                        occurrences=console_campaigns.occurrences_by_campaign(membership, day))[0])
++                for destination in dict.fromkeys(list(daily) + list(weekly)):
++                    if permitted is not None and destination not in permitted:
++                        continue
++                    if destination in weekly and target_day.weekday() not in {_parse_weekday(token) for token in weekly[destination]}:
++                        continue
++                    group = promo_membership.groups(membership)[destination]
++                    task = {"id": identity(str(day), slug, entry_id, platform, destination), "day": str(day),
++                            "campaign": slug, "entry": entry_id, "platform": platform, "destination": destination,
++                            "account": group.get("postingAccount") or group.get("account") or "default",
++                            "targetDay": str(target_day)}
++                    result.setdefault(task["id"], task)
++    return list(result.values())
++
++
++class Store:
++    def __init__(self, env=None, *, now=time.time, rng=None):
++        self.env = dict(os.environ if env is None else env)
++        self.path = root(self.env) / "queue.sqlite"
++        self.now = now
++        self.rng = rng or random.SystemRandom()
++
++    @contextmanager
++    def db(self):
++        self.path.parent.mkdir(parents=True, exist_ok=True)
++        db = sqlite3.connect(self.path, timeout=15)
++        os.chmod(self.path, 0o600)
++        db.row_factory = sqlite3.Row
++        try:
++            db.executescript(SCHEMA)
++            db.execute("BEGIN IMMEDIATE")
++            yield db
++            db.commit()
++        finally:
++            db.close()
++
++    def sync(self, tasks, epoch):
++        day, start, end = window(self.now())
++        with self.db() as db:
++            previous = db.execute("SELECT body FROM metadata WHERE id='worker'").fetchone()
++            if not previous or json.loads(previous[0])["epoch"] != epoch:
++                db.execute("DELETE FROM opportunities WHERE day=? AND used=0", (day,))
++            db.execute("INSERT OR REPLACE INTO metadata VALUES('worker',?)", (json.dumps({"epoch": epoch, "at": self.now()}),))
++            cutoff = str(dt.date.fromisoformat(day) - dt.timedelta(days=30))
++            db.execute("DELETE FROM tasks WHERE day<?", (cutoff,))
++            db.execute("DELETE FROM opportunities WHERE day<?", (cutoff,))
++            db.execute("DELETE FROM accounts WHERE task IS NOT NULL AND task NOT IN (SELECT id FROM tasks)")
++            db.execute("UPDATE tasks SET status='deferred' WHERE day<? AND status IN ('pending','claimed')", (day,))
++            db.execute("UPDATE tasks SET status='cancelled' WHERE day=? AND status='pending'", (day,))
++            for task in tasks:
++                if task["day"] != day:
++                    continue
++                db.execute("INSERT INTO tasks(id,day,campaign,entry_id,platform,destination,account,body,status,epoch) VALUES(?,?,?,?,?,?,?,?,'pending',?) ON CONFLICT(id) DO UPDATE SET account=CASE WHEN tasks.status IN ('pending','cancelled') THEN excluded.account ELSE tasks.account END,body=excluded.body,epoch=CASE WHEN tasks.status IN ('pending','cancelled') THEN excluded.epoch ELSE tasks.epoch END,status=CASE WHEN tasks.status='cancelled' THEN 'pending' ELSE tasks.status END",
++                           (task["id"], day, task["campaign"], task["entry"], task["platform"], task["destination"], task["account"], json.dumps(task), epoch))
++            if self.now() >= end:
++                db.execute("UPDATE tasks SET status='deferred' WHERE day=? AND status IN ('pending','claimed')", (day,))
++                db.execute("UPDATE accounts SET task=NULL WHERE task IN (SELECT id FROM tasks WHERE status IN ('cancelled','deferred'))")
++                return
++            db.execute("UPDATE accounts SET task=NULL WHERE task IN (SELECT id FROM tasks WHERE status IN ('cancelled','deferred'))")
++            pending = db.execute("SELECT count(*) FROM tasks WHERE day=? AND status='pending'", (day,)).fetchone()[0]
++            available = db.execute("SELECT count(*) FROM opportunities WHERE day=? AND used=0", (day,)).fetchone()[0]
++            count = max(0, pending - available)
++            begin = max(start, self.now())
++            # Stratified random opportunities distribute volume over the remaining
++            # window without introducing a fixed cadence or end-of-day speedup.
++            for index in range(count):
++                due = begin + (end - begin) * (index + self.rng.random()) / count
++                db.execute("INSERT INTO opportunities(id,day,due) VALUES(?,?,?)", (uuid.uuid4().hex, day, due))
++
++    def recover(self):
++        import delivery_receipts
++        with self.db() as db:
++            for row in db.execute("SELECT id,owner,status,attempted,day,platform,destination FROM tasks WHERE status IN ('claimed','uncertain') AND owner IS NOT NULL").fetchall():
++                if not delivery_receipts.owner_alive(json.loads(row["owner"])):
++                    if row["status"] == "claimed":
++                        db.execute("UPDATE tasks SET status='pending',owner=NULL WHERE id=?", (row["id"],))
++                    if row["status"] == "uncertain":
++                        # The provider/browser may outlive its sender process.
++                        db.execute("UPDATE accounts SET task=NULL,next_at=max(next_at,?) WHERE task=?", ((row["attempted"] or self.now()) + 360, row["id"]))
++                        end = dt.datetime.combine(dt.date.fromisoformat(row["day"]), dt.time(22), ZoneInfo(ZONE)).timestamp()
++                        db.execute("UPDATE destinations SET next_at=max(next_at,?) WHERE id=?",
++                            (max(end, (row["attempted"] or self.now()) + GAP + 360), row["platform"] + ":" + row["destination"]))
++                    else:
++                        db.execute("DELETE FROM accounts WHERE task=?", (row["id"],))
++
++    def claim(self, epoch, account_for):
++        day, start, end = window(self.now())
++        if not start <= self.now() < end:
++            return None
++        import delivery_receipts
++        with self.db() as db:
++            slot = db.execute("SELECT id FROM opportunities WHERE day=? AND used=0 AND due<=? ORDER BY due LIMIT 1", (day, self.now())).fetchone()
++            if not slot:
++                return None
++            previous = db.execute("SELECT body FROM metadata WHERE id='previous'").fetchone()
++            previous = json.loads(previous[0]) if previous else {}
++            choices = []
++            for row in db.execute("SELECT * FROM tasks WHERE day=? AND status='pending' AND epoch=?", (day, epoch)).fetchall():
++                task = json.loads(row["body"])
++                account = account_for(task)
++                if account is None:
++                    continue
++                account_key = task["platform"] + ":" + account
++                active = db.execute("SELECT task,next_at FROM accounts WHERE id=?", (account_key,)).fetchone()
++                destination = db.execute("SELECT next_at FROM destinations WHERE id=?", (task["platform"] + ":" + task["destination"],)).fetchone()
++                if active and (active["task"] or active["next_at"] > self.now()) or destination and destination[0] > self.now():
++                    continue
++                task["account"] = account
++                score = sum(previous.get(key) == task[key] for key in ("campaign", "platform")) + (previous.get("accountKey") == account_key)
++                choices.append((score, self.rng.random(), task, account_key))
++            if not choices:
++                return None
++            _, _, task, account_key = min(choices, key=lambda item: item[:2])
++            owner = {"pid": os.getpid(), "start": delivery_receipts.process_start(os.getpid())}
++            db.execute("UPDATE tasks SET status='claimed',claimed=?,owner=?,account=? WHERE id=?", (self.now(), json.dumps(owner), task["account"], task["id"]))
++            db.execute("INSERT INTO accounts(id,task) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET task=excluded.task", (account_key, task["id"]))
++            # Claim the opportunity too: concurrent account preparations must
++            # not all consume the same scheduled dispatch opportunity.
++            db.execute("UPDATE opportunities SET used=1 WHERE id=?", (slot["id"],))
++            db.execute("INSERT OR REPLACE INTO metadata VALUES('previous',?)", (json.dumps({**task, "accountKey": account_key}),))
++            task.update(epoch=epoch, opportunity=slot["id"], deadline=end)
++            return task
++
++    def authorize(self, task, account):
++        with ownership_lock(self.env):
++            state = ownership(self.env)
++            if state != {"enabled": True, "epoch": task["epoch"]} or self.now() >= task["deadline"] or account != task["account"]:
++                return False
++            with self.db() as db:
++                row = db.execute("SELECT status,epoch FROM tasks WHERE id=?", (task["id"],)).fetchone()
++                key = task["platform"] + ":" + task["destination"]
++                destination = db.execute("SELECT next_at FROM destinations WHERE id=?", (key,)).fetchone()
++                if not row or row[0] != "claimed" or row["epoch"] != task["epoch"] or destination and destination[0] > self.now():
++                    return False
++                # After this commit the attempt is in flight, even if the process
++                # dies before receiving its provider acknowledgement.
++                db.execute("UPDATE tasks SET status='uncertain',attempted=? WHERE id=?", (self.now(), task["id"]))
++                db.execute("INSERT OR REPLACE INTO destinations VALUES(?,?)", (key, self.now() + GAP))
++                db.execute("UPDATE opportunities SET used=1 WHERE id=?", (task["opportunity"],))
++                db.execute("INSERT OR REPLACE INTO metadata VALUES('previous',?)", (json.dumps({**task, "accountKey": task["platform"] + ":" + account}),))
++            return True
++
++    def seed_cooldowns(self, reservations):
++        with self.db() as db:
++            db.executemany("INSERT INTO destinations VALUES(?,?) ON CONFLICT(id) DO UPDATE SET next_at=max(next_at,excluded.next_at)", reservations)
++
++    def reconcile(self, task, outcome):
++        """Import existing receipts without releasing another worker's live claim."""
++        if outcome not in TERMINAL:
++            outcome = "uncertain"
++        with self.db() as db:
++            db.execute("UPDATE tasks SET status=?,finished=? WHERE id=? AND status IN ('pending','cancelled')",
++                       (outcome, self.now(), task["id"]))
++
++    def finish(self, task, outcome, cooldown=0):
++        if outcome not in (*TERMINAL, "pending", "cancelled", "deferred"):
++            outcome = "uncertain"
++        with self.db() as db:
++            row = db.execute("SELECT status,epoch FROM tasks WHERE id=?", (task["id"],)).fetchone()
++            if not row or row["epoch"] != task.get("epoch", row["epoch"]):
++                return
++            # No callback after a reserved transport boundary is never proof of failure.
++            if row[0] == "uncertain" and outcome == "pending":
++                outcome = "uncertain"
++            db.execute("UPDATE tasks SET status=?,finished=?,owner=NULL WHERE id=?", (outcome, self.now(), task["id"]))
++            if row[0] == "uncertain":
++                # The acknowledgement follows the actual post. Starting the
++                # cooldown here also covers slow uploads and provider responses.
++                until = self.now() + GAP
++                if outcome in ("uncertain", "queued"):
++                    until = max(until + 360, task["deadline"])
++                db.execute("UPDATE destinations SET next_at=max(next_at,?) WHERE id=?",
++                    (until, task["platform"] + ":" + task["destination"]))
++            if outcome in ("uncertain", "queued"):
++                cooldown = max(cooldown, 360)
++            db.execute("UPDATE accounts SET task=NULL,next_at=max(next_at,?) WHERE task=?", (self.now() + cooldown, task["id"]))
++
++    def cancel_pending(self):
++        with self.db() as db:
++            db.execute("UPDATE tasks SET status='cancelled' WHERE status IN ('pending','claimed')")
++            db.execute("DELETE FROM accounts WHERE task IN (SELECT id FROM tasks WHERE status='cancelled')")
++
++    def report(self, settings, campaign=None):
++        result = {"enabled": settings.get("random_delivery_enabled") is True, "revision": revision(settings),
++                  "effectiveMode": "fixed", "status": "pending", "timezone": ZONE,
++                  "windowStart": "05:00", "windowEnd": "22:00", "destinationGapMinutes": 30,
++                  "nextDispatchAt": None, "counts": {}, "byCampaign": {}, "byPlatform": {}, "byAccount": {}}
++        if not self.path.exists():
++            if not result["enabled"]:
++                result["status"] = "ready"
++            return result
++        # uri mode=ro prevents display requests from creating files or migrating schemas.
++        try:
++            with sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True) as db:
++                worker = db.execute("SELECT body FROM metadata WHERE id='worker'").fetchone()
++                active = ownership(self.env)
++                fresh = worker and self.now() - json.loads(worker[0])["at"] < 90
++                result["effectiveMode"] = "random" if active.get("enabled") else "fixed"
++                result["status"] = "ready" if active.get("epoch") == result["revision"] and active.get("enabled") == result["enabled"] and (fresh or not result["enabled"]) else "pending"
++                day = window(self.now())[0]
++                for slug, platform, account, status, count in db.execute("SELECT campaign,platform,account,status,count(*) FROM tasks WHERE day=? GROUP BY campaign,platform,account,status", (day,)):
++                    if campaign and slug != campaign:
++                        continue
++                    result["counts"][status] = result["counts"].get(status, 0) + count
++                    for dimension, key in (("byCampaign", slug), ("byPlatform", platform), ("byAccount", platform + ":" + account)):
++                        bucket = result[dimension].setdefault(key, {})
++                        bucket[status] = bucket.get(status, 0) + count
++                due = db.execute("SELECT min(due) FROM opportunities WHERE day=? AND used=0", (day,)).fetchone()[0]
++                if result["enabled"] and due is not None and self.now() < window(self.now())[2] and result["counts"].get("pending"):
++                    result["nextDispatchAt"] = stamp(max(self.now(), due))
++        except (OSError, sqlite3.Error):
++            result["status"] = "pending"
++        return result
++
++
++def write_setting(value, expected, actor, env, *, dry_run=False, store=None):
++    import operator_writer
++    from console_campaigns import Store as ConfigStore
++    if type(value) is not bool or not isinstance(expected, str):
++        raise operator_writer.WriteRefused("Choose a boolean random delivery setting and its revision.")
++    if value and env.get("GENAIE_GROUP_ACTIONS") == "0":
++        raise operator_writer.WriteRefused("Random delivery requires the live WhatsApp action worker.", status=409)
++    store = store or ConfigStore(env)
++    with ownership_lock(env):
++        store.begin()
++        try:
++            before = store.get("settings", "defaults")
++            if before is None or revision(before) != expected:
++                raise operator_writer.WriteRefused("Delivery settings changed. Refresh before saving.", status=409)
++            after = {**before, "random_delivery_enabled": value}
++            if before.get("random_delivery_enabled", False) != value:
++                after["random_delivery_revision"] = uuid.uuid4().hex
++            audit_id, audit = operator_writer.audit_document(actor, "settings", "defaults", before, after)
++            if not dry_run:
++                # A timed-out commit may have succeeded remotely. Fence both
++                # modes until the worker can verify the authoritative setting.
++                publish(before, env, blocked=True)
++                store.commit([("settings", "defaults", after, True), ("audit", audit_id, audit, False)])
++                publish(after, env)
++            return {"collection": "settings", "id": "defaults", "change": "updated", "before": before,
++                    "after": after, "fields": ["random_delivery_enabled"], "audit": None if dry_run else audit_id, "warnings": []}
++        finally:
++            store.rollback()
+diff --git a/workspace/lib/random_delivery_runtime.py b/workspace/lib/random_delivery_runtime.py
+new file mode 100644
+index 0000000..a7d1153
+--- /dev/null
++++ b/workspace/lib/random_delivery_runtime.py
+@@ -0,0 +1,253 @@
++"""Run the workspace queue using the existing channel engines, one ad at a time."""
++import datetime as dt
++import io
++import os
++import threading
++import time
++from pathlib import Path
++
++import random_delivery as randoms
++
++
++class Dispatch:
++    def __init__(self, store, task):
++        self.store, self.task = store, task
++        self.outcome = "pending"
++
++    def authorize(self, account):
++        import promo_config
++        source = promo_config.resolve(self.task["campaign"] + "-promo", env=self.store.env,
++            group_ids=[self.task["destination"]], allow_snapshot=False)
++        if source.get("enabled") is not True or not randoms.enabled(source["membership"]):
++            return False
++        campaign = source["membership"]["promos"].get(self.task["campaign"], {})
++        if suppressed(self.task, campaign, self.store.env):
++            return False
++        if self.task["id"] not in {item["id"] for item in randoms.tasks_for(source, dt.date.fromisoformat(self.task["day"]))}:
++            return False
++        if account_for(self.task, source["membership"], self.store.env) != account:
++            return False
++        return self.store.authorize(self.task, account)
++
++    def observe(self, outcome):
++        self.outcome = {"posted": "confirmed", "pending": "pendingApproval"}.get(outcome, outcome)
++
++
++def account_for(task, membership, env, connectivity=None):
++    group = (membership.get("groups") or {}).get(task["destination"], {})
++    if not group or group.get("canPost") is False:
++        return None
++    if task["platform"] == "whatsapp":
++        import whatsapp_recovery
++        import promo_broadcast
++        candidates = group.get("postingAccounts") or [group.get("postingAccount") or group.get("account") or "default"]
++        # Pacing continues to cover the actual routed account, including failover.
++        candidates = [account for account in candidates if whatsapp_recovery.state(account, env) == "healthy"]
++        status = connectivity if connectivity is not None else (promo_broadcast.account_connectivity(set(candidates)) if candidates else {})
++        preferred = group.get("postingAccount") or group.get("account")
++        return next((account for account in [preferred, *candidates] if account in candidates and status.get(account) is True), None)
++    module = __import__(task["platform"] + "_lines")
++    account = group.get("account")
++    if account:
++        channel = __import__(task["platform"] + "_delivery")
++        today = dt.date.fromisoformat(task["targetDay"])
++        if channel.LineLedger(account, env).read(today)["posts"] >= channel.daily_limit(env):
++            return None
++        if task["platform"] == "facebook":
++            import facebook_target_holds
++            if facebook_target_holds.held(account, task["destination"], env):
++                return None
++    return account if account and module.enabled(env) and module.signed_in(account, env) else None
++
++
++def suppressed(task, campaign, env):
++    import console_campaigns
++    import json_store
++    state = console_campaigns.state_directory(task["campaign"], campaign)
++    if task["platform"] != "whatsapp":
++        content = json_store.load_json(str(state / (task["platform"] + "-state.json")), {})
++        if (content.get("sent") or {}).get(task["destination"]) == task["targetDay"]:
++            return (content.get("deliveries") or {}).get(task["destination"], {}).get("outcome", "uncertain")
++        return None
++    suffix = ".entry-" + task["entry"] if task["entry"] != "primary" else ""
++    content = json_store.load_json(str(state / ("state.json" + suffix)), {})
++    receipt_day = task["day"] if "scheduleEntries" in campaign else task["targetDay"]
++    was_sent = (content.get("sent") or {}).get(task["destination"]) == receipt_day
++    import campaign_delivery
++    import sqlite3
++    history = campaign_delivery.Store(env)
++    if history.path.exists():
++        with sqlite3.connect(history.path.as_uri() + "?mode=ro", uri=True) as db:
++            row = db.execute("SELECT outcome FROM attempts WHERE occurrence=? AND jid=? ORDER BY id DESC LIMIT 1",
++                (campaign_delivery.occurrence_id(task["campaign"], task["entry"], task["day"]), task["destination"])).fetchone()
++            if row and row[0] in ("confirmed", "queued", "uncertain"):
++                return row[0]
++    return "uncertain" if was_sent else None
++
++
++def seed_existing_cooldowns(store, source):
++    """Switching modes also respects ads already sent under fixed scheduling."""
++    import campaign_delivery
++    import console_campaigns
++    import json
++    import sqlite3
++    _, start, end = randoms.window(store.now())
++    midnight = start - 5 * 3600
++    reservations = []
++    history = campaign_delivery.Store(store.env)
++    if history.path.exists():
++        with sqlite3.connect(history.path.as_uri() + "?mode=ro", uri=True) as db:
++            for destination, actual, finished, outcome in db.execute(
++                    "SELECT jid,actual,finished,outcome FROM attempts WHERE actual>=? AND outcome IN ('confirmed','queued','uncertain')", (midnight,)):
++                until = (finished or actual) + randoms.GAP
++                reservations.append(("whatsapp:" + destination, until if outcome == "confirmed" else max(end, until + 360)))
++    for slug, campaign in source["membership"].get("promos", {}).items():
++        for platform in ("facebook", "telegram"):
++            path = console_campaigns.state_directory(slug, campaign) / (platform + "-log.jsonl")
++            try:
++                with path.open() as handle:
++                    for line in handle:
++                        try:
++                            row = json.loads(line)
++                            at = dt.datetime.fromisoformat(row["at"].replace("Z", "+00:00")).timestamp()
++                            if at >= midnight and row.get("outcome") in ("posted", "pending", "uncertain"):
++                                until = at + randoms.GAP
++                                reservations.append((platform + ":" + row["group"], max(end, until + 360) if row["outcome"] == "uncertain" else until))
++                        except (KeyError, TypeError, ValueError):
++                            continue
++            except FileNotFoundError:
++                pass
++    store.seed_cooldowns(reservations)
++
++
++def submit_one(store, task, env, resolve=None):
++    import ad_assets
++    import console_campaigns
++    import promo_config
++    import promo_broadcast
++    dispatch = Dispatch(store, task)
++    try:
++        # Live authorization, never the display snapshot used to discover work.
++        source = (resolve or promo_config.resolve)(task["campaign"] + "-promo", env=env, group_ids=[task["destination"]], allow_snapshot=False)
++        if source.get("mode") != "firestore" or source.get("enabled") is not True or not randoms.enabled(source["membership"]):
++            store.finish(task, "cancelled")
++            return
++        day = dt.date.fromisoformat(task["day"])
++        eligible = {item["id"] for item in randoms.tasks_for(source, day)}
++        if task["id"] not in eligible or account_for(task, source["membership"], env) != task["account"]:
++            store.finish(task, "pending", cooldown=30)
++            return
++        campaign = source["membership"]["promos"][task["campaign"]]
++        previous = suppressed(task, campaign, env)
++        if previous:
++            store.finish(task, previous)
++            return
++        paths = [ad_assets.ensure(console_campaigns.image_entry(task["campaign"], image, index)) for index, image in enumerate(campaign["images"])]
++        state = console_campaigns.state_directory(task["campaign"], campaign)
++        state.mkdir(parents=True, exist_ok=True)
++        if task["platform"] == "whatsapp":
++            promo_broadcast.broadcast(text=campaign["captions"], image=paths, text_only=not paths,
++                state_file=str(state / "state.json"), promo_name=task["campaign"] + "-promo",
++                tracking=campaign.get("tracking") or None, track_clicks=campaign.get("trackClicks", True),
++                run_day=dt.date.fromisoformat(task["targetDay"]), cap_day=day,
++                resolve_config=lambda *args, **kwargs: source, start_jitter=0,
++                only_target=task["destination"], dispatch=dispatch, schedule_entry=task["entry"], schedule_day=day)
++        else:
++            module = __import__(task["platform"] + "_delivery")
++            module.run(slug=task["campaign"], campaign=campaign, membership=source["membership"],
++                day=dt.date.fromisoformat(task["targetDay"]), image_paths=paths, state_dir=state,
++                env=env, only_target=task["destination"], dispatch=dispatch, out=io.StringIO())
++    except Exception:
++        # A crash after authorize leaves its barrier uncertain. It must not turn
++        # back into pending simply because the channel did not return a result.
++        store.finish(task, dispatch.outcome, cooldown=60)
++        raise
++    store.finish(task, dispatch.outcome, cooldown=30 if dispatch.outcome == "pending" else 0)
++
++
++def synchronize_ownership(settings, env, initialized, read_live):
++    # Snapshot comparison and publication share the writer's lock. Otherwise a
++    # worker could read the old mode, lose a race to a save, then restore it.
++    with randoms.ownership_lock(env):
++        current = randoms.ownership(env)
++        needs_check = not initialized or current.get("epoch") != randoms.revision(settings) or current.get("enabled") != settings.get("random_delivery_enabled", False)
++        live = read_live() if needs_check else settings
++        if live is None:
++            raise RuntimeError("Delivery settings are missing")
++        randoms.publish(live, env)
++        return live
++
++
++def run(stop, source_loader, env=None, *, log=print):
++    # The service has a write key for console mutations; sender threads must not.
++    env = dict(os.environ if env is None else env)
++    env.pop("GCP_SERVICE_ACCOUNT_WRITE_B64", None)
++    store = randoms.Store(env)
++    jobs = {}
++    last_refresh = 0
++    source = None
++    initialized = False
++    routing = {}
++    seeded = None
++    with randoms.ownership_lock(env):
++        # Until the initial authoritative snapshot arrives, existing mode state
++        # survives; no missing-state reset may revive fixed jobs after a restart.
++        pass
++    while not stop.is_set():
++        try:
++            jobs = {key: job for key, job in jobs.items() if job.is_alive()}
++            if time.monotonic() - last_refresh >= 5 or source is None:
++                source = source_loader()
++                if source.get("degraded"):
++                    raise RuntimeError("Live configuration is unavailable")
++                settings = source["membership"].get("defaults") or {}
++                # Stream snapshots discover work. Read this single document live
++                # before publishing ownership so an older snapshot cannot undo
++                # an immediate console mode change.
++                from console_campaigns import Store as ConfigStore
++                live = synchronize_ownership(settings, env, initialized,
++                    lambda: ConfigStore(env).get("settings", "defaults"))
++                initialized = True
++                last_refresh = time.monotonic()
++                if randoms.revision(settings) != randoms.revision(live):
++                    source = None
++                    stop.wait(1)
++                    continue
++                store.recover()
++                if randoms.enabled(source["membership"]):
++                    seed_key = (randoms.window(time.time())[0], randoms.revision(settings))
++                    if seeded != seed_key:
++                        seed_existing_cooldowns(store, source)
++                        seeded = seed_key
++                    tasks = randoms.tasks_for(source, dt.date.fromisoformat(randoms.window(time.time())[0]))
++                    import promo_broadcast
++                    wa_accounts = {account for group in source["membership"].get("groups", {}).values()
++                                   for account in (group.get("postingAccounts") or [group.get("account") or "default"])}
++                    connectivity = promo_broadcast.account_connectivity(wa_accounts)
++                    routing = {task["id"]: account_for(task, source["membership"], env, connectivity) for task in tasks}
++                    store.sync(tasks, randoms.revision(settings))
++                    for task in tasks:
++                        previous = suppressed(task, source["membership"]["promos"][task["campaign"]], env)
++                        if previous:
++                            store.reconcile(task, previous)
++                else:
++                    store.cancel_pending()
++            if source and randoms.enabled(source["membership"]) and len(jobs) < 8:
++                task = store.claim(randoms.revision(source["membership"].get("defaults") or {}),
++                    lambda task: routing.get(task["id"]))
++                if task:
++                    def execute(item=task):
++                        try:
++                            submit_one(store, item, env)
++                        except Exception as exc:
++                            log("Random delivery task failed (%s)" % type(exc).__name__)
++                    job = threading.Thread(target=execute, daemon=True, name="random-" + task["platform"])
++                    jobs[task["id"]] = job
++                    job.start()
++            stop.wait(1)
++        except Exception as exc:
++            source = None
++            log("Random delivery waiting for live configuration (%s)" % type(exc).__name__)
++            stop.wait(30)
++    for job in jobs.values():
++        job.join(timeout=5)
+diff --git a/workspace/lib/random_whatsapp.py b/workspace/lib/random_whatsapp.py
+new file mode 100644
+index 0000000..6814c3f
+--- /dev/null
++++ b/workspace/lib/random_whatsapp.py
+@@ -0,0 +1,44 @@
++"""Deadline-bound single submission on the existing live socket action worker.
++
++This never enters the gateway's deferred outbound queue. A missing receipt is
++uncertain and the durable coordinator will never enqueue that task again.
++"""
++import json
++import os
++from pathlib import Path
++import time
++import uuid
++
++
++def send(task, target, text, image_path, account, env=None):
++    env = os.environ if env is None else env
++    root = Path(env.get("OPENCLAW_STATE_DIR") or Path.home() / ".openclaw")
++    identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, task["id"]))
++    directory = root / "runtime" / "whatsapp-group-actions" / account
++    for name in ("requests", "results"):
++        (directory / name).mkdir(parents=True, exist_ok=True, mode=0o700)
++    result = directory / "results" / (identifier + ".json")
++    request = directory / "requests" / (identifier + ".json")
++    payload = dict(id=identifier, operation="campaign-ad", jid=target, text=text,
++                   image=image_path, expiresAt=task["deadline"] * 1000)
++    # Even a stale receipt is evidence; never bypass it to submit another copy.
++    if not result.exists() and not request.exists():
++        temporary = request.with_suffix("." + uuid.uuid4().hex + ".tmp")
++        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
++        with os.fdopen(fd, "w") as handle:
++            json.dump(payload, handle)
++            handle.flush()
++            os.fsync(handle.fileno())
++        os.replace(temporary, request)
++    deadline = time.monotonic() + 180
++    while time.monotonic() < deadline:
++        try:
++            answer = json.loads(result.read_text())
++            if answer.get("id") == identifier:
++                return bool(answer.get("messageId")), json.dumps(answer)
++        except FileNotFoundError:
++            pass
++        except (OSError, ValueError):
++            return False, "WhatsApp socket receipt unreadable; outcome uncertain"
++        time.sleep(0.2)
++    return False, "WhatsApp socket receipt timed out; outcome uncertain"
+diff --git a/workspace/lib/telegram_delivery.py b/workspace/lib/telegram_delivery.py
+index 958d321..e208a44 100644
+--- a/workspace/lib/telegram_delivery.py
++++ b/workspace/lib/telegram_delivery.py
+@@ -152,7 +152,8 @@ class LineLedger(facebook_delivery.LineLedger):
+ 
+ 
+ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, env=None,
+-        driver=call_driver, now=time.time, sleep=time.sleep, out=None, rng=random):
++        driver=call_driver, now=time.time, sleep=time.sleep, out=None, rng=random,
++        only_target=None, dispatch=None):
+     """Post ``slug`` to its Telegram chats. Returns 0, or 1 when any chat failed
+     or a line had to stop; ``None`` when there is nothing to do."""
+     env = os.environ if env is None else env
+@@ -160,7 +161,14 @@ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, e
+     argv = argv or []
+     if not telegram_lines.enabled(env) or "--refs" in argv:
+         return None
++    import random_delivery
++    if dispatch is None and "--dry-run" not in argv and random_delivery.enabled(membership):
++        return 0
++    fixed_epoch = random_delivery.ownership(env).get("epoch")
+     targets = todays_targets(membership, slug, day)
++    if only_target is not None:
++        targets = {line: [key for key in keys if key == only_target] for line, keys in targets.items()}
++        targets = {line: keys for line, keys in targets.items() if keys}
+     if not targets:
+         return None
+     import promo_broadcast
+@@ -248,6 +256,9 @@ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, e
+                           % (slug, line, answer.get("error")))
+         for key in keys:
+             if sent.get(key) == str(day):
++                if dispatch:
++                    previous = (state.get("deliveries") or {}).get(key, {}).get("outcome", "uncertain")
++                    dispatch.observe(previous)
+                 continue
+             chat = inventory.get(key)
+             if chat is None:
+@@ -263,14 +274,26 @@ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, e
+                 if ledger.read(day)["posts"] >= daily_limit(env):
+                     out.write("[telegram] %s: %s reached its %d posts today; stopping.\n" % (slug, line, daily_limit(env)))
+                     return
+-                ledger.wait_gap(day, rng.uniform(*gap_bounds(env)))
++                gap = rng.uniform(*gap_bounds(env))
++                if dispatch and ledger.read(day)["lastPostAt"] + gap >= dispatch.task["deadline"]:
++                    return
++                ledger.wait_gap(day, gap)
+                 request = {"op": "post", "session": session, "peer": chat["peer"], "text": caption(key),
+                                  "images": images, "canSendMedia": chat.get("canSendMedia") is not False,
+                                  "canAddWebPagePreviews": chat.get("canAddWebPagePreviews") is not False,
+                                  "slowMode": chat.get("slowMode") is True}
+                 # Persist the duplicate barrier before crossing the transport
+                 # boundary. A killed process cannot safely repeat this send.
+-                if not channel_delivery_state.record(state_path, Path(state_dir) / LOG_FILE, key, day, "uncertain", reserve=True):
++                import random_delivery
++                if dispatch and not dispatch.authorize(line):
++                    return
++                if dispatch:
++                    request["expiresAt"] = dispatch.task["deadline"] * 1000
++                def reserve_attempt():
++                    return channel_delivery_state.record(state_path, Path(state_dir) / LOG_FILE, key, day, "uncertain", reserve=True)
++                reserved = reserve_attempt() if dispatch else random_delivery.fixed_reserve(
++                    random_delivery.identity(str(day), slug, "daily", "telegram", key), reserve_attempt, env, expected_epoch=fixed_epoch)
++                if not reserved:
+                     continue
+                 import delivery_receipts
+                 delivery_receipts.target("telegram", key, "uncertain", env=env)
+@@ -281,6 +304,8 @@ def run(*, slug, campaign, membership, day, image_paths, state_dir, argv=None, e
+                 outcome = answer["result"]["status"] if answer.get("ok") else answer.get("kind", "chat")
+                 if outcome not in (*SENT, "session", "blocked", "usage", "chat", "media"):
+                     outcome = "uncertain"
++                if dispatch:
++                    dispatch.observe(outcome if outcome in SENT else "failed")
+                 if outcome in SENT:
+                     ledger.record(day)
+                     mark_sent(key, outcome, (answer.get("result") or {}).get("messageIds") or answer.get("messageIds"))
+diff --git a/workspace/lib/telegram_groups.mjs b/workspace/lib/telegram_groups.mjs
+index 52e44e9..2cd06fc 100644
+--- a/workspace/lib/telegram_groups.mjs
++++ b/workspace/lib/telegram_groups.mjs
+@@ -115,6 +115,10 @@ export function parseRequest(request) {
+                             canAddWebPagePreviews: request.canAddWebPagePreviews !== false,
+                             slowMode: request.slowMode === true });
+   }
++  if (request.expiresAt !== undefined) {
++    if (!Number.isFinite(request.expiresAt) || request.expiresAt <= 0) throw usage("expiresAt must be a timestamp in milliseconds.");
++    parsed.expiresAt = request.expiresAt;
++  }
+   return parsed;
+ }
+ 
+@@ -401,6 +405,9 @@ export async function post(client, lib, request, { sleep = (ms) => new Promise((
+   const attempt = async (send) => {
+     for (let tries = 0; ; tries++) {
+       try {
++        if (request.expiresAt !== undefined && Date.now() >= request.expiresAt) {
++          throw new DriverError("chat", "Delivery window ended before sending.");
++        }
+         const result = await send();
+         const messages = Array.isArray(result) ? result : [result];
+         if (!messages.length || messages.some(message => !message || message._ === "messageEmpty" || !Number.isSafeInteger(message.id) || message.id <= 0)) {
+@@ -412,6 +419,9 @@ export async function post(client, lib, request, { sleep = (ms) => new Promise((
+         const failure = error instanceof DriverError ? error : classify(error, { sending: true });
+         const waits = failure.kind === "blocked" || failure.slowMode;
+         if (waits && failure.seconds && failure.seconds <= FLOOD_RETRY_SECONDS && tries === 0) {
++          if (request.expiresAt !== undefined && Date.now() + (failure.seconds + 1) * 1000 >= request.expiresAt) {
++            throw new DriverError("chat", "Delivery window ends before Telegram's retry is allowed.");
++          }
+           await sleep((failure.seconds + 1) * 1000);
+           continue;
+         }
+diff --git a/workspace/lib/telegram_groups.test.mjs b/workspace/lib/telegram_groups.test.mjs
+index 796318a..23461e7 100644
+--- a/workspace/lib/telegram_groups.test.mjs
++++ b/workspace/lib/telegram_groups.test.mjs
+@@ -387,3 +387,21 @@ test("a QR identity probe preserves password challenges and does not hide other
+   await assert.rejects(run({ op: "qr_poll", session: "p" }, { lib: failed, env: ENV }), /network down/);
+   assert.ok(!failed.calls.some(([name]) => name === "call"));
+ });
++
++test('random delivery preserves its deadline and never starts an expired send', async () => {
++  const expiresAt = Date.now() - 1;
++  const parsed = request({ expiresAt });
++  assert.equal(parsed.expiresAt, expiresAt);
++  const lib = fakeLib();
++  await assert.rejects(post(new lib.TelegramClient({}), lib, parsed), /window ended/);
++  assert.equal(lib.calls.filter(([name]) => name === 'sendText').length, 0);
++});
++
++test('a Telegram retry cannot wait beyond the random delivery window', async () => {
++  const lib = fakeLib({ sendText: rpc('FLOOD_WAIT_%d', { seconds: 20 }) });
++  const slept = [];
++  await assert.rejects(post(new lib.TelegramClient({}), lib, request({ expiresAt: Date.now() + 1000 }),
++    { sleep: async ms => slept.push(ms) }), /window ends before/);
++  assert.equal(lib.calls.filter(([name]) => name === 'sendText').length, 1);
++  assert.deepEqual(slept, []);
++});
