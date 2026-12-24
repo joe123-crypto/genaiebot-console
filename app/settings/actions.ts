@@ -11,10 +11,11 @@ import {
 } from "@/src/config";
 import { isDisplayTimezone } from "@/src/lib/timezone";
 import { isTheme } from "@/src/lib/theme";
-import { getConfiguration, updateSettings } from "@/src/lib/bot-client";
+import { getConfiguration, updateSettings, writeConfig } from "@/src/lib/bot-client";
 import {
   capChange, capDraftProblems, storedSettings, type CapChange, type CapDraft,
 } from "@/src/domains/cap-settings";
+import { canRandomDelivery } from "@/src/lib/write-capabilities";
 import { READ_ONLY_OUTCOME, failedWrite, type WriteOutcome } from "@/src/lib/write-outcome";
 
 /**
@@ -113,6 +114,31 @@ export async function setThemeAction(theme: string): Promise<WriteOutcome> {
     path: "/",
   });
   // The theme is set on the root element, so the whole tree re-renders with it.
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+/** The bot transaction owns the revision check; a fresh browser read is not a CAS. */
+export async function saveRandomDeliveryAction(enabled: boolean, expectedRevision: string): Promise<WriteOutcome> {
+  const operator = await requireOperator();
+  if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
+  const denied = await writeDenial(operator, "settings");
+  if (denied) return denied;
+  if (typeof enabled !== "boolean" || typeof expectedRevision !== "string" ||
+      !/^(?:initial|[a-f0-9]{32})$/.test(expectedRevision)) {
+    return { ok: false, detail: "The delivery setting could not be read. Refresh before saving." };
+  }
+  try {
+    const configuration = await getConfiguration({ fresh: true });
+    const gate = canRandomDelivery(WRITES_ENABLED, configuration.writes);
+    if (!gate.allowed) return { ok: false, detail: gate.reason };
+    if (!configuration.randomDelivery || configuration.randomDelivery.revision !== expectedRevision) {
+      return { ok: false, detail: "Delivery settings changed. Refresh before saving." };
+    }
+    await writeConfig("settings", "defaults", { fields: { random_delivery_enabled: enabled }, expectedRevision }, { by: auditActor(operator) });
+  } catch (error) {
+    return failedWrite(error);
+  }
   revalidatePath("/", "layout");
   return { ok: true };
 }

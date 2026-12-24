@@ -1,3 +1,72 @@
+# Random delivery across platforms
+
+`genaebot-random-delivery.patch` targets companion bot commit
+`cbe79f2` (the shared display index, spread delivery, and WhatsApp/Facebook/Telegram
+senders). Apply it to that revision or a descendant after resolving overlapping
+changes. Its tests exercise actual channel adapters with mocked transports.
+
+```sh
+git apply --check /path/to/genaiebot_console/integrations/genaebot-random-delivery.patch
+git apply /path/to/genaiebot_console/integrations/genaebot-random-delivery.patch
+python3 -m pip install -r deploy/railway/requirements-console.txt
+python3 deploy/test_random_delivery.py
+python3 deploy/test_campaign_delivery.py
+node --test deploy/railway/random-delivery.test.mjs workspace/lib/facebook_groups.test.mjs workspace/lib/telegram_groups.test.mjs
+./deploy/ci-check.sh
+```
+
+Deploy the bot first, then this console. Leave the feature disabled until a test
+workspace verifies the full recurrence cycle, an immediate enable/disable,
+restart recovery, account loss, a campaign pause, and the 22:00 boundary. Existing
+volume and caps remain authoritative; an unscheduled campaign gains no work.
+
+The feature is off when `settings/defaults.random_delivery_enabled` is absent or
+false. Enable it under **Settings → Delivery → Random delivery**. The window is
+05:00–22:00 Africa/Harare, independent of an operator's display timezone. A
+30-minute minimum cooldown covers the same platform/destination across campaigns
+and accounts. Existing account assignments, channel quotas, pacing, pauses, skips,
+rotation and supported failover remain in force. WhatsApp entries retain separate
+send identities; Facebook and Telegram retain their once-per-campaign/destination
+per-day rule. No media, captions, links, or variant-selection rules change.
+
+The writer accepts `expectedRevision` alongside the ordinary `fields` and `actor`
+for this setting. Its first revision is `initial`; subsequent changes return a
+32-character opaque revision in `randomDelivery.revision`. A stale revision is
+409. The bot advertises `writes.randomDelivery: {version: 1, edit: true, channels:
+["whatsapp", "facebook", "telegram"]}` and the editable setting field. Both are
+required in addition to existing write permissions. `GENAIE_GROUP_ACTIONS=0`
+refuses activation because deadline-bound WhatsApp sends need the live worker.
+
+Configuration, campaign, and schedule responses expose desired/effective mode,
+transition status, the window, next dispatch estimate, and outcome counts by
+campaign, platform and account. The timeline labels existing times as saved
+recurrence times and disables dragging; add, pause, skip, and delete remain
+available. Per-campaign spread settings are retained for fixed scheduling.
+
+The supervised sender child uses only the runtime read credential and the
+existing shared index; it never starts another stream or receives the console's
+write key. Every submission performs live scoped validation. Queue SQLite state
+is private and workspace-scoped under `$OPENCLAW_STATE_DIR/runtime/random-delivery`.
+Claims recover after process death; submitted/uncertain work never becomes
+pending. Recovery conservatively cools an account while an old provider action
+could still be finishing. A destination with an uncertain submission is held
+through the rest of its sending window. Old queue history is retained for 30 days.
+An unknown settings commit fences both modes until live validation confirms it.
+
+Random WhatsApp delivery bypasses the gateway's deferred send queue and submits
+through the existing live-socket action worker with a durable duplicate barrier
+and absolute expiry. Facebook and Telegram enforce expiry at their final send
+steps, including Telegram's permitted retry. In-flight submissions can finish
+and report after cutoff. Unsent work is deferred without catch-up or carryover.
+
+Enabling immediately plans the remaining eligible work inside the remaining
+window, accounting for existing receipts and destination cooldowns. Additions and
+removals update today's pool. Disabling immediately stops new random claims and
+allows only future fixed runs; past fixed times are never replayed. Preserve the
+runtime volume when rolling back. Disable the feature first and roll the console
+back before removing backend support; retain duplicate receipts for today's
+submitted and uncertain ads.
+
 # Window-based posting trial
 
 `genaebot-spread-delivery.patch` targets companion bot commit

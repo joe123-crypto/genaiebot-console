@@ -133,6 +133,14 @@ npm run build
 
 ## What works today
 
+Settings includes an opt-in **Random delivery** workspace switch. With the
+[companion bot update](integrations/README.md#random-delivery-across-platforms),
+individual ads mix across campaigns, platforms and accounts between 05:00 and
+22:00 Africa/Harare. Existing recurrence counts, weekdays and caps remain;
+saved clock times apply when fixed scheduling resumes. The mode applies
+immediately, enforces a 30-minute destination gap, and defers leftovers at 22:00
+without catch-up. The feature remains off by default.
+
 Campaign details include an opt-in **Spread delivery** trial under **Posting
 pace**. It requires the companion bot's versioned `spreadDelivery` capability
 and `deliveryMode` writer field; older bots keep the control disabled. Existing

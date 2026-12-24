@@ -21,9 +21,10 @@ export function DeliveryDetails({ delivery }: { delivery: DeliveryWindow }) {
   </div>;
 }
 
-export function CampaignDelivery({ slug, mode = "standard", delivery, gate }: {
-  slug: string; mode?: DeliveryMode; delivery?: DeliveryWindow; gate: WriteGate;
+export function CampaignDelivery({ slug, mode = "standard", delivery, gate, randomDelivery = false }: {
+  randomDelivery?: boolean; slug: string; mode?: DeliveryMode; delivery?: DeliveryWindow; gate: WriteGate;
 }) {
+  if (randomDelivery) gate = { allowed: false, reason: "Workspace random delivery is active. This saved posting pace applies when fixed scheduling resumes." };
   const router = useRouter();
   const [baseline, setBaseline] = useState(mode);
   const [saved, setSaved] = useState(mode);
@@ -62,6 +63,6 @@ export function CampaignDelivery({ slug, mode = "standard", delivery, gate }: {
       {pending ? "Saving…" : "Save posting pace"}
     </button>
     {feedback ? <p className={feedback.error ? "caption-error" : "card-note"} role={feedback.error ? "alert" : "status"}>{feedback.text}</p> : null}
-    {delivery ? <DeliveryDetails delivery={delivery} /> : null}
+    {delivery && !randomDelivery ? <DeliveryDetails delivery={delivery} /> : null}
   </section>;
 }

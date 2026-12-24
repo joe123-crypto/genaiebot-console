@@ -11,6 +11,8 @@ import { PageHead, Stat } from "@/app/_components/ui";
 import { CampaignGroups } from "@/app/campaigns/_components/campaign-groups";
 import { CampaignImages } from "@/app/campaigns/_components/campaign-images";
 import { CampaignSwitch } from "@/app/campaigns/_components/campaign-switch";
+import { RandomDeliveryStatus } from "@/app/_components/random-delivery-status";
+import { randomDeliveryActive, RANDOM_DELIVERY_WINDOW } from "@/src/domains/random-delivery";
 import { CampaignDelivery } from "@/app/campaigns/_components/campaign-delivery";
 import { CaptionVariants } from "@/app/campaigns/_components/caption-variants";
 import { campaignAssetDir } from "@/src/lib/campaign-images";
@@ -105,20 +107,21 @@ function CampaignDetailContent({ slug, detail, writable, captionUnavailableReaso
 
   return <>
     <PageHead title={campaign?.source === "console" ? campaign.name : campaignTitle(slug)} meta={campaign
-      ? campaign.enabled
+      ? randomDeliveryActive(campaign.randomDelivery) ? `Random delivery ${RANDOM_DELIVERY_WINDOW} · ${campaign.name}` : campaign.enabled
         ? `Runs at ${displaySlotLabel(campaign, displayZone)} ${displayZone} · ${campaign.name}`
         : `Not posting (${campaignOffLabel(campaign)}) — would run at ${displaySlotLabel(campaign, displayZone)} ${displayZone} · ${campaign.name}`
       : "Campaign details are unavailable."}
       help="Statistics use the latest loaded configuration; changes not yet applied are excluded. Data marked out of date may have changed on the bot."
       actions={<Link prefetch={false} className="link" href="/campaigns">All campaigns</Link>} />
 
+    <RandomDeliveryStatus delivery={campaign?.randomDelivery} />
     {campaign?.scheduleStatus === "pending" ? <PageNotice heading="Scheduling pending">Campaign saved. Scheduling is pending; the bot will retry automatically.</PageNotice> : null}
     {notice("Campaign details", detail.campaign, campaignSnapshot?.receivedAt)}
     {writable ? notice("Save availability", detail.writes) : null}
     {writable && campaign ? <CampaignSwitch slug={slug} title={campaignTitle(slug)}
       storeEnabled={campaign.storeEnabled ?? campaign.enabled} cronEnabled={campaign.cronEnabled} gate={switchGate} /> : null}
 
-    {campaign ? <CampaignDelivery slug={slug} mode={campaign.deliveryMode} delivery={campaign.delivery}
+    {campaign ? <CampaignDelivery slug={slug} mode={campaign.deliveryMode} delivery={campaign.delivery} randomDelivery={randomDeliveryActive(campaign.randomDelivery)}
       gate={configurationFresh ? canSpreadDelivery(writable, writes) : { allowed: false, reason: UNAVAILABLE_SAVE }} /> : null}
 
     {notice("Campaign preview", detail.preview, previewSnapshot?.receivedAt)}

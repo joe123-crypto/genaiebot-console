@@ -117,6 +117,22 @@ export type AdAssets = {
   note: string | null;
 };
 
+export type RandomDelivery = {
+  enabled: boolean;
+  revision: string;
+  effectiveMode: "fixed" | "random";
+  status: "ready" | "pending";
+  timezone: "Africa/Harare";
+  windowStart: "05:00";
+  windowEnd: "22:00";
+  destinationGapMinutes: 30;
+  nextDispatchAt: string | null;
+  counts: Record<string, number>;
+  byCampaign: Record<string, Record<string, number>>;
+  byPlatform: Record<string, Record<string, number>>;
+  byAccount: Record<string, Record<string, number>>;
+};
+
 export type DeliveryMode = "standard" | "spread";
 export type DeliveryWindow = {
   mode: "spread";
@@ -148,6 +164,7 @@ export type Campaign = {
   scheduleMinutes?: number | null;
   scheduleStatus?: "ready" | "pending";
   scheduleEdit?: ScheduleEdit;
+  randomDelivery?: RandomDelivery;
   deliveryMode?: DeliveryMode;
   delivery?: DeliveryWindow;
   cron: string;
@@ -252,6 +269,7 @@ export type WriteCapabilities = {
   campaignDeletion?: { delete: boolean; reason?: string };
   scheduleEditing?: { edit: boolean; entries?: boolean; weekdays?: boolean; reason?: string };
   spreadDelivery?: { version: 1; edit: boolean };
+  randomDelivery?: { version: 1; edit: boolean; channels: string[] };
   /** Whether the bot's writer will CREATE a `lines` document. Absent from a bot
    *  whose writer still refuses to, which is read as "cannot". */
   lineCreation?: { create: boolean; reason?: string };
@@ -342,6 +360,7 @@ export type Overview = {
   writes?: WriteCapabilities;
   actions?: ActionCapabilities;
   capSettings?: CapSettings;
+  randomDelivery?: RandomDelivery;
   campaigns: Campaign[];
   deletedCampaigns?: string[];
 };
@@ -397,7 +416,7 @@ export type CampaignPreview = {
 /** The groups payload carries the switched-off campaigns alongside the rows,
  *  so a screen can tell "this campaign is off" from "today's cap held it back"
  *  without also fetching the campaigns route. */
-export type GroupContext = Pick<Overview, "accounts" | "capSettings" | "writes" | "actions"> & {
+export type GroupContext = Pick<Overview, "accounts" | "capSettings" | "writes" | "actions" | "randomDelivery"> & {
   campaigns: Pick<Campaign, "slug" | "name" | "enabled">[];
 };
 

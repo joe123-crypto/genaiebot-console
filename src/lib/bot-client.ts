@@ -334,7 +334,7 @@ function unsupportedRead(error: unknown): boolean {
     (BOT_SOURCE === "local" && error.detail.includes("command must be one of")));
 }
 
-export type ConfigurationPayload = Pick<Overview, "capSettings" | "accounts" | "writes">;
+export type ConfigurationPayload = Pick<Overview, "capSettings" | "accounts" | "writes" | "randomDelivery">;
 export async function getConfiguration({ fresh = false }: ReadOptions = {}): Promise<ConfigurationPayload> {
   try { return await read<ConfigurationPayload>("settings", undefined, undefined, fresh); }
   catch (error) { if (!unsupportedRead(error)) throw error; return getOverview(undefined, { fresh }); }
@@ -502,7 +502,7 @@ export type ConfigCollection = "groups" | "lines" | "campaigns" | "settings";
 
 /** One change: named fields, or a delete. Never both -- the bot refuses that. */
 export type ConfigChange =
-  | { fields: Record<string, unknown>; dryRun?: boolean }
+  | { fields: Record<string, unknown>; dryRun?: boolean; expectedRevision?: string }
   | { delete: true; reason?: string; dryRun?: boolean };
 
 /**

@@ -1,5 +1,6 @@
 "use client";
 
+import { randomDeliveryActive } from "@/src/domains/random-delivery";
 import { IconButton } from "@/app/_components/icon-button";
 import { StatusLabel } from "@/app/_components/status-label";
 import { RotateCcw, Repeat2 } from "lucide-react";
@@ -177,7 +178,7 @@ export function CampaignsTable({
                   }}
                   title={campaignOffLabel(campaign) ?? undefined}
                 >
-                  {displaySlotLabel(campaign, displayZone)}
+                  {randomDeliveryActive(campaign.randomDelivery) && campaign.cronEnabled !== false ? "Random delivery" : displaySlotLabel(campaign, displayZone)}
                 </td>
                 <td>
                   <div className="cell-strong">

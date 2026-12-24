@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { RandomDeliveryStatus } from "@/app/_components/random-delivery-status";
+import { randomDeliveryActive } from "@/src/domains/random-delivery";
 import { EntryTimeline } from "./entry-timeline";
 import { ScheduleCounts } from "./schedule-counts";
 import { canAddScheduleEntry, canEditSchedule, canEditScheduleEntries } from "@/src/lib/write-capabilities";
@@ -98,8 +100,8 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
   if (!timeline && saveUnavailableReason) loadingWarnings.push({ key: "capability", name: "Schedule controls limited", priority: 90,
     render: pager => <SummaryWarningCard heading="Schedule controls limited" rows={[saveUnavailableReason]} pager={pager} tone="neutral" /> });
   loadingWarnings.sort((a, b) => (b.priority ?? 60) - (a.priority ?? 60));
-  return <>{!timeline && <ConsoleStatusCards cards={loadingWarnings} />}{data?.slots && data.date && data.timezone ?
-    <EntryTimeline slots={rosterExpired ? data.slots.map(slot => ({ ...slot, targetCount: 0, accounts: {} })) : data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
+  return <><RandomDeliveryStatus delivery={data?.randomDelivery} breakdown />{!timeline && <ConsoleStatusCards cards={loadingWarnings} />}{data?.slots && data.date && data.timezone ?
+    <EntryTimeline randomDelivery={randomDeliveryActive(data.randomDelivery)} slots={rosterExpired ? data.slots.map(slot => ({ ...slot, targetCount: 0, accounts: {} })) : data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
       saveUnavailableReason={saveUnavailableReason}
       entriesUnavailableReason={entryGate.allowed ? undefined : entryGate.reason}
       addUnavailableReason={addGate.allowed ? undefined : addGate.reason}
