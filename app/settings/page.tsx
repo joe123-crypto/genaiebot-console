@@ -37,7 +37,7 @@ export default async function SettingsPage() {
   // The clock and the theme are the console's own settings, so they are
   // offered even without a bot, or when it cannot be reached for the caps.
   const page = (caps: ReactNode, live: boolean, delivery?: ReactNode) => (
-    <Shell live={live} contentMaxWidth={1080}>
+    <Shell live={live}>
       <PageHead title="Settings" subtitle={SUBTITLE} />
       <div className="settings-page">
         <SettingsGroup id="display" title="Display" description={DISPLAY_NOTE}>
