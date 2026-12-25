@@ -131,6 +131,12 @@ npm test
 npm run build
 ```
 
+To preview Today's random-delivery dashboard with sample data and no bot or
+sign-in, run `npm run preview:random-delivery` and open `http://127.0.0.1:3000/`.
+The Campaigns, Platforms and Accounts tabs are interactive. Add `?theme=dark`
+for dark mode, `?long` for a long campaign list, or `?warnings` for a status
+warning. Run `npm run test:random-delivery-layout` for its browser layout checks.
+
 ## What works today
 
 Settings includes an opt-in **Random delivery** workspace switch. With the
@@ -140,6 +146,18 @@ individual ads mix across campaigns, platforms and accounts between 05:00 and
 saved clock times apply when fixed scheduling resumes. The mode applies
 immediately, enforces a 30-minute destination gap, and defers leftovers at 22:00
 without catch-up. The feature remains off by default.
+
+While random delivery is enabled or still effective, Today shows delivery
+totals and tabbed campaign, platform and account breakdowns. The timeline and
+its editing controls appear only in fixed mode; live sync and account warnings
+remain available in both modes.
+
+In random mode, **Add campaign** opens the runner picker. Choose a switched-on
+campaign without an existing recurring run, its posting weekdays, and a required
+**Time in normal mode**. **Add to runner** saves directly; random delivery ignores
+the saved time until fixed mode resumes. Already-scheduled and switched-off
+campaigns cannot be added again. A lost reply retains the original request for
+**Retry original request**, even after closing the dialog or changing modes.
 
 Campaign details include an opt-in **Spread delivery** trial under **Posting
 pace**. It requires the companion bot's versioned `spreadDelivery` capability
@@ -158,12 +176,12 @@ See [the backend integration and trial measurement instructions](integrations/RE
 
 | Screen | State |
 |---|---|
-| Overview | Live. Group/chat memberships and connected accounts across WhatsApp, Facebook and Telegram, with compact platform indicators and per-platform breakdowns in the information popovers. Shared destinations may count under more than one account. Failed reads retain labeled last-available values and make current totals partial. Today's planned ads, slots and per-line reach remain in the timeline. All-time and daily link clicks require the companion bot update that reports totals; without it the card says so rather than showing a count. |
+| Overview | Live. Group/chat memberships and connected accounts across WhatsApp, Facebook and Telegram, with compact platform indicators and per-platform breakdowns in the information popovers. Shared destinations may count under more than one account. Failed reads retain labeled last-available values and make current totals partial. Random mode shows delivery totals and tabbed breakdowns; fixed mode shows today's planned ads, slots and per-line reach in the timeline. All-time and daily link clicks require the companion bot update that reports totals; without it the card says so rather than showing a count. |
 | Groups | Live. One searchable, filterable table: DMC, members, caps, rotation, expandable notes. **Join group** requests membership through an active, connected line using an invite link; requires the [companion bot update](integrations/README.md#joining-whatsapp-groups). Groups appear through normal discovery after membership is granted. |
 | Campaigns | Live. Searchable and filterable, with New campaign creation when the companion bot support is deployed. Each row can switch its campaign off and on. |
 | Campaign preview | Live. Campaign Details shows estimated link clicks as a total and by group. Caption templates can be added, edited and deleted when writes are enabled; saved previews include per-group refs and links. Pictures are shown from the bot's asset index; adding and removing them is not wired up. |
 | Customer Bot | Publish reply instructions and review the live data sources used for customer answers. Requires the companion bot API update. |
-| Schedule | Live. Drag start times and save recurring schedule changes when the companion bot support is deployed; pending gateway updates and per-line overlaps are shown. |
+| Schedule | Live in fixed mode. Drag start times and save recurring schedule changes when the companion bot support is deployed; pending gateway updates and per-line overlaps are shown. |
 | WhatsApp lines | Live account status, QR linking, unlinking, pause and start through the gateway API. Permanent deletion, with typed confirmation and automatic assignment cleanup, requires the [companion bot update](integrations/README.md#permanent-whatsapp-line-deletion). A workspace starts with no lines: the first one it adds is called `default` and is not asked about, later ones are named by the operator, and each is given its configuration document once WhatsApp reports its number. |
 | Setup | Where a workspace with no bot lands. With `BOT_PROVISIONING=railway` it creates the bot for real -- its own Railway service, volume, domain and config -- and reports each stage, then sends the user to WhatsApp lines to link a number; `stub` walks the same screen without building anything. Otherwise it shows the workspace ID for [the manual runbook](docs/provision-bot.md). |
 

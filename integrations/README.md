@@ -39,9 +39,14 @@ refuses activation because deadline-bound WhatsApp sends need the live worker.
 
 Configuration, campaign, and schedule responses expose desired/effective mode,
 transition status, the window, next dispatch estimate, and outcome counts by
-campaign, platform and account. The timeline labels existing times as saved
-recurrence times and disables dragging; add, pause, skip, and delete remain
-available. Per-campaign spread settings are retained for fixed scheduling.
+campaign, platform and account. In random mode, Today shows delivery totals and
+tabbed breakdowns. **Add campaign** creates a first recurring run using the
+existing schedule-entry writer and `scheduleEditing.weekdays` capability. Its
+required **Time in normal mode** is ignored by random dispatch and retained for
+fixed scheduling. Fresh campaign state and schedule revisions prevent duplicate
+runner enrollment; uncertain submissions replay the original operation receipt.
+The original timeline and its controls return in fixed mode. Per-campaign spread
+settings are retained for fixed scheduling. No new backend API or schema is needed.
 
 The supervised sender child uses only the runtime read credential and the
 existing shared index; it never starts another stream or receives the console's

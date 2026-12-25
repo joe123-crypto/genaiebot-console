@@ -12,7 +12,7 @@ const formatCount = new Intl.NumberFormat();
 const CLICK_TOTALS_INTERVAL = 180_000;
 
 /** The numbers beside the overlap card come from independent live sources. */
-export function ScheduleCounts({ campaignsToday, channels }: { campaignsToday: number; channels: HomeChannelStatus }) {
+export function ScheduleCounts({ campaignsToday, channels, mode = "fixed" }: { campaignsToday: number; channels: HomeChannelStatus; mode?: "fixed" | "random" }) {
   const { campaigns } = useNavigationCounts();
   const [clicks, setClicks] = useState<ClickTotals | null>(null);
   /** The status of the last failed read, 0 when it never reached the route. */
@@ -53,7 +53,7 @@ export function ScheduleCounts({ campaignsToday, channels }: { campaignsToday: n
     <div className="schedule-count">
       <div className="stat-label heading-with-info">Campaigns<InfoPopover label="Campaign counts">All campaigns, including those without a run today.</InfoPopover></div>
       <div className="stat-value">{campaigns ?? "—"}</div>
-      <div className="stat-note">{`${campaignsToday} on today's timeline`}</div>
+      {mode === "fixed" ? <div className="stat-note">{`${campaignsToday} on today's timeline`}</div> : null}
     </div>
     <div className="schedule-count">
       <div className="stat-label heading-with-info">Accounts connected<InfoPopover label="Account connections"><ChannelBreakdown summaries={summaries} metric="connections" /><p>WhatsApp lines use their reported posting state, including pause and recovery status. Facebook and Telegram accounts need both a saved session and a signed-in status. These are the latest reported states, not a guarantee of delivery. Retained values marked Last available are excluded from current totals.</p></InfoPopover></div>

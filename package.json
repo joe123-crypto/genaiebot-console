@@ -10,7 +10,9 @@
     "test": "vitest run",
     "test:home-layout": "npm run test:console-layout",
     "test:auth:e2e": "node scripts/auth-e2e.mjs",
-    "test:console-layout": "node --test tests/browser/console-status-layout.mjs"
+    "test:console-layout": "node --test tests/browser/console-status-layout.mjs tests/browser/random-delivery-layout.mjs",
+    "test:random-delivery-layout": "node --test tests/browser/random-delivery-layout.mjs",
+    "preview:random-delivery": "node tests/browser/random-delivery-preview.mjs"
   },
   "engines": {
     "node": ">=22"
