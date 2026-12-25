@@ -4,7 +4,6 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveRandomDeliveryAction } from "@/app/settings/actions";
 import { notifyLiveChange, useLivePoll } from "@/app/_components/use-live";
-import { RandomDeliveryStatus } from "@/app/_components/random-delivery-status";
 import { RANDOM_DELIVERY_WINDOW } from "@/src/domains/random-delivery";
 import type { RandomDelivery } from "@/src/lib/types";
 import type { WriteGate } from "@/src/lib/write-capabilities";
@@ -45,6 +44,5 @@ export function RandomDeliveryForm({ delivery, gate }: { delivery: RandomDeliver
       <button type="button" className="btn" disabled={!gate.allowed || pending || accepted || draft === delivery.enabled} onClick={save}>{pending ? "Saving…" : "Save random delivery"}</button>
       {message ? <p role={message.error ? "alert" : "status"}>{message.text}</p> : null}
     </section>
-    <RandomDeliveryStatus delivery={delivery} breakdown />
   </div>;
 }

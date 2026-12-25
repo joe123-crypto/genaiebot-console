@@ -13,6 +13,14 @@ afterEach(cleanup);
 const mainValue = (label: string) => screen.getByText(label).parentElement!.querySelector(".stat-value")!.textContent;
 
 describe("Home's multi-channel summary", () => {
+  it("keeps all statistics but omits the timeline note in random mode", () => {
+    render(<ScheduleCounts campaignsToday={8} channels={homeStatus()} mode="random" />);
+    expect(mainValue("Campaigns")).toBe("22");
+    expect(mainValue("Groups / chats")).toBe("140");
+    expect(mainValue("Accounts connected")).toBe("3 of 5");
+    expect(screen.getByText("Link clicks")).toBeTruthy();
+    expect(screen.queryByText(/on today's timeline/)).toBeNull();
+  });
   it("adds known memberships and reports each platform's connections", () => {
     render(<ScheduleCounts campaignsToday={8} channels={homeStatus()} />);
     expect(mainValue("Groups / chats")).toBe("140");

@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { LiveScheduleView } from "@/app/schedule/_components/live-schedule";
 import type { SummaryWarning } from "@/app/schedule/_components/entry-timeline";
 import { NO_LINE_AVAILABILITY, lineAvailabilities } from "@/src/domains/line-availability";
 import type { WriteCapabilities } from "@/src/lib/types";
+import type { LiveSchedule } from "@/src/lib/live-types";
+import { randomDelivery } from "./random-delivery-fixture";
+import { runnerCampaign, runnerResult } from "./random-runner-fixture";
 vi.mock("@/app/channels/facebook-actions", () => ({ loadFacebookLines: vi.fn(async () => ({ availability: "off", lines: [] })) }));
 vi.mock("@/app/channels/telegram-actions", () => ({ loadTelegramLines: vi.fn(async () => ({ availability: "off", lines: [] })) }));
 import type { WhatsAppAccount } from "@/src/lib/account-types";
@@ -12,11 +15,16 @@ import { loadFacebookLines } from "@/app/channels/facebook-actions";
 import { loadTelegramLines } from "@/app/channels/telegram-actions";
 import { facebookLine, telegramLine } from "./fixtures/home-channel-status";
 const LIVE = { enabled: true, affectsProduction: true, fields: {}, delete: [] };
-const calls = vi.hoisted(() => ({ timeline: vi.fn(), availability: vi.fn() }));
+const calls = vi.hoisted(() => ({ timeline: vi.fn(), availability: vi.fn(), runnerAdd: vi.fn() }));
+vi.mock("@/app/schedule/actions", () => ({ addRandomRunnerCampaignAction: calls.runnerAdd }));
 vi.mock("@/app/schedule/_components/entry-timeline", () => ({ EntryTimeline: (props: unknown) => { calls.timeline(props); return <p>Timeline</p>; } }));
 /* The line store reads the gateway on its own schedule, and has its own tests;
    here it only decides which warning cards there are. */
 vi.mock("@/app/_components/use-line-availability", () => ({ useLineAvailability: calls.availability }));
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+});
 beforeEach(() => {
   calls.availability.mockReturnValue({ map: NO_LINE_AVAILABILITY, summaries: null, accountsHealth: "loading", summariesHealth: "loading" });
   vi.mocked(loadFacebookLines).mockResolvedValue({ availability: "off", lines: [] });
@@ -32,6 +40,94 @@ const initial = { revision: "1", date: "2026-11-10", timezone: "Africa/Harare",
  *  The poll tests are about the schedule poll, so they count only that. */
 const polls = (fetch: { mock: { calls: unknown[][] } }) =>
   fetch.mock.calls.filter((call) => String(call[0]).includes("/api/live/schedule")).length;
+
+it.each([
+  { enabled: true, effectiveMode: "random", status: "ready" },
+  { enabled: true, effectiveMode: "fixed", status: "pending" },
+  { enabled: false, effectiveMode: "random", status: "pending" },
+] as const)("shows the random dashboard without mounting the timeline for $effectiveMode/$status (enabled=$enabled)", async mode => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ totalClicks: 20, todayClicks: 0 })));
+  render(<LiveScheduleView initial={{ ...initial, randomDelivery: { ...randomDelivery, ...mode } }} writable={false} />);
+  await act(async () => {});
+  expect(screen.getByRole("region", { name: "Today's random delivery" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Campaigns" })).toBeTruthy();
+  expect(calls.timeline).not.toHaveBeenCalled();
+  expect(screen.queryByText(/on today's timeline/)).toBeNull();
+  expect(screen.queryByText("Schedule controls limited")).toBeNull();
+  expect(screen.getByText("Groups / chats")).toBeTruthy();
+  expect(screen.getByText("Accounts connected")).toBeTruthy();
+  expect(screen.getByText("Link clicks")).toBeTruthy();
+});
+
+it("shows random delivery without slots and retains sync and channel warnings in one deck", async () => {
+  stopLines();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ totalClicks: 20, todayClicks: 0 })));
+  render(<LiveScheduleView initial={{ ...initial, slots: undefined, date: undefined, timezone: undefined,
+    sync: { ...initial.sync, stale: true }, randomDelivery }} writable={false} />);
+  await act(async () => {});
+  expect(calls.timeline).not.toHaveBeenCalled();
+  expect(screen.queryByText("Loading the live schedule…")).toBeNull();
+  expect(document.querySelectorAll(".floating-console-status")).toHaveLength(1);
+  expect(document.querySelectorAll(".card-stack-item")).toHaveLength(2);
+  expect(screen.getByText("Configuration is out of date.", { exact: false })).toBeTruthy();
+  expect(screen.queryByText("Schedule controls limited")).toBeNull();
+});
+
+it("uses the fixed timeline when random delivery is fully disabled", () => {
+  render(<LiveScheduleView initial={{ ...initial, randomDelivery: { ...randomDelivery, enabled: false, effectiveMode: "fixed" } }} writable={false} />);
+  expect(screen.getByText("Timeline")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Today's random delivery" })).toBeNull();
+});
+
+it("resumes polling after switching an edited timeline to random and back to fixed", async () => {
+  vi.useFakeTimers();
+  let schedule: LiveSchedule = initial;
+  const fetch = vi.fn(async (url: string) => Response.json(url.includes("/api/live/schedule") ? schedule
+    : url.includes("/api/live/campaign-clicks") ? { totalClicks: 20, todayClicks: 0 } : { rows: [] }));
+  vi.stubGlobal("fetch", fetch);
+  render(<LiveScheduleView initial={initial} writable={false} />);
+  await act(async () => { calls.timeline.mock.lastCall?.[0].onEditingChange(true); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(polls(fetch)).toBe(0);
+  schedule = { ...initial, revision: "2", randomDelivery };
+  await act(async () => { window.dispatchEvent(new Event("genaie:changed")); });
+  expect(screen.queryByText("Timeline")).toBeNull();
+  expect(screen.getByRole("region", { name: "Today's random delivery" })).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(polls(fetch)).toBe(2);
+  schedule = { ...initial, revision: "3", randomDelivery: { ...randomDelivery, enabled: false, effectiveMode: "fixed" } };
+  await act(async () => { window.dispatchEvent(new Event("genaie:changed")); });
+  expect(screen.getByText("Timeline")).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(polls(fetch)).toBe(4);
+});
+
+it("places a random runner addition at its saved normal-mode time when fixed mode returns", async () => {
+  let schedule: LiveSchedule = { ...initial, randomDelivery,
+    writes: { ...LIVE, scheduleEditing: { edit: true, entries: true, weekdays: true } } };
+  calls.runnerAdd.mockImplementation(async request => {
+    const result = runnerResult(request);
+    schedule = { ...schedule, revision: "2", slots: result.entries.map(entry => ({ ...entry, name: "Alpha", targetCount: 1, accounts: { default: 1 } })) };
+    return result;
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(
+    url.includes("/api/live/schedule") ? schedule : url.includes("/api/live/campaigns")
+      ? { rows: [runnerCampaign], revision: "campaigns", nextCursor: null, sync: initial.sync }
+      : url.includes("/api/live/campaign?") ? { campaign: { ...runnerCampaign, cronEnabled: true, scheduleStatus: "ready" } }
+      : { totalClicks: 20, todayClicks: 0 })));
+  render(<LiveScheduleView initial={schedule} writable />);
+  fireEvent.click(screen.getByRole("button", { name: "Add campaign" }));
+  fireEvent.click(await screen.findByRole("radio", { name: /Alpha/ }));
+  fireEvent.change(screen.getByLabelText("Time in normal mode"), { target: { value: "11:15" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add to runner" })); });
+  expect(calls.runnerAdd).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("dialog", { name: "Add campaign to runner" })).toBeNull();
+  expect(screen.queryByText("Timeline")).toBeNull();
+  schedule = { ...schedule, revision: "3", randomDelivery: { ...randomDelivery, enabled: false, effectiveMode: "fixed" } };
+  await act(async () => { window.dispatchEvent(new Event("genaie:changed")); });
+  expect(screen.getByText("Timeline")).toBeTruthy();
+  expect(calls.timeline.mock.lastCall?.[0].slots).toEqual([expect.objectContaining({ slug: "alpha", time: "11:15", minutes: 675 })]);
+});
 
 it("passes occurrences without time-based row sorting and advances the clock without fetching", async () => {
   vi.useFakeTimers(); const fetch = vi.fn().mockResolvedValue(Response.json({ unchanged: true, revision: "1", sync: { stale: false } })); vi.stubGlobal("fetch", fetch);

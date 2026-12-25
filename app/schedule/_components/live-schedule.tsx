@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { RandomDeliveryStatus } from "@/app/_components/random-delivery-status";
 import { randomDeliveryActive } from "@/src/domains/random-delivery";
+import { RandomDeliveryDashboard } from "./random-delivery-dashboard";
 import { EntryTimeline } from "./entry-timeline";
 import { ScheduleCounts } from "./schedule-counts";
+import { useRandomRunnerAddition } from "./use-random-runner-addition";
 import { canAddScheduleEntry, canEditSchedule, canEditScheduleEntries } from "@/src/lib/write-capabilities";
 import { minutesOfDay, plural } from "@/src/lib/format";
 import { SyncNotice, syncProblem, useRosterFreshness } from "@/app/_components/live-page";
@@ -26,6 +27,9 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
    *  from under the operator mid-edit. Saving dispatches genaie:changed, which refetches
    *  immediately regardless of the interval. */
   const [editing, setEditing] = useState(false);
+  const randomMode = randomDeliveryActive(data?.randomDelivery);
+  // A mode change can arrive through an explicit refresh while a draft holds polling.
+  useEffect(() => { if (randomMode) setEditing(false); }, [randomMode]);
   /** Two of the send-safety warnings ask about the campaign rather than about
    *  its place in the day -- whether daily ad caps are on, how many captions it
    *  rotates. Read from the campaigns view on its own, the way the counts
@@ -62,10 +66,12 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
     ? channels.facebook.lines.filter(line => !line.hasSession || !line.signedIn) : [];
   const telegramDown = channels.telegram.health === "live" && channels.telegram.availability === "on"
     ? channels.telegram.lines.filter(line => !line.hasSession || !line.signedIn) : [];
-  useLivePoll(read, !editing);
+  useLivePoll(read, randomMode || !editing);
   const gate = canEditSchedule(writable, data?.writes);
   const addGate = canAddScheduleEntry(writable, data?.writes);
   const entryGate = canEditScheduleEntries(writable, data?.writes);
+  const runner = useRandomRunnerAddition({ data, gate: addGate, unavailableReason: readOnlyReason ??
+    (rosterExpired || syncProblem(data?.sync, error) ? "Live schedule data is out of date. Refresh before adding a campaign." : undefined) });
   /* Shared with the counts beside it: the store reads the gateway once for both. */
   const availability = channels.whatsapp;
   const stopped = availability.accountsHealth === "live" ? stoppedLines(availability.map, availability.summaries) : [];
@@ -78,7 +84,7 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
   /** Home's warnings beyond the overlaps, most urgent first: stale data puts
    *  every other card in doubt, and a stopped line is posting nothing now,
    *  where an overlap is only a risk. The timeline adds the overlaps last. */
-  const warnings: SummaryWarning[] = [];
+  const warnings: SummaryWarning[] = [...runner.statuses];
   if (rosterExpired || syncProblem(data?.sync, error)) warnings.push({ key: "sync", name: "The schedule may be out of date",
     priority: 80,
     render: (pager) => <SyncNotice compact sync={data?.sync} error={rosterExpired ? "Group discovery could not be verified. Posting counts are unavailable; your draft is kept." : error} pager={pager} /> });
@@ -97,14 +103,19 @@ export function LiveScheduleView({ initial, initialError, writable, readOnlyReas
   const timeline = Boolean(data?.slots && data.date && data.timezone);
   const saveUnavailableReason = readOnlyReason ?? (gate.allowed ? undefined : gate.reason);
   const loadingWarnings = [...warnings];
-  if (!timeline && saveUnavailableReason) loadingWarnings.push({ key: "capability", name: "Schedule controls limited", priority: 90,
+  if (!randomMode && !timeline && saveUnavailableReason) loadingWarnings.push({ key: "capability", name: "Schedule controls limited", priority: 90,
     render: pager => <SummaryWarningCard heading="Schedule controls limited" rows={[saveUnavailableReason]} pager={pager} tone="neutral" /> });
   loadingWarnings.sort((a, b) => (b.priority ?? 60) - (a.priority ?? 60));
-  return <><RandomDeliveryStatus delivery={data?.randomDelivery} breakdown />{!timeline && <ConsoleStatusCards cards={loadingWarnings} />}{data?.slots && data.date && data.timezone ?
-    <EntryTimeline randomDelivery={randomDeliveryActive(data.randomDelivery)} slots={rosterExpired ? data.slots.map(slot => ({ ...slot, targetCount: 0, accounts: {} })) : data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
+  if (randomMode && data?.randomDelivery) return <>
+    {runner.dialog}
+    <ConsoleStatusCards cards={loadingWarnings} />
+    <RandomDeliveryDashboard delivery={data.randomDelivery} action={runner.action} summary={<ScheduleCounts mode="random" channels={channels} campaignsToday={0} />} />
+  </>;
+  return <>{runner.dialog}{!timeline && <ConsoleStatusCards cards={loadingWarnings} />}{data?.slots && data.date && data.timezone ?
+    <EntryTimeline slots={rosterExpired ? data.slots.map(slot => ({ ...slot, targetCount: 0, accounts: {} })) : data.slots} nowMinutes={now ?? 0} timezone={data.timezone} date={data.date} warnings={warnings} lines={availability.map}
       saveUnavailableReason={saveUnavailableReason}
       entriesUnavailableReason={entryGate.allowed ? undefined : entryGate.reason}
-      addUnavailableReason={addGate.allowed ? undefined : addGate.reason}
+      addUnavailableReason={runner.unresolvedReason ?? (addGate.allowed ? undefined : addGate.reason)}
       onEditingChange={setEditing}
       safetyContext={safetyContext}
       summary={<ScheduleCounts channels={channels} campaignsToday={new Set(data.slots.map((slot) => slot.slug)).size} />} /> : <p role="status">Loading the live schedule…</p>}</>;
