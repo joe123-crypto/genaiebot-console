@@ -26,3 +26,13 @@ export async function request<T>(url: string, body?: Record<string, unknown>): P
 }
 
 export const message = (error: unknown) => error instanceof Error ? error.message : 'Account controls are unavailable.';
+
+/** Retry reads of the same attempt after transport failures; never replay Link. */
+export function pairingReadFailure(error: unknown, expiresAt: string, awaitingScan = false) {
+  const temporary = !(error instanceof AccountRequestError) ||
+    [408, 409, 429, 500, 502, 503, 504].includes(error.status);
+  // The phone may have paired while this browser was offline. Its last QR
+  // snapshot must allow for the server's five-minute activation window too.
+  const deadline = Date.parse(expiresAt) + (awaitingScan ? 300_000 : 0) + 60_000;
+  return { detail: message(error), retryable: temporary && Date.now() < deadline };
+}

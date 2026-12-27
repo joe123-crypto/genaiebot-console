@@ -7,8 +7,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { usePolling } from '@/app/_components/use-polling';
+import { usePairingPolling } from '@/app/lines/use-pairing-polling';
 import { createLineAction } from '@/app/lines/actions';
-import { AccountRequestError, message, request } from '@/app/lines/account-request';
+import { message, pairingReadFailure, request } from '@/app/lines/account-request';
 import { ACCOUNT_ID, type AccountsPayload, type LinkSession, type WhatsAppAccount } from '@/src/lib/account-types';
 import type { WriteCapabilities } from '@/src/lib/types';
 import { canCreateLine } from '@/src/lib/write-capabilities';
@@ -53,6 +54,7 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
   const [readError, setReadError] = useState<string | null>(null);
   const [session, setSession] = useState<LinkSession | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pairingError, setPairingError] = useState<ReturnType<typeof pairingReadFailure> | null>(null);
   const [busy, setBusy] = useState(false);
   const [newId, setNewId] = useState('');
   const [config, setConfig] = useState<Config>({ state: 'idle' });
@@ -94,22 +96,27 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
   // Keyed on the id, not the session: each poll replaces the session object,
   // and polling must not restart itself every time it does.
   const sessionId = session?.id;
+  const currentSession = useRef(session);
+  currentSession.current = session;
   const pollSession = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId) return true;
     try {
       const next = await request<LinkSession>(`/api/accounts/link-sessions/${sessionId}`);
+      if (currentSession.current?.id !== sessionId) return true;
       setSession((current) => current?.id === next.id ? next : current);
-      if (next.state !== 'waiting') await refresh();
+      setPairingError(null);
+      // The ordinary account poll resumes immediately when pairing finishes.
+      return true;
     } catch (cause) {
-      // Status and QR reads share one gateway bridge; a busy read just waits.
-      if (cause instanceof AccountRequestError && cause.status === 409) return;
-      setError(message(cause));
+      if (currentSession.current?.id !== sessionId) return true;
+      setPairingError(pairingReadFailure(cause, currentSession.current.expiresAt, Boolean(currentSession.current.qrDataUrl)));
+      return false;
     }
-  }, [sessionId, refresh]);
+  }, [sessionId]);
 
   const waiting = session?.state === 'waiting';
   usePolling(refresh, 5000, !waiting && !busy);
-  usePolling(pollSession, 2000, Boolean(waiting && !error));
+  usePairingPolling(pollSession, sessionId, Boolean(waiting && (!pairingError || pairingError.retryable)));
 
   const existingConnection = accounts?.find((account) => account.connected === true &&
     (linkedAccountIds === undefined || linkedAccountIds.includes(account.id) || session?.accountId === account.id));
@@ -144,7 +151,7 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
   const link = useCallback(async (id: string, create = false, resumeSessionId?: string | null) => {
     if (starting.current || !writesEnabled) return;
     starting.current = true;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setPairingError(null);
     try {
       setSession(await (resumeSessionId
         ? request<LinkSession>(`/api/accounts/link-sessions/${resumeSessionId}`)
@@ -240,14 +247,15 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
             {/* Gateway-provided PNG data only; never persist or optimize pairing QR codes. */}
             {session?.qrDataUrl
               ? <img src={session.qrDataUrl} width={280} height={280} alt="WhatsApp pairing QR code" />
-              : <div className="account-pairing-placeholder"><Loader2 size={20} aria-hidden className="setup-spinner" />Preparing your QR code…</div>}
-            <p className="card-note">{session?.qrDataUrl ? 'Waiting for your scan.' : '\u00a0'}</p>
-            {error ? <button type="button" className="btn" onClick={() => setError(null)}>Check pairing status</button> : null}
+              : <div className="account-pairing-placeholder"><Loader2 size={20} aria-hidden className="setup-spinner" />{session ? 'Finishing WhatsApp connection…' : 'Preparing your QR code…'}</div>}
+            <p className="card-note">After scanning, keep WhatsApp open while login finishes. Slow networks can take a few minutes.</p>
+            {pairingError ? <p role="alert">{pairingError.detail}{pairingError.retryable ? ' Checking again automatically…' : ''}</p> : null}
+            {pairingError && !pairingError.retryable ? <button type="button" className="btn" onClick={() => setPairingError(null)}>Check pairing status</button> : null}
           </div>
         ) : (
           <>
             <div className="heading-with-info"><h2 className="card-title">Link your WhatsApp number</h2><InfoPopover label="Linking WhatsApp">Scan the QR code with the phone that holds the number, just as you would link any other WhatsApp device.</InfoPopover></div>
-            {session?.state === 'expired' ? <p className="card-note" role="status">That code expired before it was scanned.</p> : null}
+            {session?.state === 'expired' ? <p className="card-note" role="status">This pairing attempt expired before the connection was confirmed.</p> : null}
             {session?.state === 'failed' ? <p className="card-note" role="status">Linking did not finish. Try a new code.</p> : null}
             {!writesEnabled ? <p className="card-note">This console cannot link WhatsApp numbers right now. Try again when linking is available.</p> : null}
             {blocked ? <p className="card-note">{blocked}</p> : null}

@@ -76,7 +76,7 @@ export function LineCard({
 
   const loginHint = !account ? 'Live account state unavailable.'
     : unavailable ? 'Live status unavailable. Controls return when the gateway answers.'
-    : pairing ? 'A QR code is waiting to be scanned. Continue linking to show it again.'
+    : pairing ? 'WhatsApp linking is in progress. Continue linking to see the QR code or connection progress.'
     : account.linked === false ? 'Not linked. Scan a QR code with the phone that holds this number.'
     : account.connected === true ? (account.number ? `Linked to WhatsApp as ${account.number}.` : 'Linked to WhatsApp.')
     : 'A login is saved but not connected. Check recovery status before replacing the login.';

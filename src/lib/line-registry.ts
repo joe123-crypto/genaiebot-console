@@ -23,6 +23,7 @@ import { memberOf } from "@/src/domains/workspace-access";
  */
 
 const SESSION_GRACE_MS = 60_000;
+const ACTIVATION_LIFETIME_MS = 300_000;
 
 export function sessionOwner(workspace: Workspace, sessionId: string) {
   return workspace.lines?.sessions[sessionId] ?? null;
@@ -88,18 +89,31 @@ async function change(operator: Operator, workspace: Workspace, edit: (registry:
 
 /** A pairing attempt this person has just started. */
 export async function recordSession(operator: Operator, workspace: Workspace, session: LinkSession): Promise<void> {
-  const expiresAt = Date.parse(session.expiresAt);
+  // Reserve ownership before the browser can disappear. QR expiry is fixed;
+  // acceptance just before it can still need five more minutes of activation.
+  const expiresAt = Date.parse(session.expiresAt) +
+    (session.state === 'waiting' && session.qrDataUrl ? ACTIVATION_LIFETIME_MS : 0);
   await change(operator, workspace, (registry) => {
     const name = operator.name.slice(0, 120);
     if (session.state === "connected") registry.linkedBy[session.accountId] = { uid: operator.uid, name };
-    if (Number.isFinite(expiresAt)) registry.sessions[session.id] = { uid: operator.uid, name, accountId: session.accountId, expiresAt };
+    if (Number.isFinite(expiresAt)) registry.sessions[session.id] = { uid: operator.uid, name, accountId: session.accountId,
+      expiresAt: Math.max(expiresAt, registry.sessions[session.id]?.expiresAt ?? 0) };
     return true;
   });
 }
 
-/** The attempt reached WhatsApp: the line is now linked to this person's phone. */
+/** Attribute a completed link, or release the reservation for a terminal failure. */
 export async function recordLinked(operator: Operator, workspace: Workspace, session: LinkSession): Promise<void> {
-  if (session.state !== "connected") return;
+  if (session.state === 'waiting') return;
+  if (session.state !== 'connected') {
+    if (!workspace.lines?.sessions[session.id]) return;
+    await change(operator, workspace, registry => {
+      if (!registry.sessions[session.id]) return false;
+      delete registry.sessions[session.id];
+      return true;
+    });
+    return;
+  }
   if (workspace.lines?.linkedBy[session.accountId]?.uid === operator.uid && !workspace.lines.sessions[session.id]) return;
   await change(operator, workspace, (registry) => {
     registry.linkedBy[session.accountId] = { uid: operator.uid, name: operator.name.slice(0, 120) };
