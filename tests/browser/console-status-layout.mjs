@@ -386,7 +386,7 @@ for (const width of [1916, 1280, 900, 375, 320]) {
 }
 }
 
-const cappedPages = { members: 980, settings: 1080, setup: 1080, account: 820, "new-campaign": 1040 };
+const cappedPages = { members: 980, setup: 1080, account: 820, "new-campaign": 1040 };
 async function assertCenteredPage(page, maximum) {
   const main = await page.locator(".console-content").boundingBox();
   const head = await page.locator(".page-head").boundingBox();
@@ -453,6 +453,55 @@ for (const theme of ["light", "dark"]) {
     } finally { await page.close(); }
   });
 }
+}
+
+async function assertLeftAlignedSettings(page) {
+  const viewport = page.viewportSize();
+  const gutter = viewport.width <= 1100 || viewport.height <= 740 ? 16 : 32;
+  const main = await page.locator(".console-content").boundingBox();
+  const head = await page.locator(".page-head").boundingBox();
+  const settings = await page.locator(".settings-page").boundingBox();
+  assert.ok(Math.abs(head.x - main.x - gutter) <= 1, "Settings heading is not at the left content gutter");
+  assert.ok(Math.abs(settings.x - head.x) <= 1, "Settings sections do not align with the heading");
+  assert.ok(Math.abs(settings.width - Math.min(1080, main.width - gutter * 2)) <= 1, "Settings lost its existing maximum width");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "Settings overflowed horizontally");
+}
+
+for (const theme of ["light", "dark"]) {
+  test(`Settings stays left aligned with either sidebar and compact layouts in ${theme} mode`, async () => {
+    const page = await browser.newPage({ viewport: { width: 1916, height: 925 }, reducedMotion: "reduce" });
+    try {
+      await page.goto(`${origin}/console-status-layout?page=settings`);
+      await page.locator(".page-title").waitFor();
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      const input = page.getByLabel("Page setting", { exact: true });
+      await input.fill("Unsaved changes");
+      await assertLeftAlignedSettings(page);
+      const positions = () => page.locator(".page-head, .settings-page").evaluateAll(elements => elements.map(element => {
+        const { x, y, width, height } = element.getBoundingClientRect(); return { x, y, width, height };
+      }));
+      const baseline = await positions();
+      await page.getByRole("button", { name: "Toggle fixture warnings" }).click();
+      await page.locator(".floating-console-status").waitFor();
+      await assertPlacement(page);
+      assert.deepEqual(await positions(), baseline, "warnings move the left-aligned settings");
+      await page.getByRole("button", { name: "Toggle fixture warnings" }).click();
+      await page.getByTestId("fixture-toolbar").evaluate(element => { element.style.display = "none"; });
+      if (process.env.CONSOLE_LAYOUT_SCREENSHOTS) await page.screenshot({ path: `${process.env.CONSOLE_LAYOUT_SCREENSHOTS}/settings-left-expanded-${theme}.png` });
+      await page.getByRole("button", { name: "Collapse navigation" }).click();
+      await assertLeftAlignedSettings(page);
+      assert.equal(await input.inputValue(), "Unsaved changes");
+      if (process.env.CONSOLE_LAYOUT_SCREENSHOTS) await page.screenshot({ path: `${process.env.CONSOLE_LAYOUT_SCREENSHOTS}/settings-left-rail-${theme}.png` });
+      await page.getByRole("button", { name: "Expand navigation" }).click();
+      await assertLeftAlignedSettings(page);
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 900, height: 640 }, { width: 375, height: 812 }, { width: 320, height: 360 }]) {
+        await page.setViewportSize(viewport);
+        await assertLeftAlignedSettings(page);
+        assert.equal(await input.inputValue(), "Unsaved changes");
+        if (process.env.CONSOLE_LAYOUT_SCREENSHOTS && viewport.width === 375) await page.screenshot({ path: `${process.env.CONSOLE_LAYOUT_SCREENSHOTS}/settings-left-phone-${theme}.png` });
+      }
+    } finally { await page.close(); }
+  });
 }
 
 test("desktop preference survives compact breakpoints while Menu and More retain full labels", async () => {

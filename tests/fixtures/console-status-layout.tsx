@@ -18,7 +18,7 @@ if (new URLSearchParams(window.location.search).has("partial")) {
   channelStatus.telegram = { health: "live", availability: "unsupported", lines: [] };
 }
 const names: Record<string, string> = { home: "Today", groups: "Groups", campaigns: "Campaigns", channels: "Channels", settings: "Settings", members: "Members", account: "Account", setup: "Setup", "customer-bot": "Customer Bot", subscription: "Subscription", "campaign-detail": "Campaign details", "new-campaign": "New campaign" };
-const pageWidths: Record<string, number> = { members: 980, settings: 1080, setup: 1080, account: 820, "new-campaign": 1040 };
+const pageWidths: Record<string, number> = { members: 980, setup: 1080, account: 820, "new-campaign": 1040 };
 const bodyClasses: Record<string, string> = { members: "members-page", settings: "settings-page", setup: "settings-page", account: "account-page", "new-campaign": "new-campaign" };
 
 function Notices({ warnings, updated }: { warnings: boolean; updated: boolean }) {
