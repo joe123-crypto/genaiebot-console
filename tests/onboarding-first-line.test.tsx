@@ -240,7 +240,7 @@ describe('the onboarding WhatsApp step', () => {
     expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('Checking again automatically');
     failing = false; scanned = true;
-    await advance(2000); await settle();
+    await advance(4000); await settle();
     expect(screen.getByText(/WhatsApp is connected/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(posts).toHaveLength(1);
@@ -266,6 +266,19 @@ describe('the onboarding WhatsApp step', () => {
     await advance(2000); await settle();
     expect(screen.getByText(/WhatsApp is connected/)).toBeTruthy();
     expect(posts).toHaveLength(1);
+  });
+
+  it('suspends routine account reads while pairing and reconciles them on completion', async () => {
+    createLine.mockResolvedValue({ ok: true });
+    step(); await settle();
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => url === '/api/accounts' && !init?.method).length;
+    const before = reads();
+    await advance(60_000); await settle();
+    expect(reads()).toBe(before);
+    scanned = true;
+    await advance(2000); await settle();
+    expect(screen.getByText(/WhatsApp is connected/)).toBeTruthy();
+    expect(reads()).toBe(before + 1);
   });
 
   it('keeps the line and says why when the bot cannot configure it', async () => {

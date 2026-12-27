@@ -43,6 +43,7 @@ export type LinkSession = {
   accountId: string;
   state: 'waiting' | 'connected' | 'expired' | 'failed';
   qrDataUrl: string | null;
+  /** QR deadline; becomes the fixed activation deadline once pairing is accepted. */
   expiresAt: string;
 };
 export const ACCOUNT_ID = /^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9_-]{0,63}$/;

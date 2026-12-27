@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { usePolling } from '@/app/_components/use-polling';
+import { usePairingPolling } from '@/app/lines/use-pairing-polling';
 import { createLineAction } from '@/app/lines/actions';
 import { message, pairingReadFailure, request } from '@/app/lines/account-request';
 import { ACCOUNT_ID, type AccountsPayload, type LinkSession, type WhatsAppAccount } from '@/src/lib/account-types';
@@ -95,22 +96,27 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
   // Keyed on the id, not the session: each poll replaces the session object,
   // and polling must not restart itself every time it does.
   const sessionId = session?.id;
-  const sessionExpiresAt = session?.expiresAt;
+  const currentSession = useRef(session);
+  currentSession.current = session;
   const pollSession = useCallback(async () => {
-    if (!sessionId || !sessionExpiresAt) return;
+    if (!sessionId) return true;
     try {
       const next = await request<LinkSession>(`/api/accounts/link-sessions/${sessionId}`);
+      if (currentSession.current?.id !== sessionId) return true;
       setSession((current) => current?.id === next.id ? next : current);
       setPairingError(null);
-      if (next.state !== 'waiting') await refresh();
+      // The ordinary account poll resumes immediately when pairing finishes.
+      return true;
     } catch (cause) {
-      setPairingError(pairingReadFailure(cause, sessionExpiresAt));
+      if (currentSession.current?.id !== sessionId) return true;
+      setPairingError(pairingReadFailure(cause, currentSession.current.expiresAt, Boolean(currentSession.current.qrDataUrl)));
+      return false;
     }
-  }, [sessionId, sessionExpiresAt, refresh]);
+  }, [sessionId]);
 
   const waiting = session?.state === 'waiting';
   usePolling(refresh, 5000, !waiting && !busy);
-  usePolling(pollSession, 2000, Boolean(waiting && (!pairingError || pairingError.retryable)));
+  usePairingPolling(pollSession, sessionId, Boolean(waiting && (!pairingError || pairingError.retryable)));
 
   const existingConnection = accounts?.find((account) => account.connected === true &&
     (linkedAccountIds === undefined || linkedAccountIds.includes(account.id) || session?.accountId === account.id));

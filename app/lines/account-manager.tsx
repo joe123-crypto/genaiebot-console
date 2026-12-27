@@ -16,6 +16,7 @@ import { displayStamp } from '@/src/lib/timezone';
 import { useDisplayTimezone } from '@/app/_components/timezone-context';
 import { ConfirmDialog } from '@/app/_components/confirm-dialog';
 import { usePolling } from '@/app/_components/use-polling';
+import { usePairingPolling } from './use-pairing-polling';
 import { createLineAction, setContactLineAction, syncLineNumberAction } from '@/app/lines/actions';
 import { FIRST_LINE_ID, lineRows } from '@/src/domains/line-edit';
 import { LINE_UNKNOWN, lineAvailability } from '@/src/domains/line-availability';
@@ -99,7 +100,8 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
   const [session, setSession] = useState<LinkSession | null>(null);
   const [pairingError, setPairingError] = useState<ReturnType<typeof pairingReadFailure> | null>(null);
   const sessionId = session?.id;
-  const sessionExpiresAt = session?.expiresAt;
+  const currentSession = useRef(session);
+  currentSession.current = session;
   const sessionWaiting = session?.state === 'waiting';
 
   const refresh = useCallback(() => {
@@ -139,22 +141,24 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
     } finally { configuring.current.delete(id); }
   }, [configWrites, configCapabilities, refreshMembership]);
   const pollSession = useCallback(async () => {
-    if (!sessionId || !sessionExpiresAt) return;
+    if (!sessionId) return true;
     try {
       const next = await request<LinkSession>(`/api/accounts/link-sessions/${sessionId}`);
+      if (currentSession.current?.id !== sessionId) return true;
       setSession((current) => current?.id === sessionId ? next : current);
       setPairingError(null);
-      if (next.state !== 'waiting') await refresh();
+      // Ordinary account/membership polls resume immediately on a terminal state.
       if (next.state === 'connected') void ensureLineConfig(next.accountId);
+      return true;
     } catch (error) {
-      setPairingError(pairingReadFailure(error, sessionExpiresAt));
-      // A timed-out poll may have activated the account; reconcile live state.
-      await refresh();
+      if (currentSession.current?.id !== sessionId) return true;
+      setPairingError(pairingReadFailure(error, currentSession.current.expiresAt, Boolean(currentSession.current.qrDataUrl)));
+      return false;
     }
-  }, [sessionId, sessionExpiresAt, refresh, ensureLineConfig]);
-  usePolling(refresh, sessionWaiting ? 5000 : 30_000, !busy, !sessionWaiting);
-  usePolling(refreshMembership, 60_000, !busy, true);
-  usePolling(pollSession, 2000, Boolean(sessionWaiting && (!pairingError || pairingError.retryable)));
+  }, [sessionId, ensureLineConfig]);
+  usePolling(refresh, 30_000, !busy && !sessionWaiting, true);
+  usePolling(refreshMembership, 60_000, !busy && !sessionWaiting, true);
+  usePairingPolling(pollSession, sessionId, Boolean(sessionWaiting && (!pairingError || pairingError.retryable)));
   useEffect(() => {
     function update() { setAvailable(navigator.onLine && document.visibilityState === 'visible'); }
     update();
@@ -460,7 +464,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
             <p>On your phone, open WhatsApp → Linked devices → Link a device, then scan this code.</p>
             {/* Gateway-provided PNG data only; never persist or optimize pairing QR codes. */}
             {session.qrDataUrl ? <img src={session.qrDataUrl} width={280} height={280} alt={`WhatsApp pairing QR code for ${session.accountId}`} /> : <p>Finishing WhatsApp connection…</p>}
-            <p className="card-note">After scanning, keep WhatsApp open while login finishes. Slow networks can take a few minutes. Closing this dialog stops checks; Continue linking reopens the current attempt.</p>
+            <p className="card-note">After scanning, keep WhatsApp open while login finishes. Slow networks can take a few minutes. Your bot keeps connecting if you close this dialog; Continue linking shows its progress.</p>
             {pairingError ? <p>{pairingError.detail}{pairingError.retryable ? ' Checking again automatically…' : ''}</p> : null}
             {pairingError && !pairingError.retryable ? <button className="btn" onClick={() => setPairingError(null)}>Check pairing status</button> : null}
           </> : <>

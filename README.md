@@ -605,16 +605,23 @@ Existing reply policies are preserved. `REPLIES_DISABLED=1` blocks starting the
 default account; after removing it, use Start explicitly. Messages already
 submitted to WhatsApp may still arrive after stopping an account.
 
-Idle status is checked every thirty seconds, every five seconds during pairing,
-and pairing every two seconds, only while visible and online. Pairing sessions
-last up to three minutes. Temporary pairing read failures automatically retry the
-same session and retain its QR; no Link action is replayed. Retries stop after
-the session deadline plus a one-minute response grace period, or immediately for
-access refusals and missing sessions. After a confirmed scan the QR disappears
+Idle status is checked every thirty seconds. During pairing, routine account and
+membership polling pause and the console reads only the worker's pairing result,
+every two seconds while visible and online. Temporary failures back off to four,
+eight, then fifteen seconds; successful reads restore the two-second interval.
+Returning online or to the visible page checks immediately. No Link action is
+replayed. The native QR lifetime stays three minutes. Once WhatsApp accepts the
+pairing, activation gets a separate, fixed five-minute deadline. The QR disappears
 while the bot finishes connecting; success requires a live connected line.
-Deploy the companion `integrations/genaebot-whatsapp-slow-network.patch` for that
-activation handling. Closing the dialog
-stops checks; Continue linking reopens the attempt. Failed account reads replace connection
+The creator's console reservation covers the maximum eight-minute attempt.
+Retries allow a one-minute response grace period; a browser that missed acceptance
+also allows for activation after its last QR snapshot. Access refusals and missing
+sessions stop automatic reads immediately.
+
+Deploy the companion `integrations/genaebot-whatsapp-slow-network.patch` before the
+console. The bot's serialized worker continues when the browser is closed or
+offline; Continue linking shows the same attempt's latest progress. Process
+restarts retain the existing saved-login recovery behavior. Failed account reads replace connection
 badges with unavailable status and disable actions until a successful refresh.
 Configured membership counts load separately and remain distinct from delivery
 or socket state. Overnight standby stays authoritative (wake 05:45 Africa/Algiers).

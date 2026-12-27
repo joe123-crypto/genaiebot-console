@@ -17,6 +17,7 @@ vi.mock("@/src/lib/account-client", async (original) => ({
 import { apiOperator } from "@/src/lib/auth";
 import { getWorkspace, loadWorkspace, parseLineRegistry, type Workspace } from "@/src/lib/workspace";
 import { PRESETS } from "@/src/domains/workspace-access";
+import type { LinkSession } from '@/src/lib/account-types';
 import { GET, POST } from "@/app/api/accounts/[[...path]]/route";
 
 const OWNER = { uid: "uid-owner", email: "o@example.com", name: "Olive" };
@@ -24,7 +25,7 @@ const BOB = { uid: "uid-bob", email: "b@example.com", name: "Bob" };
 const SID = "11111111-2222-3333-4444-555555555555";
 const account = (fields: Record<string, unknown> = {}) => ({ id: "sales", number: null, enabled: true, linked: false, running: false,
   connected: false, repliesEnabled: false, startBlockedReason: null, hasError: false, pairingSessionId: null, ...fields });
-const session = (state = "waiting") => ({ id: SID, accountId: "sales", state, qrDataUrl: state === "waiting" ? "data:image/png;base64,AAAA" : null,
+const session = (state: LinkSession['state'] = "waiting"): LinkSession => ({ id: SID, accountId: "sales", state, qrDataUrl: state === "waiting" ? "data:image/png;base64,AAAA" : null,
   expiresAt: new Date(Date.now() + 180_000).toISOString() });
 const context = (path: string[] = []) => ({ params: Promise.resolve({ path }) });
 const get = (path: string[] = []) => GET(new Request("http://localhost:3000/api/accounts"), context(path));
@@ -47,9 +48,46 @@ beforeEach(() => {
   vi.mocked(getWorkspace).mockImplementation(async () => workspace());
   vi.mocked(loadWorkspace).mockImplementation(async () => workspace());
 });
-afterEach(() => { mockRequest.mockReset(); });
+afterEach(() => { mockRequest.mockReset(); vi.useRealTimers(); });
 
 describe("pairing a line in a shared workspace", () => {
+  it('reserves the creator through late activation even when their browser stops polling', async () => {
+    vi.useFakeTimers();
+    const start = Date.parse('2026-12-27T12:00:00Z');
+    vi.setSystemTime(start);
+    as(BOB);
+    const qr = session();
+    mockRequest.mockResolvedValueOnce(qr);
+    await post([], { id: 'sales' });
+    const recorded = () => (fake.read('workspaces/w-shared01')!.linkSessions as Record<string, { uid: string; expiresAt: number }>)[SID];
+    expect(recorded().expiresAt).toBe(start + 480_000);
+
+    // An unrelated transaction after the original QR deadline must retain Bob's ownership.
+    vi.setSystemTime(start + 300_000);
+    const { recordSession } = await import('@/src/lib/line-registry');
+    await recordSession(OWNER, workspace(), { ...qr, id: '22222222-2222-3333-4444-555555555555', accountId: 'other' });
+    as(OWNER);
+    expect((await get(['link-sessions', SID])).status).toBe(403);
+    expect((await post(['sales', 'link'])).status).toBe(409);
+    expect(recorded().uid).toBe(BOB.uid);
+
+    // Resuming after a late accepted scan neither shortens nor slides the reservation.
+    as(BOB);
+    mockRequest.mockResolvedValueOnce({ ...qr, qrDataUrl: null, expiresAt: new Date(start + 479_000).toISOString() });
+    expect((await post(['sales', 'link'])).status).toBe(200);
+    expect(recorded().expiresAt).toBe(start + 480_000);
+  });
+
+  it.each(['expired', 'failed'] as const)('releases an observed %s attempt without attributing a linked account', async state => {
+    as(BOB);
+    mockRequest.mockResolvedValueOnce(session());
+    await post([], { id: 'sales' });
+    mockRequest.mockResolvedValueOnce(session(state));
+    expect((await get(['link-sessions', SID])).status).toBe(200);
+    expect(fake.read('workspaces/w-shared01')!.linkSessions).toEqual({});
+    expect(fake.read('workspaces/w-shared01')!.lineLinkedBy).toEqual({});
+  });
+
   it("keeps a member's QR code theirs: others see who is linking, not the attempt", async () => {
     as(BOB);
     mockRequest.mockResolvedValueOnce(session());

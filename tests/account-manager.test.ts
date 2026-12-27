@@ -392,7 +392,7 @@ describe('WhatsApp account management', () => {
     expect(screen.getByRole('img', { name: /pairing QR code for sales/ })).toBeTruthy();
     expect(screen.getByText(/Checking again automatically/)).toBeTruthy();
     failing = false; scans = true;
-    await advance(2000);
+    await advance(4000);
     expect(screen.getByText('WhatsApp linked and the account is active.')).toBeTruthy();
     expect(mutations()).toEqual(['/api/accounts']);
   });
@@ -417,6 +417,22 @@ describe('WhatsApp account management', () => {
     expect(reads).toBe(1);
   });
 
+  it('suspends routine account and membership reads during pairing and refreshes them on completion', async () => {
+    render(createElement(AccountManager, { writesEnabled: true })); await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Add line' }));
+    fireEvent.change(screen.getByLabelText('Line name'), { target: { value: 'sales' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate QR code' })); await settle();
+    const routine = () => calls.filter(call => call.method === 'GET' &&
+      ['/api/accounts', '/api/account-membership'].includes(call.url)).length;
+    const before = routine();
+    await advance(60_000);
+    expect(routine()).toBe(before);
+    scans = true;
+    await advance(2000);
+    expect(screen.getByText('WhatsApp linked and the account is active.')).toBeTruthy();
+    expect(routine()).toBe(before + 2);
+  });
+
   it('bounds automatic retries when the bot stays unreachable past the attempt deadline', async () => {
     render(createElement(AccountManager, { writesEnabled: true })); await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Add line' }));
@@ -431,7 +447,7 @@ describe('WhatsApp account management', () => {
       }
       return original(input, init);
     });
-    vi.setSystemTime(new Date('2026-11-06T00:03:01Z'));
+    vi.setSystemTime(new Date('2026-11-06T00:08:01Z'));
     await advance(2000);
     expect(screen.queryByText(/Checking again automatically/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Check pairing status' })).toBeTruthy();

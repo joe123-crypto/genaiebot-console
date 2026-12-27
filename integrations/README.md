@@ -8,8 +8,20 @@ are reconciled without generating a replacement QR or replaying an uncertain
 start. Native expiry and explicit login failures remain terminal; the native
 three-minute QR lifetime is unchanged.
 
+The persistent account-control process owns a bounded pairing worker. Browser
+status reads return its latest result and do not drive gateway operations.
+Worker ticks and account actions share an exclusive operation guard; busy actions
+retain the existing 409 response. Closing the browser leaves the worker active.
+After acceptance, activation gets a fixed five-minute deadline, without extending
+the QR lifetime. Temporary worker failures retry after four, eight, then fifteen
+seconds; success restores two seconds. Completion, failure, expiry, and controller
+shutdown cancel scheduled work. Gateway transport settings remain unchanged.
+
 Deploy this bot change before releasing the console update. The public session
-contract is unchanged: `waiting` with a null QR means activation is finishing.
+shape is unchanged: `waiting` with a null QR means activation is finishing.
+`expiresAt` then reports the activation deadline. The console reserves session
+ownership through the maximum eight-minute attempt before the browser can leave.
+Observed terminal failures release that reservation.
 
 ```sh
 git apply --check /path/to/genaiebot_console/integrations/genaebot-whatsapp-slow-network.patch
@@ -18,8 +30,9 @@ node --test workspace/lib/console_accounts.test.mjs
 python3 deploy/test_console_accounts.py
 ```
 
-Regression tests simulate a slow scan, temporary failures, a delayed socket,
-and lost acknowledgements. A real phone on a slow connection is still required
+Regression tests cover late scans, fixed deadlines, temporary failures, delayed
+sockets, lost acknowledgements, concurrency, and shutdown. A process-level bridge
+test verifies completion without browser polls. A real phone on a slow connection is still required
 to verify the reported WhatsApp loading screen end to end.
 
 # Random delivery across platforms
