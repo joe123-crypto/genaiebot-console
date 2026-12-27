@@ -605,9 +605,16 @@ Existing reply policies are preserved. `REPLIES_DISABLED=1` blocks starting the
 default account; after removing it, use Start explicitly. Messages already
 submitted to WhatsApp may still arrive after stopping an account.
 
-Status is checked every five seconds and pairing every two seconds, only while
-visible and online. Pairing sessions last up to three minutes. Closing the dialog
-stops checks; Continue linking reopens the attempt. Failed reads replace connection
+Idle status is checked every thirty seconds, every five seconds during pairing,
+and pairing every two seconds, only while visible and online. Pairing sessions
+last up to three minutes. Temporary pairing read failures automatically retry the
+same session and retain its QR; no Link action is replayed. Retries stop after
+the session deadline plus a one-minute response grace period, or immediately for
+access refusals and missing sessions. After a confirmed scan the QR disappears
+while the bot finishes connecting; success requires a live connected line.
+Deploy the companion `integrations/genaebot-whatsapp-slow-network.patch` for that
+activation handling. Closing the dialog
+stops checks; Continue linking reopens the attempt. Failed account reads replace connection
 badges with unavailable status and disable actions until a successful refresh.
 Configured membership counts load separately and remain distinct from delivery
 or socket state. Overnight standby stays authoritative (wake 05:45 Africa/Algiers).

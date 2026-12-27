@@ -30,6 +30,7 @@ async function advance(ms: number) { await act(async () => { vi.advanceTimersByT
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-06T00:00:00Z'));
   accounts = [{ ...account }]; calls = []; failRead = false; scans = false; pairingBusy = false;
   pairingAccount = 'sales'; failUnlink = false; failLink = false; waitForUnlink = null;
   deferUnlink = false; configApplying = false; groupCount = null;
@@ -371,6 +372,72 @@ describe('WhatsApp account management', () => {
     scans = true; await advance(2000);
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.getByText('WhatsApp linked and the account is active.')).toBeTruthy();
+  });
+
+  it.each([502, 503, 504, 'network'])('recovers automatically after a temporary pairing read failure (%s)', async (failure) => {
+    render(createElement(AccountManager, { writesEnabled: true })); await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Add line' }));
+    fireEvent.change(screen.getByLabelText('Line name'), { target: { value: 'sales' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate QR code' })); await settle();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let failing = true;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes('/link-sessions/') && failing) {
+        if (failure === 'network') throw new TypeError('Failed to fetch');
+        return Response.json({ error: 'Gateway temporarily unavailable' }, { status: failure as number });
+      }
+      return original(input, init);
+    });
+    await advance(2000);
+    expect(screen.getByRole('img', { name: /pairing QR code for sales/ })).toBeTruthy();
+    expect(screen.getByText(/Checking again automatically/)).toBeTruthy();
+    failing = false; scans = true;
+    await advance(2000);
+    expect(screen.getByText('WhatsApp linked and the account is active.')).toBeTruthy();
+    expect(mutations()).toEqual(['/api/accounts']);
+  });
+
+  it('stops automatic pairing reads after access is refused', async () => {
+    render(createElement(AccountManager, { writesEnabled: true })); await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Add line' }));
+    fireEvent.change(screen.getByLabelText('Line name'), { target: { value: 'sales' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate QR code' })); await settle();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let reads = 0;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes('/link-sessions/')) {
+        reads++;
+        return Response.json({ error: 'Access denied' }, { status: 403 });
+      }
+      return original(input, init);
+    });
+    await advance(2000);
+    expect(screen.getByRole('button', { name: 'Check pairing status' })).toBeTruthy();
+    await advance(10_000);
+    expect(reads).toBe(1);
+  });
+
+  it('bounds automatic retries when the bot stays unreachable past the attempt deadline', async () => {
+    render(createElement(AccountManager, { writesEnabled: true })); await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Add line' }));
+    fireEvent.change(screen.getByLabelText('Line name'), { target: { value: 'sales' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate QR code' })); await settle();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let reads = 0;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes('/link-sessions/')) {
+        reads++;
+        return Response.json({ error: 'Gateway temporarily unavailable' }, { status: 503 });
+      }
+      return original(input, init);
+    });
+    vi.setSystemTime(new Date('2026-11-06T00:03:01Z'));
+    await advance(2000);
+    expect(screen.queryByText(/Checking again automatically/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Check pairing status' })).toBeTruthy();
+    await advance(10_000);
+    expect(reads).toBe(1);
+    expect(mutations()).toEqual(['/api/accounts']);
   });
 });
 

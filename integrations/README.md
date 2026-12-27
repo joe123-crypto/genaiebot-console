@@ -1,3 +1,27 @@
+# WhatsApp pairing on slow connections
+
+`genaebot-whatsapp-slow-network.patch` targets companion bot commit `2469226`.
+It preserves pairing sessions after temporary gateway/status failures and keeps
+the confirmed scan while activation finishes. A running channel is not reported
+as connected until live status confirms it. Lost login/start acknowledgements
+are reconciled without generating a replacement QR or replaying an uncertain
+start. Native expiry and explicit login failures remain terminal; the native
+three-minute QR lifetime is unchanged.
+
+Deploy this bot change before releasing the console update. The public session
+contract is unchanged: `waiting` with a null QR means activation is finishing.
+
+```sh
+git apply --check /path/to/genaiebot_console/integrations/genaebot-whatsapp-slow-network.patch
+git apply /path/to/genaiebot_console/integrations/genaebot-whatsapp-slow-network.patch
+node --test workspace/lib/console_accounts.test.mjs
+python3 deploy/test_console_accounts.py
+```
+
+Regression tests simulate a slow scan, temporary failures, a delayed socket,
+and lost acknowledgements. A real phone on a slow connection is still required
+to verify the reported WhatsApp loading screen end to end.
+
 # Random delivery across platforms
 
 `genaebot-random-delivery.patch` targets companion bot commit

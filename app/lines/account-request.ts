@@ -26,3 +26,11 @@ export async function request<T>(url: string, body?: Record<string, unknown>): P
 }
 
 export const message = (error: unknown) => error instanceof Error ? error.message : 'Account controls are unavailable.';
+
+/** Retry reads of the same attempt after transport failures; never replay Link. */
+export function pairingReadFailure(error: unknown, expiresAt: string) {
+  const temporary = !(error instanceof AccountRequestError) ||
+    [408, 409, 429, 500, 502, 503, 504].includes(error.status);
+  // Leave time for a slow final response, but don't poll an unreachable bot forever.
+  return { detail: message(error), retryable: temporary && Date.now() < Date.parse(expiresAt) + 60_000 };
+}

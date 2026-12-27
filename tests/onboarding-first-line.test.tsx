@@ -37,6 +37,7 @@ const step = (props: Record<string, unknown> = {}) =>
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-26T00:00:00Z'));
   accounts = [invented({ configured: true })]; posts = []; scanned = false; expired = false; pairingAccountId = 'default';
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
@@ -209,7 +210,7 @@ describe('the onboarding WhatsApp step', () => {
     step(); await settle();
     expired = true;
     await advance(2000); await settle();
-    expect(screen.getByText(/That code expired/)).toBeTruthy();
+    expect(screen.getByText(/pairing attempt expired/)).toBeTruthy();
     await advance(10000); await settle();
     expect(posts).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Generate new QR code' })); await settle();
@@ -221,6 +222,50 @@ describe('the onboarding WhatsApp step', () => {
     expect((screen.getByRole('button', { name: 'Generate QR code' }) as HTMLButtonElement).disabled).toBe(true);
     expect(posts).toEqual([]);
     expect(screen.getByText(/cannot link WhatsApp numbers/)).toBeTruthy();
+  });
+
+  it.each([503, 504, 'network'])('continues checking the same QR after a temporary failure (%s)', async (failure) => {
+    createLine.mockResolvedValue({ ok: true });
+    step(); await settle();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    let failing = true;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes('/link-sessions/') && failing) {
+        if (failure === 'network') throw new TypeError('Failed to fetch');
+        return Response.json({ error: 'Gateway temporarily unavailable' }, { status: failure as number });
+      }
+      return original(input, init);
+    });
+    await advance(2000); await settle();
+    expect(screen.getByAltText('WhatsApp pairing QR code')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Checking again automatically');
+    failing = false; scanned = true;
+    await advance(2000); await settle();
+    expect(screen.getByText(/WhatsApp is connected/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(posts).toHaveLength(1);
+    expect(createLine).toHaveBeenCalledExactlyOnceWith('default');
+  });
+
+  it('waits for confirmed activation after the QR disappears without starting another login', async () => {
+    createLine.mockResolvedValue({ ok: true });
+    step(); await settle();
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      if (String(input).includes('/link-sessions/') && !scanned) {
+        return Response.json({ ...await response.json(), qrDataUrl: null });
+      }
+      return response;
+    });
+    await advance(2000); await settle();
+    expect(screen.getByText('Finishing WhatsApp connection…')).toBeTruthy();
+    expect(createLine).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    scanned = true;
+    await advance(2000); await settle();
+    expect(screen.getByText(/WhatsApp is connected/)).toBeTruthy();
+    expect(posts).toHaveLength(1);
   });
 
   it('keeps the line and says why when the bot cannot configure it', async () => {
