@@ -5,7 +5,7 @@ import { InfoPopover } from "@/app/_components/info-popover";
 
 import { IconButton } from "@/app/_components/icon-button";
 import { Plus, RefreshCw, X } from "lucide-react";
-import { AccountRequestError, message, pairingReadFailure, request } from './account-request';
+import { AccountRequestError, message, pairingReadFailure, request, requestPairingStatus } from './account-request';
 
 import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
 
@@ -100,6 +100,7 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
   const [session, setSession] = useState<LinkSession | null>(null);
   const [pairingError, setPairingError] = useState<ReturnType<typeof pairingReadFailure> | null>(null);
   const sessionId = session?.id;
+  const pairingValidator = useRef<{ id: string; etag: string | null } | null>(null);
   const currentSession = useRef(session);
   currentSession.current = session;
   const sessionWaiting = session?.state === 'waiting';
@@ -143,8 +144,11 @@ export function AccountManager({ writesEnabled = false, configWrites = false, me
   const pollSession = useCallback(async () => {
     if (!sessionId) return true;
     try {
-      const next = await request<LinkSession>(`/api/accounts/link-sessions/${sessionId}`);
+      const result = await requestPairingStatus(sessionId, pairingValidator.current?.id === sessionId ? pairingValidator.current.etag : null);
       if (currentSession.current?.id !== sessionId) return true;
+      pairingValidator.current = { id: sessionId, etag: result.etag };
+      if (!result.session) { setPairingError(null); return true; }
+      const next = result.session;
       setSession((current) => current?.id === sessionId ? next : current);
       setPairingError(null);
       // Ordinary account/membership polls resume immediately on a terminal state.

@@ -9,7 +9,7 @@ import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { usePolling } from '@/app/_components/use-polling';
 import { usePairingPolling } from '@/app/lines/use-pairing-polling';
 import { createLineAction } from '@/app/lines/actions';
-import { message, pairingReadFailure, request } from '@/app/lines/account-request';
+import { message, pairingReadFailure, request, requestPairingStatus } from '@/app/lines/account-request';
 import { ACCOUNT_ID, type AccountsPayload, type LinkSession, type WhatsAppAccount } from '@/src/lib/account-types';
 import type { WriteCapabilities } from '@/src/lib/types';
 import { canCreateLine } from '@/src/lib/write-capabilities';
@@ -96,13 +96,17 @@ export function FirstLineLink({ writesEnabled, configWrites, nextHref, linkedAcc
   // Keyed on the id, not the session: each poll replaces the session object,
   // and polling must not restart itself every time it does.
   const sessionId = session?.id;
+  const pairingValidator = useRef<{ id: string; etag: string | null } | null>(null);
   const currentSession = useRef(session);
   currentSession.current = session;
   const pollSession = useCallback(async () => {
     if (!sessionId) return true;
     try {
-      const next = await request<LinkSession>(`/api/accounts/link-sessions/${sessionId}`);
+      const result = await requestPairingStatus(sessionId, pairingValidator.current?.id === sessionId ? pairingValidator.current.etag : null);
       if (currentSession.current?.id !== sessionId) return true;
+      pairingValidator.current = { id: sessionId, etag: result.etag };
+      if (!result.session) { setPairingError(null); return true; }
+      const next = result.session;
       setSession((current) => current?.id === next.id ? next : current);
       setPairingError(null);
       // The ordinary account poll resumes immediately when pairing finishes.

@@ -609,6 +609,12 @@ Idle status is checked every thirty seconds. During pairing, routine account and
 membership polling pause and the console reads only the worker's pairing result,
 every two seconds while visible and online. Temporary failures back off to four,
 eight, then fifteen seconds; successful reads restore the two-second interval.
+Both pairing screens keep the current QR in memory and send a private snapshot
+validator on subsequent reads. Unchanged snapshots return HTTP 304 without an
+image or JSON body; rotated QR codes and activation/terminal changes return the
+full session. Every read, including 304, checks fresh creator ownership. Older
+bots without validators retain the existing full-response behavior. No QR or
+validator is written to browser storage.
 Returning online or to the visible page checks immediately. No Link action is
 replayed. The native QR lifetime stays three minutes. Once WhatsApp accepts the
 pairing, activation gets a separate, fixed five-minute deadline. The QR disappears
@@ -628,6 +634,11 @@ or socket state. Overnight standby stays authoritative (wake 05:45 Africa/Algier
 
 For the isolated worktree, install dependencies and run `npm run dev` from that
 worktree. Do not start a second bot gateway against the same WhatsApp credentials.
+The companion patch also adds sanitized initial-pairing diagnostics for QR,
+registration, persistence, socket replacement and activation. The pinned adapter
+already disables full-history sync. These changes reduce response traffic and
+make failures diagnosable; an affected +263 account must still be tested after an
+authorized rollout before calling its login problem resolved.
 Tests cover simulated scans and the pinned gateway SDK; a real QR scan requires
 the account owner's phone.
 

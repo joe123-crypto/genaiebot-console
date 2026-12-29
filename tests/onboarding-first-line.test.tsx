@@ -371,3 +371,23 @@ describe('the onboarding WhatsApp step', () => {
     expect(replace).toHaveBeenCalledWith('/onboarding/campaign');
   });
 });
+
+it('keeps the onboarding QR across unchanged responses and applies a rotated QR', async () => {
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  const tag = `"pairing-${'a'.repeat(64)}"`;
+  let rotated = false;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (!String(input).includes('/link-sessions/')) return original(input, init);
+    if (new Headers(init?.headers).get('if-none-match') === tag && !rotated)
+      return new Response(null, { status: 304, headers: { ETag: tag } });
+    return Response.json({ id: SESSION, accountId: pairingAccountId, state: 'waiting',
+      qrDataUrl: rotated ? 'data:image/png;base64,Yg==' : 'data:image/png;base64,YQ==', expiresAt: '2026-11-26T00:02:00Z' },
+      { headers: { ETag: rotated ? `"pairing-${'b'.repeat(64)}"` : tag } });
+  });
+  step(); await settle();
+  await advance(2000); await advance(2000);
+  expect(screen.getByAltText('WhatsApp pairing QR code').getAttribute('src')).toBe('data:image/png;base64,YQ==');
+  rotated = true; await advance(2000);
+  expect(screen.getByAltText('WhatsApp pairing QR code').getAttribute('src')).toBe('data:image/png;base64,Yg==');
+  expect(posts).toHaveLength(1);
+});
