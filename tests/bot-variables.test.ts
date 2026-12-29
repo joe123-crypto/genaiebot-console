@@ -24,6 +24,7 @@ const TEMPLATE: Record<string, string> = {
   APP_BASE_URL: "https://agent.example",
   RAILWAY_SERVICE_ID: "the-template-service",
   GENAIE_OVERNIGHT_STANDBY: "1",
+  GENAIE_ARCHIVE_IDLE_RETIREMENT: "1",
   GENAIE_CAMPAIGN_TRANSPORT: "rpc-once",
   MALLOC_ARENA_MAX: "2",
   GENAIE_CAMPAIGN_DELETION: "1",
@@ -89,7 +90,7 @@ describe("a new bot's variables", () => {
   it("leaves out the gateway's release-profile trials, so a bot runs the baseline", () => {
     // genaebot's release job switches these on the gateway alone; absent, each
     // is its baseline default. Copied, a trial would spread to every bot.
-    for (const name of ["GENAIE_OVERNIGHT_STANDBY", "GENAIE_CAMPAIGN_TRANSPORT", "MALLOC_ARENA_MAX"]) {
+    for (const name of ["GENAIE_OVERNIGHT_STANDBY", "GENAIE_ARCHIVE_IDLE_RETIREMENT", "GENAIE_CAMPAIGN_TRANSPORT", "MALLOC_ARENA_MAX"]) {
       expect(variables[name], name).toBeUndefined();
     }
     for (const name of RELEASE_PROFILE) expect(name in variables, name).toBe(false);
