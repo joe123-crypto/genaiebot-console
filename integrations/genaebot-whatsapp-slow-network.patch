@@ -11,7 +11,7 @@ index 202efc7..db02dc5 100644
                  deploy/railway/whatsapp-group-activity.test.mjs \
                  deploy/railway/whatsapp-group-discovery.integration.test.mjs \
 diff --git a/README.md b/README.md
-index 1a5473d..627f269 100644
+index 1a5473d..6a42942 100644
 --- a/README.md
 +++ b/README.md
 @@ -1720,8 +1720,18 @@ Unknown write outcomes are never replayed. Status is refused while a saved
@@ -35,7 +35,7 @@ index 1a5473d..627f269 100644
  Native pairing is checked before conflicting controls, including after API restart.
  
  The default account's explicit enabled flag is now preserved on boot; absent
-@@ -2478,3 +2488,15 @@ Facebook checks expiry before Post; Telegram checks before every send and retry.
+@@ -2478,3 +2488,20 @@ Facebook checks expiry before Post; Telegram checks before every send and retry.
  `GENAIE_GROUP_ACTIONS=0` disables random-delivery editing. No mode change retries
  an uncertain delivery. Turning off restores future fixed runs without replaying
  past runs. At 22:00 untouched targets become deferred, without carryover.
@@ -51,6 +51,11 @@ index 1a5473d..627f269 100644
 +reads. Unchanged snapshots return bodyless HTTP 304 responses; QR rotation,
 +activation deadlines and terminal states still return the full compatible session.
 +See the [account API notes](deploy/railway/README.md#conditional-pairing-status-reads).
++
++New WhatsApp QR sockets now require a Web revision checked within thirty seconds,
++rather than reusing the ordinary six-hour reconnect cache. A failed lookup still
++observes its one-minute retry delay and uses the established safe fallback.
++See [pairing revision freshness](deploy/railway/README.md#pairing-revision-freshness).
 diff --git a/deploy/railway/Dockerfile b/deploy/railway/Dockerfile
 index 306abb8..4aeca80 100644
 --- a/deploy/railway/Dockerfile
@@ -64,7 +69,7 @@ index 306abb8..4aeca80 100644
  ENV NODE_OPTIONS="--import=/usr/local/lib/genaie/whatsapp-lid-loader.mjs"
  RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/sync-public-prompt.py \
 diff --git a/deploy/railway/README.md b/deploy/railway/README.md
-index aee8b69..c68a54a 100644
+index aee8b69..1428b90 100644
 --- a/deploy/railway/README.md
 +++ b/deploy/railway/README.md
 @@ -1160,6 +1160,21 @@ new `workspace/lib/console_accounts.mjs`. Deploy the backend before enabling the
@@ -89,7 +94,7 @@ index aee8b69..c68a54a 100644
  Firestore configuration inside those responses has a separate three-minute,
  process-shared display cache at `$GENAIE_FIRESTORE_DIR/console-config.json`
  (default `$OPENCLAW_STATE_DIR/runtime/firestore`). Private cache and lock files
-@@ -1995,3 +2010,46 @@ Facebook checks expiry before Post and Telegram before every send/retry.
+@@ -1995,3 +2010,66 @@ Facebook checks expiry before Post and Telegram before every send/retry.
  without carryover. Before rolling backend support back, disable the workspace
  mode and retain today's submitted/uncertain receipts. Release through the same
  validated pipeline and quiet-period checks as any other bot change.
@@ -136,6 +141,26 @@ index aee8b69..c68a54a 100644
 +A real HTTP regression reproduces 42 reads with six QR revisions and verifies
 +more than 80% fewer response-body bytes. This reduces console response traffic;
 +it does not measure or alter the phone-to-WhatsApp handshake.
++
++### Pairing revision freshness
++
++Initial QR sockets and their bounded native replacement sockets pass a thirty-second
++maximum revision-cache age to the existing WhatsApp Web version resolver. The
++ordinary six-hour cache remains in use for established-account reconnects. On
++2026-12-29, the affected line repeatedly issued QRs with revision `1061028956`,
++then ended with QR timeout 408 without login confirmation; a live lookup from the
++same gateway returned revision `1061035141`. An Algerian control completed pairing
++through the same gateway. This demonstrates a stale-cache exposure; the affected
++phone must still complete a controlled retry before its incident is called resolved.
++
++A successful lookup sets both its fetch time and ordinary expiry. Pairing sockets
++reuse it for at most thirty seconds, including the usual immediate post-515
++restart. Failed lookups retain the independent sixty-second backoff, so repeated
++QR requests cannot cause an outbound lookup storm. Version rejection remains
++account-local and is recorded only by the existing explicit setup-rejection path;
++a QR that is simply not scanned does not blacklist any revision. No credentials,
++protocol protections, pinned transport packages, QR lifetime or activation deadline
++are changed.
 diff --git a/deploy/railway/console-accounts.integration.test.mjs b/deploy/railway/console-accounts.integration.test.mjs
 index 8126ec9..ed58aaf 100644
 --- a/deploy/railway/console-accounts.integration.test.mjs
@@ -818,7 +843,7 @@ index e21d243..3d9ce1d 100644
 +  assert.doesNotMatch(JSON.stringify(record), /private|secret/);
 +});
 diff --git a/deploy/railway/whatsapp-lid-loader.mjs b/deploy/railway/whatsapp-lid-loader.mjs
-index f9f4e24..ede2fd7 100644
+index f9f4e24..c3c5fbd 100644
 --- a/deploy/railway/whatsapp-lid-loader.mjs
 +++ b/deploy/railway/whatsapp-lid-loader.mjs
 @@ -17,6 +17,7 @@ const TAKEOVER_HELPER = new URL('./whatsapp-human-takeover.mjs', import.meta.url
@@ -829,6 +854,15 @@ index f9f4e24..ede2fd7 100644
  const CACHE_MARKER = '// GENAIE_WHATSAPP_EXPIRED_CACHE_CLEANUP_V1';
  const CACHE_START = '\t\tif (started || closed) return;\n\t\tstarted = true;\n\t\tconst listen = (event, listener) => {';
  const FROM = 'const from = group ? remoteJid : await socketSession.resolveInboundJid(remoteJid);';
+@@ -243,7 +244,7 @@ export function patchWhatsAppWebVersion(source) {
+   const anchor = 'const { version } = await fetchLatestBaileysVersion();';
+   if (source.split(anchor).length !== 2) throw new Error('WhatsApp web version contract changed; review adapter before upgrading');
+   return `${marker}\nimport { createWhatsAppWebVersionResolver as genaieCreateWhatsAppWebVersionResolver } from ${JSON.stringify(WEB_VERSION_HELPER)};\nconst genaieResolveWhatsAppWebVersion = genaieCreateWhatsAppWebVersionResolver();\n` + source
+-    .replace(anchor, 'const { version } = await genaieResolveWhatsAppWebVersion(fetchLatestBaileysVersion, { authDir });');
++    .replace(anchor, 'const { version } = await genaieResolveWhatsAppWebVersion(fetchLatestBaileysVersion, { authDir, maxAgeMs: typeof opts.onQr === "function" ? 30_000 : undefined });');
+ }
+ 
+ export function patchWhatsAppSocketSecurity(source) {
 @@ -259,6 +260,50 @@ export function patchWhatsAppSocketSecurity(source) {
      .replace(end, end.replace('\n\t});', '\n\t}));'));
  }
@@ -1148,6 +1182,101 @@ index 0000000..e01a330
 +  first.event('credentials_persisted');
 +  assert.equal(f.records.at(-1).socketGeneration, 1);
 +  f.audit.finish();
++});
+diff --git a/deploy/railway/whatsapp-web-version.mjs b/deploy/railway/whatsapp-web-version.mjs
+index fddb6ba..6a7bf5e 100644
+--- a/deploy/railway/whatsapp-web-version.mjs
++++ b/deploy/railway/whatsapp-web-version.mjs
+@@ -60,7 +60,7 @@ export function createWhatsAppWebVersionResolver({ fetchImpl = fetch, now = Date
+   let cached = null;
+   let announced = null;
+   let generation = refreshGeneration;
+-  return async function resolveWhatsAppWebVersion(fallback, { authDir } = {}) {
++  return async function resolveWhatsAppWebVersion(fallback, { authDir, maxAgeMs = ttlMs } = {}) {
+     if (generation !== refreshGeneration) { generation = refreshGeneration; cached = null; }
+     const key = accountKey(authDir), state = versionState(root);
+     const rejected = version => key && Array.isArray(state.rejected[key]) && state.rejected[key].includes(version.join('.'));
+@@ -70,7 +70,13 @@ export function createWhatsAppWebVersionResolver({ fetchImpl = fetch, now = Date
+       return { version };
+     };
+     const fallbackVersion = async () => use(state.lastGood && !rejected(state.lastGood) ? state.lastGood : (await fallback()).version);
+-    if (cached && now() < cached.until) {
++    // Ordinary reconnects may reuse the six-hour cache. New QR sockets need a
++    // recently checked revision: an obsolete revision can still issue QRs that
++    // the phone cannot finish linking. Failed lookups retain their independent
++    // retry delay, so a short pairing cache cannot create a fetch storm.
++    const freshEnough = cached && (cached.version === null ||
++      now() - cached.fetchedAt < Math.max(0, Math.min(ttlMs, maxAgeMs)));
++    if (cached && now() < cached.until && freshEnough) {
+       return cached.version && !rejected(cached.version) ? use(cached.version) : await fallbackVersion();
+     }
+     try {
+@@ -81,7 +87,7 @@ export function createWhatsAppWebVersionResolver({ fetchImpl = fetch, now = Date
+       if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error('no client revision');
+       const version = [2, 3000, revision];
+       if (rejected(version)) throw new Error('revision previously rejected');
+-      cached = { version, until: now() + ttlMs };
++      cached = { version, fetchedAt: now(), until: now() + ttlMs };
+       // Say which revision the socket opens with: a silent success is
+       // indistinguishable from an unpatched adapter when a handshake is refused.
+       if (announced !== revision) {
+diff --git a/deploy/railway/whatsapp-web-version.test.mjs b/deploy/railway/whatsapp-web-version.test.mjs
+index ddb1163..2ccc2fc 100644
+--- a/deploy/railway/whatsapp-web-version.test.mjs
++++ b/deploy/railway/whatsapp-web-version.test.mjs
+@@ -81,7 +81,7 @@ test('the patch replaces the stale lookup upstream still ships', () => {
+   assert.match(upstream, /const \{ version \} = await fetchLatestBaileysVersion\(\);/);
+   const patched = patchWhatsAppWebVersion(upstream);
+   assert.doesNotMatch(patched, /const \{ version \} = await fetchLatestBaileysVersion\(\);/);
+-  assert.match(patched, /await genaieResolveWhatsAppWebVersion\(fetchLatestBaileysVersion, \{ authDir \}\)/);
++  assert.match(patched, /await genaieResolveWhatsAppWebVersion\(fetchLatestBaileysVersion, \{ authDir, maxAgeMs:/);
+   assert.match(patched, /version,/, 'the resolved version must still reach makeWASocket');
+   assert.equal(patchWhatsAppWebVersion(patched), patched);
+ });
+@@ -129,3 +129,44 @@ test('setup rejection forces a fresh lookup and never reuses the rejected revisi
+   const other = resolver([sw(1056685290)], { root });
+   assert.deepEqual(await other.resolve(fallback, { authDir: path.join(root, 'credentials/default') }), { version: [2, 3000, 1056685290] });
+ });
++
++test('new pairing replaces a six-hour cached revision when WhatsApp publishes a new one', async () => {
++  let clock = 0;
++  const f = resolver([sw(1061028956), sw(1061035141)], { now: () => clock });
++  await f.resolve(fallback);
++  clock += 3_600_000;
++  assert.deepEqual(await f.resolve(fallback), { version: [2, 3000, 1061028956] });
++  assert.equal(f.calls.length, 1);
++  assert.deepEqual(await f.resolve(fallback, { maxAgeMs: 30_000 }), { version: [2, 3000, 1061035141] });
++  assert.equal(f.calls.length, 2);
++  clock += 5000;
++  assert.deepEqual(await f.resolve(fallback, { maxAgeMs: 30_000 }), { version: [2, 3000, 1061035141] });
++  assert.equal(f.calls.length, 2, 'the immediate post-pairing restart shares the fresh revision');
++});
++
++test('pairing freshness cannot bypass lookup failure backoff', async () => {
++  let clock = 0;
++  const f = resolver([new Error('offline'), sw(1061035141)], { now: () => clock });
++  await f.resolve(fallback, { maxAgeMs: 30_000 });
++  clock += 30_001;
++  assert.deepEqual(await f.resolve(fallback, { maxAgeMs: 30_000 }), { version: BUNDLED });
++  assert.equal(f.calls.length, 1);
++  clock += 30_000;
++  assert.deepEqual(await f.resolve(fallback, { maxAgeMs: 30_000 }), { version: [2, 3000, 1061035141] });
++  assert.equal(f.calls.length, 2);
++});
++
++test('actual patched factory selects short freshness only for QR sockets', async () => {
++  const patched = patchWhatsAppWebVersion(upstream);
++  const statement = patched.match(/const \{ version \} = await genaieResolveWhatsAppWebVersion\([^;]+;/)?.[0];
++  assert.ok(statement);
++  for (const opts of [{}, { onQr() {} }]) {
++    const calls = [];
++    const run = new Function('genaieResolveWhatsAppWebVersion', 'fetchLatestBaileysVersion', 'authDir', 'opts',
++      `return (async()=>{${statement}return version;})();`);
++    const version = await run(async (fallback, options) => { calls.push(options); return fallback(); },
++      fallback, '/private-not-logged', opts);
++    assert.deepEqual(version, BUNDLED);
++    assert.equal(calls[0].maxAgeMs, typeof opts.onQr === 'function' ? 30_000 : undefined);
++  }
 +});
 diff --git a/deploy/test_console_accounts.py b/deploy/test_console_accounts.py
 index 167bc00..d8aa9f1 100644

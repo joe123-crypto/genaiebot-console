@@ -17,6 +17,13 @@ the QR lifetime. Temporary worker failures retry after four, eight, then fifteen
 seconds; success restores two seconds. Completion, failure, expiry, and controller
 shutdown cancel scheduled work. Gateway transport settings remain unchanged.
 
+QR sockets also request a Web client revision checked within thirty seconds.
+Established-account reconnects retain the six-hour cache, and failed revision
+lookups retain the separate one-minute retry delay. This prevents a newly scanned
+QR from using an hours-old revision after WhatsApp rolls out another version.
+The affected +263 account still needs a successful controlled retry to confirm
+its incident is resolved.
+
 The patch also adds private conditional status reads: an unchanged snapshot
 returns bodyless HTTP 304 with the same opaque ETag after authentication. Every
 QR, activation-deadline or terminal-state change still returns the complete
