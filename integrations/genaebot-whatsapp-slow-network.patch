@@ -1,5 +1,17 @@
+diff --git a/.github/workflows/deploy-main.yml b/.github/workflows/deploy-main.yml
+index 202efc7..db02dc5 100644
+--- a/.github/workflows/deploy-main.yml
++++ b/.github/workflows/deploy-main.yml
+@@ -141,6 +141,7 @@ jobs:
+                 deploy/railway/whatsapp-recovery.test.mjs \
+                 deploy/railway/whatsapp-web-version.test.mjs \
+                 deploy/railway/whatsapp-health-audit.test.mjs \
++                deploy/railway/whatsapp-pairing-audit.test.mjs \
+                 deploy/railway/whatsapp-group-discovery.test.mjs \
+                 deploy/railway/whatsapp-group-activity.test.mjs \
+                 deploy/railway/whatsapp-group-discovery.integration.test.mjs \
 diff --git a/README.md b/README.md
-index 1a5473d..fc08bcc 100644
+index 1a5473d..627f269 100644
 --- a/README.md
 +++ b/README.md
 @@ -1720,8 +1720,18 @@ Unknown write outcomes are never replayed. Status is refused while a saved
@@ -23,8 +35,36 @@ index 1a5473d..fc08bcc 100644
  Native pairing is checked before conflicting controls, including after API restart.
  
  The default account's explicit enabled flag is now preserved on boot; absent
+@@ -2478,3 +2488,15 @@ Facebook checks expiry before Post; Telegram checks before every send and retry.
+ `GENAIE_GROUP_ACTIONS=0` disables random-delivery editing. No mode change retries
+ an uncertain delivery. Turning off restores future fixed runs without replaying
+ past runs. At 22:00 untouched targets become deferred, without carryover.
++
++Initial WhatsApp QR login now records bounded, sanitized pairing-stage diagnostics
++alongside the existing health audit, including native socket replacement and
++console activation. Delayed persistence retains its original socket generation,
++and installed-runtime CI checks the pinned native pairing contracts. See [the pairing diagnostic procedure](deploy/railway/README.md#diagnosing-initial-whatsapp-pairing)
++for the controlled affected-account validation required before changing transport
++settings or declaring a pairing failure resolved.
++
++Private WhatsApp pairing status supports authenticated `ETag`/`If-None-Match`
++reads. Unchanged snapshots return bodyless HTTP 304 responses; QR rotation,
++activation deadlines and terminal states still return the full compatible session.
++See the [account API notes](deploy/railway/README.md#conditional-pairing-status-reads).
+diff --git a/deploy/railway/Dockerfile b/deploy/railway/Dockerfile
+index 306abb8..4aeca80 100644
+--- a/deploy/railway/Dockerfile
++++ b/deploy/railway/Dockerfile
+@@ -151,6 +151,7 @@ COPY deploy/railway/whatsapp-decryption-audit.mjs /usr/local/lib/genaie/
+ COPY deploy/railway/whatsapp-group-discovery.mjs deploy/railway/whatsapp-group-activity.mjs deploy/railway/whatsapp-group-actions.mjs /usr/local/lib/genaie/
+ COPY deploy/railway/whatsapp-human-takeover.mjs deploy/railway/whatsapp-web-version.mjs /usr/local/lib/genaie/
+ COPY deploy/railway/whatsapp-security.mjs /usr/local/lib/genaie/
++COPY deploy/railway/whatsapp-pairing-audit.mjs /usr/local/lib/genaie/
+ # Protect operator CLI processes and SDK workers as well as entrypoint children.
+ ENV NODE_OPTIONS="--import=/usr/local/lib/genaie/whatsapp-lid-loader.mjs"
+ RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/sync-public-prompt.py \
 diff --git a/deploy/railway/README.md b/deploy/railway/README.md
-index aee8b69..1b7118b 100644
+index aee8b69..c68a54a 100644
 --- a/deploy/railway/README.md
 +++ b/deploy/railway/README.md
 @@ -1160,6 +1160,21 @@ new `workspace/lib/console_accounts.mjs`. Deploy the backend before enabling the
@@ -49,6 +89,53 @@ index aee8b69..1b7118b 100644
  Firestore configuration inside those responses has a separate three-minute,
  process-shared display cache at `$GENAIE_FIRESTORE_DIR/console-config.json`
  (default `$OPENCLAW_STATE_DIR/runtime/firestore`). Private cache and lock files
+@@ -1995,3 +2010,46 @@ Facebook checks expiry before Post and Telegram before every send/retry.
+ without carryover. Before rolling backend support back, disable the workspace
+ mode and retain today's submitted/uncertain receipts. Release through the same
+ validated pipeline and quiet-period checks as any other bot change.
++
++### Diagnosing initial WhatsApp pairing
++
++The initial QR path now writes `pairing` lifecycle events to the existing private
++`runtime/whatsapp-health/events-YYYY-MM-DD.jsonl` audit, including socket creation,
++QR rotation, registration confirmation, credential persistence, socket close
++codes, replacement generations and native login confirmation. The console bridge
++adds activation start/confirmation under its console session id. Native `runId`
++is the adapter's login attempt id; correlate it with the console session using
++the account and overlapping timestamps. Native socket events include the effective
++Web version and verified transport versions. Observer expiry remains three
++minutes; the console's activation deadline is independently fixed at five minutes.
++The existing fourteen-day retention, daily size cap, and
++`GENAIE_WHATSAPP_HEALTH_AUDIT=0` opt-out apply. No QR, credential, message, phone
++number, raw exception or auth-directory data is recorded. Audit failure cannot
++block login, and observer cleanup never closes a socket.
++
++For a +263 account that works on official WhatsApp Web on the same phone and
++network, arrange one coordinated bot scan after an authorized rollout. Compare
++with a working +213 attempt and identify the last completed stage and numeric
++close code. Correct only the reproduced failing stage in a separate change with
++a regression test. Do not assume country blocking, weaken transport protections,
++or change timeout, browser identity, dependency version or hosting region without
++that evidence. The pinned adapter already has `syncFullHistory: false`. Preserve
++its existing bounded timeout/post-pairing restart logic. Resolution requires a
++successful affected-account scan, activation and normal line functionality;
++offline tests alone do not establish resolution.
++
++### Conditional pairing status reads
++
++`GET /internal/console/accounts/link-sessions/<id>` returns a private `ETag`
++computed from the complete session snapshot. An exact `If-None-Match` match
++returns HTTP 304 with no body; all reads still authenticate and consult the
++persistent worker's current snapshot. QR rotation, a changed activation deadline,
++and terminal state transitions change the validator. Errors are never converted
++into unchanged responses. No request validator means the existing full HTTP 200
++response, so older consoles continue to work. The companion console independently
++checks fresh creator/workspace ownership before proxying either 200 or 304.
++Only in-memory validators and QR images are retained by the browser; responses
++remain `private, no-store`. Poll cadence and worker behavior are unchanged.
++A real HTTP regression reproduces 42 reads with six QR revisions and verifies
++more than 80% fewer response-body bytes. This reduces console response traffic;
++it does not measure or alter the phone-to-WhatsApp handshake.
 diff --git a/deploy/railway/console-accounts.integration.test.mjs b/deploy/railway/console-accounts.integration.test.mjs
 index 8126ec9..ed58aaf 100644
 --- a/deploy/railway/console-accounts.integration.test.mjs
@@ -80,6 +167,988 @@ index 8126ec9..ed58aaf 100644
    await controller.dispatch({ action: 'pause', accountId: 'sales' });
    await controller.dispatch({ action: 'start', accountId: 'sales' });
    await controller.dispatch({ action: 'unlink', accountId: 'sales' });
+diff --git a/deploy/railway/console-api.py b/deploy/railway/console-api.py
+index e319565..a6b4aca 100755
+--- a/deploy/railway/console-api.py
++++ b/deploy/railway/console-api.py
+@@ -85,6 +85,7 @@ sessions are temporary and can be resumed through a new Link attempt.
+ Std-lib only.
+ """
+ 
++import hashlib
+ import datetime
+ import hmac
+ import json
+@@ -445,10 +446,12 @@ class Handler(BaseHTTPRequestHandler):
+             self.close_connection = True
+         self.send_response(status)
+         self.send_header("Content-Type", "application/json")
+-        self.send_header("Content-Length", str(len(body)))
+-        self.send_header("Cache-Control", "no-store")
++        if status != 304:
++            self.send_header("Content-Length", str(len(body)))
++        self.send_header("Cache-Control", next((value for name, value in headers if name.lower() == "cache-control"), "no-store"))
+         for name, value in headers:
+-            self.send_header(name, value)
++            if name.lower() != "cache-control":
++                self.send_header(name, value)
+         self.end_headers()
+         if with_body:
+             self.wfile.write(body)
+@@ -507,7 +510,15 @@ class Handler(BaseHTTPRequestHandler):
+         if method == "POST":
+             bridge = self.server.console["bridge"]
+             bridge.invalidate(config=parts[-1] == "delete")
+-        self.send_any(status, body, with_body)
++        headers = ()
++        if status == 200 and request["action"] == "link-status":
++            # The bridge snapshot has no observation timestamp: its validator
++            # changes only with QR, state or deadline. Authorize before this read.
++            etag = '"pairing-' + hashlib.sha256(body).hexdigest() + '"'
++            headers = (("ETag", etag), ("Cache-Control", "private, no-store"))
++            if self.headers.get("If-None-Match") == etag:
++                status, body = 304, b""
++        self.send_any(status, body, with_body, headers=headers)
+ 
+     def facebook_request(self, query):
+         """POST /internal/console/facebook
+diff --git a/deploy/railway/fixtures/whatsapp-login-qr-2026.9.9.js b/deploy/railway/fixtures/whatsapp-login-qr-2026.9.9.js
+new file mode 100644
+index 0000000..e163d2b
+--- /dev/null
++++ b/deploy/railway/fixtures/whatsapp-login-qr-2026.9.9.js
+@@ -0,0 +1,379 @@
++// Extracted verbatim from @openclaw/whatsapp 2026.9.9 login-qr-Ayb8i25J.mjs.
++// Offline audit contract fixture; tests supply dependencies.
++//#region extensions/whatsapp/src/login-qr.ts
++const ACTIVE_LOGIN_TTL_MS = 18e4;
++const MAX_QR_RENDER_CHASES = 10;
++const activeLogins = /* @__PURE__ */ new Map();
++async function resetActiveLogin(accountId, reason) {
++	const login = activeLogins.get(accountId);
++	if (login) {
++		activeLogins.delete(accountId);
++		closeWaSocket(login.sock);
++	}
++	if (reason) logInfo(reason);
++}
++function isLoginFresh(login) {
++	return Date.now() - login.startedAt < ACTIVE_LOGIN_TTL_MS;
++}
++function notifyQrUpdate(login) {
++	const previous = login.qrUpdate;
++	login.qrUpdate = createDeferred();
++	previous.resolve();
++}
++function updateLoginQrState(login, qr) {
++	login.qr = qr;
++	login.qrVersion += 1;
++	return login.qrVersion;
++}
++async function ensureQrDataUrl(params) {
++	const current = activeLogins.get(params.accountId);
++	if (current?.id !== params.loginId || current.qrVersion !== params.qrVersion || current.qr !== params.qr) return await renderQrPngDataUrl(params.qr);
++	if (current.qrDataUrl && current.qrDataUrlVersion === params.qrVersion) return current.qrDataUrl;
++	if (current.qrRenderPromise) return await current.qrRenderPromise;
++	const renderPromise = (async () => {
++		for (let attempt = 0; attempt < MAX_QR_RENDER_CHASES; attempt += 1) {
++			const latest = activeLogins.get(params.accountId);
++			if (!latest || latest.id !== params.loginId || !latest.qr) throw new Error("WhatsApp QR is no longer active.");
++			if (latest.qrDataUrl && latest.qrDataUrlVersion === latest.qrVersion) return latest.qrDataUrl;
++			const qr = latest.qr;
++			const qrVersion = latest.qrVersion;
++			const dataUrl = await renderQrPngDataUrl(qr);
++			const refreshed = activeLogins.get(params.accountId);
++			if (!refreshed || refreshed.id !== params.loginId) return dataUrl;
++			if (refreshed.qrVersion === qrVersion && refreshed.qr === qr) {
++				refreshed.qrDataUrl = dataUrl;
++				refreshed.qrDataUrlVersion = qrVersion;
++				notifyQrUpdate(refreshed);
++				return dataUrl;
++			}
++		}
++		throw new Error("WhatsApp QR kept refreshing before the latest image could render.");
++	})();
++	current.qrRenderPromise = renderPromise;
++	try {
++		return await renderPromise;
++	} finally {
++		const latest = activeLogins.get(params.accountId);
++		if (latest?.id === params.loginId && latest.qrRenderPromise === renderPromise) latest.qrRenderPromise = null;
++	}
++}
++function renderLatestQrDataUrlInBackground(params) {
++	ensureQrDataUrl(params).catch(() => {});
++}
++function attachLoginWaiter(accountId, login) {
++	login.waitPromise = waitForWhatsAppLoginResult({
++		sock: login.sock,
++		authDir: login.authDir,
++		isLegacyAuthDir: login.isLegacyAuthDir,
++		verbose: login.verbose,
++		runtime: login.runtime,
++		socketTiming: login.socketTiming,
++		beforeCredentialPersistence: login.beforeCredentialPersistence,
++		onQr: (qr) => {
++			const current = activeLogins.get(accountId);
++			if (!current || current.id !== login.id) return;
++			const qrVersion = updateLoginQrState(current, qr);
++			notifyQrUpdate(current);
++			renderLatestQrDataUrlInBackground({
++				accountId,
++				loginId: login.id,
++				qr,
++				qrVersion
++			});
++		},
++		onSocketReplaced: (sock) => {
++			const current = activeLogins.get(accountId);
++			if (current?.id === login.id) {
++				current.sock = sock;
++				current.connected = false;
++				current.error = void 0;
++				current.errorStatus = void 0;
++			}
++		}
++	}).then((result) => {
++		const current = activeLogins.get(accountId);
++		if (current?.id !== login.id) return;
++		if (result.outcome === "connected") {
++			current.sock = result.sock;
++			current.connected = true;
++			return;
++		}
++		current.error = result.message;
++		current.errorStatus = result.statusCode;
++	}).catch((err) => {
++		const current = activeLogins.get(accountId);
++		if (current?.id !== login.id) return;
++		current.error = err instanceof Error ? err.message : String(err);
++		current.errorStatus = void 0;
++	});
++}
++async function waitForQrOrRecoveredLogin(params) {
++	const qrResult = params.qrPromise.then((qr) => ({
++		outcome: "qr",
++		qr
++	}), (err) => ({
++		outcome: "failed",
++		message: `Failed to get QR: ${String(err)}`
++	}));
++	const readLoginResult = (fallbackMessage) => {
++		const current = activeLogins.get(params.accountId);
++		if (current?.id !== params.login.id) return {
++			outcome: "failed",
++			message: "WhatsApp login was replaced by a newer request."
++		};
++		if (current.qr) return {
++			outcome: "qr",
++			qr: current.qr
++		};
++		if (current.connected) return { outcome: "connected" };
++		return {
++			outcome: "failed",
++			message: current.error ? `WhatsApp login failed: ${current.error}` : fallbackMessage
++		};
++	};
++	const loginResult = params.login.waitPromise.then(async () => {
++		if (activeLogins.get(params.accountId)?.id === params.login.id) await setImmediate();
++		return readLoginResult("WhatsApp login failed.");
++	});
++	const qrUpdateResult = params.login.qrUpdate.promise.then(() => readLoginResult("WhatsApp QR update ended without an active QR."));
++	return await Promise.race([
++		qrResult,
++		loginResult,
++		qrUpdateResult
++	]);
++}
++async function startWebLoginWithQr(opts = {}) {
++	const runtime = opts.runtime ?? defaultRuntime;
++	const cfg = getRuntimeConfig();
++	const account = resolveWhatsAppAccount({
++		cfg,
++		accountId: opts.accountId
++	});
++	const socketTiming = resolveWhatsAppSocketTiming();
++	const authState = await readWebAuthExistsForDecision(account.authDir);
++	if (authState.outcome === "unstable") return {
++		code: WHATSAPP_AUTH_UNSTABLE_CODE,
++		message: "WhatsApp auth state is still stabilizing. Retry login in a moment."
++	};
++	if (authState.exists && !opts.force && getActiveWebListener(account.accountId)) {
++		const selfId = readWebSelfId(account.authDir);
++		return { message: `WhatsApp is already linked (${selfId.e164 ?? selfId.jid ?? "unknown"}). Say “relink” if you want a fresh QR.` };
++	}
++	if (authState.exists && opts.force) try {
++		if (!await logoutWeb({
++			authDir: account.authDir,
++			isLegacyAuthDir: account.isLegacyAuthDir,
++			runtime,
++			beforeCredentialPersistence: opts.beforeCredentialPersistence
++		})) return { message: "WhatsApp login failed: existing auth could not be cleared. Remove or fix the configured WhatsApp auth directory, then retry login." };
++	} catch (err) {
++		return { message: `WhatsApp login failed: ${formatError(err)}` };
++	}
++	const existing = activeLogins.get(account.accountId);
++	if (!opts.force && existing && isLoginFresh(existing) && !existing.connected && existing.error === void 0 && existing.qrDataUrl) return {
++		qrDataUrl: existing.qrDataUrl,
++		message: "QR already active. Scan it in WhatsApp → Linked Devices."
++	};
++	await resetActiveLogin(account.accountId);
++	let resolveQr = null;
++	let rejectQr = null;
++	const qrPromise = new Promise((resolve, reject) => {
++		resolveQr = resolve;
++		rejectQr = reject;
++	});
++	const qrTimer = setTimeout(() => {
++		rejectQr?.(/* @__PURE__ */ new Error("Timed out waiting for WhatsApp QR"));
++	}, resolveTimerTimeoutMs(opts.timeoutMs, 3e4, 5e3));
++	let sock;
++	let pendingQr = null;
++	const loginId = randomUUID();
++	const operationOwner = {};
++	const beforeCredentialPersistence = async () => {
++		const login = operationOwner.current;
++		if (!login) {
++			await opts.beforeCredentialPersistence?.();
++			return;
++		}
++		if (activeLogins.get(account.accountId) !== login || !isLoginFresh(login)) throw new Error("WhatsApp login is no longer active.");
++	};
++	try {
++		sock = await createWaSocket(false, Boolean(opts.verbose), {
++			authDir: account.authDir,
++			...socketTiming,
++			beforeCredentialPersistence,
++			onQr: (qr) => {
++				pendingQr = qr;
++				const current = activeLogins.get(account.accountId);
++				if (current && current.id === loginId) {
++					const qrVersion = updateLoginQrState(current, qr);
++					renderLatestQrDataUrlInBackground({
++						accountId: account.accountId,
++						loginId,
++						qr,
++						qrVersion
++					});
++				}
++				if (resolveQr) {
++					clearTimeout(qrTimer);
++					resolveQr(qr);
++					resolveQr = null;
++					rejectQr = null;
++				}
++				runtime.log(info("WhatsApp QR received."));
++			}
++		});
++	} catch (err) {
++		clearTimeout(qrTimer);
++		await resetActiveLogin(account.accountId);
++		return { message: `Failed to start WhatsApp login: ${String(err)}` };
++	}
++	const nextLogin = {
++		authDir: account.authDir,
++		isLegacyAuthDir: account.isLegacyAuthDir,
++		id: loginId,
++		sock,
++		startedAt: Date.now(),
++		connected: false,
++		waitPromise: Promise.resolve(),
++		qrVersion: 0,
++		qrUpdate: createDeferred(),
++		qrRenderPromise: null,
++		verbose: Boolean(opts.verbose),
++		runtime,
++		socketTiming,
++		beforeCredentialPersistence
++	};
++	try {
++		await opts.beforeCredentialPersistence?.();
++	} catch (err) {
++		clearTimeout(qrTimer);
++		closeWaSocket(sock);
++		return { message: `Failed to start WhatsApp login: ${String(err)}` };
++	}
++	operationOwner.current = nextLogin;
++	activeLogins.set(account.accountId, nextLogin);
++	if (pendingQr) {
++		const qrVersion = updateLoginQrState(nextLogin, pendingQr);
++		renderLatestQrDataUrlInBackground({
++			accountId: account.accountId,
++			loginId: nextLogin.id,
++			qr: pendingQr,
++			qrVersion
++		});
++	}
++	attachLoginWaiter(account.accountId, nextLogin);
++	const loginStartResult = await waitForQrOrRecoveredLogin({
++		accountId: account.accountId,
++		login: nextLogin,
++		qrPromise
++	});
++	clearTimeout(qrTimer);
++	if (loginStartResult.outcome === "connected") {
++		const selfId = readWebSelfId(account.authDir);
++		const who = selfId.e164 ?? selfId.jid ?? "unknown";
++		await resetActiveLogin(account.accountId);
++		return {
++			message: `WhatsApp recovered the existing linked session (${who}).`,
++			connected: true
++		};
++	}
++	if (loginStartResult.outcome === "failed") {
++		await resetActiveLogin(account.accountId);
++		return { message: loginStartResult.message };
++	}
++	const qr = nextLogin.qr ?? loginStartResult.qr;
++	const qrVersion = nextLogin.qrVersion;
++	if (qrVersion === 0) {
++		await resetActiveLogin(account.accountId);
++		return { message: "Failed to capture the active WhatsApp QR. Ask me to generate a new one." };
++	}
++	let qrDataUrl;
++	try {
++		qrDataUrl = await ensureQrDataUrl({
++			accountId: account.accountId,
++			loginId: nextLogin.id,
++			qr,
++			qrVersion
++		});
++	} catch (err) {
++		const message = err instanceof Error ? `Failed to render the WhatsApp QR: ${err.message}` : String(err);
++		await resetActiveLogin(account.accountId, message);
++		return { message };
++	}
++	return {
++		qrDataUrl,
++		message: "Scan this QR in WhatsApp → Linked Devices."
++	};
++}
++async function waitForWebLogin(opts = {}) {
++	const runtime = opts.runtime ?? defaultRuntime;
++	const cfg = getRuntimeConfig();
++	const account = resolveWhatsAppAccount({
++		cfg,
++		accountId: opts.accountId
++	});
++	const activeLogin = activeLogins.get(account.accountId);
++	if (!activeLogin) return {
++		connected: false,
++		message: "No active WhatsApp login in progress."
++	};
++	const login = activeLogin;
++	if (!isLoginFresh(login)) {
++		await resetActiveLogin(account.accountId);
++		return {
++			connected: false,
++			message: "The login QR expired. Ask me to generate a new one."
++		};
++	}
++	const timeoutMs = resolveTimerTimeoutMs(opts.timeoutMs, 12e4, 1e3);
++	const deadline = Date.now() + timeoutMs;
++	const currentQrDataUrl = opts.currentQrDataUrl;
++	while (true) {
++		if (login.error) {
++			const message = login.errorStatus === 401 ? WHATSAPP_LOGGED_OUT_QR_MESSAGE : `WhatsApp login failed: ${login.error}`;
++			await resetActiveLogin(account.accountId, message);
++			runtime.log(danger(message));
++			return {
++				connected: false,
++				message
++			};
++		}
++		if (login.connected) {
++			const message = "✅ Linked! WhatsApp is ready.";
++			runtime.log(success(message));
++			await resetActiveLogin(account.accountId);
++			return {
++				connected: true,
++				message
++			};
++		}
++		if (login.qrDataUrl && currentQrDataUrl && login.qrDataUrl !== currentQrDataUrl) return {
++			connected: false,
++			message: "QR refreshed. Scan the latest code in WhatsApp → Linked Devices.",
++			qrDataUrl: login.qrDataUrl
++		};
++		const remaining = deadline - Date.now();
++		if (remaining <= 0) return {
++			connected: false,
++			message: "Still waiting for the QR scan. Let me know when you’ve scanned it."
++		};
++		let timer;
++		const timeout = new Promise((resolve) => {
++			timer = setTimeout(() => resolve("timeout"), remaining);
++		});
++		const result = await Promise.race([
++			login.waitPromise.then(() => "done"),
++			login.qrUpdate.promise.then(() => "qr-update"),
++			timeout
++		]).finally(() => clearTimeout(timer));
++		if (result === "timeout") return {
++			connected: false,
++			message: "Still waiting for the QR scan. Let me know when you’ve scanned it."
++		};
++		if (result === "qr-update" || login.connected || login.error) continue;
++		return {
++			connected: false,
++			message: "Login ended without a connection."
++		};
++	}
++}
+diff --git a/deploy/railway/fixtures/whatsapp-pairing-socket-2026.9.9.js b/deploy/railway/fixtures/whatsapp-pairing-socket-2026.9.9.js
+new file mode 100644
+index 0000000..ce6d5be
+--- /dev/null
++++ b/deploy/railway/fixtures/whatsapp-pairing-socket-2026.9.9.js
+@@ -0,0 +1,160 @@
++// Extracted verbatim from @openclaw/whatsapp 2026.9.9 socket-close-CT__V2fz.mjs.
++// Offline audit contract fixture; tests supply dependencies.
++async function createWaSocketInternal(printQr, verbose, opts, receiveMode) {
++	const baseLogger = getChildLogger({ module: "baileys" }, { level: verbose ? "info" : "silent" });
++	const logger = toPinoLikeLogger(baseLogger, verbose ? "info" : "silent");
++	const authDir = resolveUserPath(opts.authDir ?? resolveDefaultWebAuthDir());
++	await rejectUnsafeWebCredsPath(authDir);
++	await opts.beforeCredentialPersistence?.();
++	await ensureDir(authDir);
++	const sessionLogger = getChildLogger({ module: "web-session" });
++	if (await waitForCredsSaveQueueWithTimeout(authDir) === "timed_out") sessionLogger.warn({ authDir }, CREDS_FLUSH_TIMEOUT_MESSAGE);
++	else {
++		await rejectUnsafeWebCredsPath(authDir);
++		await restoreCredsFromBackupIfNeeded(authDir, { beforeCredentialPersistence: opts.beforeCredentialPersistence });
++	}
++	await rejectUnsafeWebCredsPath(authDir);
++	const { state } = await useMultiFileAuthState(authDir);
++	const saveCreds = async () => {
++		await writeCredsJsonAtomically(authDir, state.creds);
++	};
++	const { version } = await fetchLatestBaileysVersion();
++	const waWebSocketUrl = resolveWaWebSocketUrl(opts.waWebSocketUrl) ?? resolveEnvWaWebSocketUrl();
++	const fetchAgent = createNodeProxyAgent({
++		mode: "env",
++		protocol: "https"
++	});
++	const agent = resolveEnvProxyAgent(sessionLogger, WHATSAPP_WEBSOCKET_PROXY_TARGET);
++	const socketTiming = {
++		keepAliveIntervalMs: opts.keepAliveIntervalMs ?? DEFAULT_WHATSAPP_SOCKET_TIMING.keepAliveIntervalMs,
++		connectTimeoutMs: opts.connectTimeoutMs ?? DEFAULT_WHATSAPP_SOCKET_TIMING.connectTimeoutMs,
++		defaultQueryTimeoutMs: opts.defaultQueryTimeoutMs ?? DEFAULT_WHATSAPP_SOCKET_TIMING.defaultQueryTimeoutMs
++	};
++	const socketRef = {};
++	let pendingSocketAbort;
++	const reportCredentialPersistenceError = (error) => {
++		if (socketRef.current) abortSocketAfterCredentialPersistenceFailure(socketRef.current, error);
++		else pendingSocketAbort = { error };
++		opts.onCredentialPersistenceError?.(error);
++	};
++	const persistedSignalKeys = opts.beforeCredentialPersistence ? {
++		...state.keys,
++		async set(data) {
++			await opts.beforeCredentialPersistence?.();
++			await state.keys.set(data);
++		}
++	} : state.keys;
++	const cachedSignalKeys = makeCacheableSignalKeyStore(persistedSignalKeys, logger);
++	const signalKeys = opts.beforeCredentialPersistence ? {
++		...cachedSignalKeys,
++		get(type, ids) {
++			const task = Promise.resolve(cachedSignalKeys.get(type, ids));
++			opts.onCredentialPersistenceTask?.(task);
++			return task;
++		},
++		set(data) {
++			const task = (async () => {
++				try {
++					await cachedSignalKeys.set(data);
++				} catch (error) {
++					reportCredentialPersistenceError(error);
++					throw error;
++				}
++			})();
++			opts.onCredentialPersistenceTask?.(task);
++			return task;
++		}
++	} : cachedSignalKeys;
++	const makeSignalRepository = opts.onCredentialPersistenceTask ? (...args) => {
++		const repository = createBaileysSignalRepository(...args);
++		const storeLidPnMappings = repository.lidMapping.storeLIDPNMappings.bind(repository.lidMapping);
++		repository.lidMapping.storeLIDPNMappings = (...storeArgs) => {
++			const task = storeLidPnMappings(...storeArgs);
++			opts.onCredentialPersistenceTask?.(task);
++			task.then(void 0, reportCredentialPersistenceError);
++			return task;
++		};
++		const migrateSession = repository.migrateSession.bind(repository);
++		repository.migrateSession = (...migrateArgs) => {
++			const task = migrateSession(...migrateArgs);
++			opts.onCredentialPersistenceTask?.(task);
++			task.then(void 0, reportCredentialPersistenceError);
++			return task;
++		};
++		return repository;
++	} : void 0;
++	const sock = makeWASocket({
++		auth: {
++			creds: state.creds,
++			keys: signalKeys
++		},
++		version,
++		logger,
++		printQRInTerminal: false,
++		browser: [
++			"openclaw",
++			"cli",
++			VERSION
++		],
++		syncFullHistory: false,
++		fireInitQueries: receiveMode !== "directory",
++		markOnlineOnConnect: false,
++		...socketTiming,
++		agent,
++		fetchAgent,
++		...makeSignalRepository ? { makeSignalRepository } : {},
++		...waWebSocketUrl ? { waWebSocketUrl } : {},
++		...opts.getMessage ? { getMessage: opts.getMessage } : {},
++		...opts.cachedGroupMetadata ? { cachedGroupMetadata: opts.cachedGroupMetadata } : {}
++	});
++	if (receiveMode === "directory") for (const event of [
++		"CB:message",
++		"CB:call",
++		"CB:receipt",
++		"CB:notification",
++		"CB:ack,class:message",
++		"CB:presence",
++		"CB:chatstate",
++		"CB:ib,,dirty",
++		"CB:ib,,offline_preview",
++		"CB:ib,,offline",
++		"CB:ib,,edge_routing"
++	]) sock.ws.removeAllListeners(event);
++	socketRef.current = sock;
++	if (pendingSocketAbort) abortSocketAfterCredentialPersistenceFailure(sock, pendingSocketAbort.error);
++	sock.ev.on("creds.update", () => enqueueCredsSave(authDir, () => safeSaveCreds({
++		authDir,
++		saveCreds,
++		logger: sessionLogger,
++		beforeCredentialPersistence: opts.beforeCredentialPersistence
++	}), (err) => {
++		sessionLogger.warn({ error: String(err) }, "WhatsApp creds save queue error");
++		reportCredentialPersistenceError(err);
++	}));
++	sock.ev.on("connection.update", (update) => {
++		try {
++			const { connection, lastDisconnect, qr } = update;
++			if (qr) {
++				opts.onQr?.(qr);
++				if (printQr) {
++					console.log("Open the WhatsApp app, go to Linked Devices, then scan this QR:");
++					printTerminalQr(qr).catch((err) => {
++						sessionLogger.warn({ error: String(err) }, "failed rendering WhatsApp QR");
++					});
++				}
++			}
++			if (connection === "close") {
++				agent?.destroy();
++				fetchAgent?.destroy();
++				if (getStatusCode(lastDisconnect?.error) === LOGGED_OUT_STATUS) console.error(danger(`WhatsApp session logged out. Run: ${formatCliCommand("openclaw channels login")}`));
++			}
++			if (connection === "open" && verbose) console.log(success("WhatsApp Web connected."));
++		} catch (err) {
++			sessionLogger.error({ error: String(err) }, "connection.update handler error");
++		}
++	});
++	if (sock.ws && typeof sock.ws.on === "function") sock.ws.on("error", (err) => {
++		sessionLogger.error({ error: String(err) }, "WebSocket error");
++	});
++	return sock;
++}
+diff --git a/deploy/railway/whatsapp-health-audit.mjs b/deploy/railway/whatsapp-health-audit.mjs
+index d2149bd..76d8ca4 100644
+--- a/deploy/railway/whatsapp-health-audit.mjs
++++ b/deploy/railway/whatsapp-health-audit.mjs
+@@ -3,7 +3,10 @@ import fs from 'node:fs';
+ import os from 'node:os';
+ import path from 'node:path';
+ 
+-const EVENTS = new Set(['connect_attempt', 'connected', 'setup_failure', 'disconnected', 'watchdog', 'stopped', 'recovery']);
++const EVENTS = new Set(['connect_attempt', 'connected', 'setup_failure', 'disconnected', 'watchdog', 'stopped', 'recovery', 'pairing']);
++const PAIRING_STAGES = new Set(['started', 'socket_created', 'connecting', 'qr_received', 'registration_confirmed',
++  'credentials_persisted', 'persistence_failed', 'socket_open', 'socket_closed', 'socket_replaced',
++  'login_confirmed', 'activation_started', 'activation_confirmed', 'failed', 'finished', 'expired']);
+ const REASONS = new Set(['transport-inactive', 'app-silent', 'logged-out', 'conflict', 'reconnecting',
+   'connected', 'stopped', 'unknown', 'authentication', 'transport', 'shutdown', 'restricted', 'cooldown',
+   'auth_required', 'conflict', 'compatibility_error', 'retrying', 'unavailable']);
+@@ -44,6 +47,14 @@ export function createWhatsAppHealthAudit({ accountId, runId,
+           ? new Date(input.nextRetryAt).toISOString() : null,
+         baileysVersion: version(input.baileysVersion), libsignalVersion: version(input.libsignalVersion),
+         securityProfile: ['patched-transport-v2', 'retry-mitigation-v1'].includes(input.securityProfile) ? input.securityProfile : null };
++      if (input.event === 'pairing') {
++        if (!PAIRING_STAGES.has(input.stage)) return;
++        record.stage = input.stage;
++        record.elapsedMs = Number.isSafeInteger(input.elapsedMs) && input.elapsedMs >= 0 ? input.elapsedMs : null;
++        record.socketGeneration = Number.isSafeInteger(input.socketGeneration) && input.socketGeneration >= 0 ? input.socketGeneration : null;
++        record.adapterVersion = version(input.adapterVersion);
++        record.webVersion = typeof input.webVersion === 'string' && /^\d{1,16}\.\d{1,16}\.\d{1,16}$/.test(input.webVersion) ? input.webVersion : null;
++      }
+       const file = path.join(directory, `events-${day}.jsonl`);
+       const line = JSON.stringify(record) + '\n';
+       const fd = fs.openSync(file, 'a', 0o600);
+diff --git a/deploy/railway/whatsapp-health-audit.test.mjs b/deploy/railway/whatsapp-health-audit.test.mjs
+index e21d243..3d9ce1d 100644
+--- a/deploy/railway/whatsapp-health-audit.test.mjs
++++ b/deploy/railway/whatsapp-health-audit.test.mjs
+@@ -186,3 +186,18 @@ test('actual monitor starts discovery on its existing socket and stops it on dis
+   const aborted = await monitor({ discovery: true, planned: true });
+   assert.equal(aborted.actions.filter(a => a[0] === 'discovery-stop').length, 2);
+ });
++
++test('pairing stages accept bounded metadata and discard private or malformed fields', t => {
++  const f = journal(t);
++  f.write({ event: 'pairing', stage: 'socket_closed', elapsedMs: 1200, socketGeneration: 2,
++    adapterVersion: '2026.9.9', webVersion: '2.3000.123456', statusCode: 408, qr: 'secret QR', authDir: '/secret/path', error: 'private' });
++  f.write({ event: 'pairing', stage: 'raw private stage' });
++  const [record] = f.records();
++  assert.equal(f.records().length, 1);
++  assert.equal(record.stage, 'socket_closed');
++  assert.equal(record.webVersion, '2.3000.123456');
++  assert.equal(record.adapterVersion, '2026.9.9');
++  assert.equal(record.socketGeneration, 2);
++  assert.equal(record.elapsedMs, 1200);
++  assert.doesNotMatch(JSON.stringify(record), /private|secret/);
++});
+diff --git a/deploy/railway/whatsapp-lid-loader.mjs b/deploy/railway/whatsapp-lid-loader.mjs
+index f9f4e24..ede2fd7 100644
+--- a/deploy/railway/whatsapp-lid-loader.mjs
++++ b/deploy/railway/whatsapp-lid-loader.mjs
+@@ -17,6 +17,7 @@ const TAKEOVER_HELPER = new URL('./whatsapp-human-takeover.mjs', import.meta.url
+ const WEB_VERSION_HELPER = new URL('./whatsapp-web-version.mjs', import.meta.url).href;
+ const SECURITY_HELPER = new URL('./whatsapp-security.mjs', import.meta.url).href;
+ const RECOVERY_HELPER = new URL('./whatsapp-recovery.mjs', import.meta.url).href;
++const PAIRING_HELPER = new URL('./whatsapp-pairing-audit.mjs', import.meta.url).href;
+ const CACHE_MARKER = '// GENAIE_WHATSAPP_EXPIRED_CACHE_CLEANUP_V1';
+ const CACHE_START = '\t\tif (started || closed) return;\n\t\tstarted = true;\n\t\tconst listen = (event, listener) => {';
+ const FROM = 'const from = group ? remoteJid : await socketSession.resolveInboundJid(remoteJid);';
+@@ -259,6 +260,50 @@ export function patchWhatsAppSocketSecurity(source) {
+     .replace(end, end.replace('\n\t});', '\n\t}));'));
+ }
+ 
++export function patchWhatsAppPairingSockets(source) {
++  const marker = '// GENAIE_WHATSAPP_PAIRING_SOCKET_AUDIT_V1';
++  if (source.includes(marker)) return source;
++  const changes = [
++    ['\tconst saveCreds = async () => {', '\tlet genaiePairingSocketAudit;\n\tconst saveCreds = async () => {'],
++    ['\t\tawait writeCredsJsonAtomically(authDir, state.creds);',
++      '\t\ttry {\n\t\t\tawait writeCredsJsonAtomically(authDir, state.creds);\n\t\t\tif (state.creds.registered) genaiePairingSocketAudit?.event("credentials_persisted");\n\t\t} catch (error) {\n\t\t\tgenaiePairingSocketAudit?.event("persistence_failed");\n\t\t\tthrow error;\n\t\t}'],
++    ['\tsocketRef.current = sock;',
++      '\tgenaiePairingSocketAudit = opts.genaiePairingAudit?.observe(sock, { version, registered: state.creds.registered === true });\n\tsocketRef.current = sock;'],
++  ];
++  for (const [anchor] of changes) if (source.split(anchor).length !== 2) throw new Error('WhatsApp pairing socket audit contract changed');
++  for (const [anchor, replacement] of changes) source = source.replace(anchor, () => replacement);
++  return marker + '\n' + source;
++}
++
++export function patchWhatsAppPairingLogin(source) {
++  const marker = '// GENAIE_WHATSAPP_PAIRING_LOGIN_AUDIT_V1';
++  if (source.includes(marker)) return source;
++  const changes = [
++    ['\t\tactiveLogins.delete(accountId);', '\t\tlogin.genaiePairingAudit?.finish();\n\t\tactiveLogins.delete(accountId);'],
++    ['\t\tsocketTiming: login.socketTiming,', '\t\tsocketTiming: login.socketTiming,\n\t\tgenaiePairingAudit: login.genaiePairingAudit,'],
++    ['\t\t\t\tcurrent.sock = sock;', '\t\t\t\tlogin.genaiePairingAudit?.event("socket_replaced");\n\t\t\t\tcurrent.sock = sock;'],
++    ['\t\tif (result.outcome === "connected") {', '\t\tif (result.outcome === "connected") {\n\t\t\tlogin.genaiePairingAudit?.event("login_confirmed");'],
++    ['\t\tcurrent.error = result.message;', '\t\tlogin.genaiePairingAudit?.event("failed", { statusCode: result.statusCode });\n\t\tcurrent.error = result.message;'],
++    ['\t\tcurrent.error = err instanceof Error ? err.message : String(err);', '\t\tlogin.genaiePairingAudit?.event("failed");\n\t\tcurrent.error = err instanceof Error ? err.message : String(err);'],
++    ['\tconst loginId = randomUUID();', '\tconst loginId = randomUUID();\n\tconst genaiePairingAudit = genaieCreateWhatsAppPairingAudit({ accountId: account.accountId, attemptId: loginId });'],
++    ['\t\tsock = await createWaSocket(false, Boolean(opts.verbose), {', '\t\tsock = await createWaSocket(false, Boolean(opts.verbose), {\n\t\t\tgenaiePairingAudit,'],
++    ['\t\tid: loginId,', '\t\tid: loginId,\n\t\tgenaiePairingAudit,'],
++    ['\t\tclearTimeout(qrTimer);\n\t\tawait resetActiveLogin(account.accountId);', '\t\tclearTimeout(qrTimer);\n\t\tgenaiePairingAudit.finish("failed");\n\t\tawait resetActiveLogin(account.accountId);'],
++    ['\t\tclearTimeout(qrTimer);\n\t\tcloseWaSocket(sock);', '\t\tclearTimeout(qrTimer);\n\t\tgenaiePairingAudit.finish("failed");\n\t\tcloseWaSocket(sock);'],
++  ];
++  for (const [anchor] of changes) if (source.split(anchor).length !== 2) throw new Error('WhatsApp QR login audit contract changed');
++  for (const [anchor, replacement] of changes) source = source.replace(anchor, () => replacement);
++  return marker + '\nimport { createWhatsAppPairingAudit as genaieCreateWhatsAppPairingAudit } from ' + JSON.stringify(PAIRING_HELPER) + ';\n' + source;
++}
++
++export function patchWhatsAppPairingController(source) {
++  const marker = '// GENAIE_WHATSAPP_PAIRING_REPLACEMENT_AUDIT_V1';
++  if (source.includes(marker)) return source;
++  const anchor = '\t\t\t\t...params.socketTiming,\n\t\t\t\tonQr: params.onQr,';
++  if (source.split(anchor).length !== 2) throw new Error('WhatsApp replacement socket audit contract changed');
++  return marker + '\n' + source.replace(anchor, anchor.replace('\n\t\t\t\tonQr:', '\n\t\t\t\tgenaiePairingAudit: params.genaiePairingAudit,\n\t\t\t\tonQr:'));
++}
++
+ export function patchWhatsAppConnectionRecovery(source) {
+   const marker = '// GENAIE_WHATSAPP_CONNECTION_RECOVERY_V1';
+   if (source.includes(marker)) return source;
+@@ -324,8 +369,17 @@ registerHooks({
+     const socketModule = /\/socket-close-[^/]+\.mjs$/.test(url);
+     if (/\bmakeWASocket\s*\(/.test(source) && !socketModule) throw new Error('WhatsApp security configuration error: unexpected socket factory; refusing an unprotected socket');
+     const patch = /\/monitor-[^/]+\.mjs$/.test(url) ? patchWhatsAppMonitor : /\/auth-store-[^/]+\.mjs$/.test(url) ? patchWhatsAppIdentity : /\/normalize-target-[^/]+\.mjs$/.test(url) ? patchWhatsAppTargets : socketModule ? patchWhatsAppSocketSecurity : source.includes('var WhatsAppConnectionController = class {') ? patchWhatsAppConnectionRecovery : /\/login-[^/]+\.mjs$/.test(url) && source.includes('Session logged out; cache cleared. Re-run login.') ? patchWhatsAppLoginHints : null;
++    if (!patch && /\/login-qr-[^/]+\.mjs$/.test(url) && process.env.GENAIE_WHATSAPP_HEALTH_AUDIT !== '0') {
++      try { return { ...result, source: patchWhatsAppPairingLogin(source) }; }
++      catch { console.warn('[whatsapp-health] QR login observer unavailable; review adapter compatibility'); }
++    }
+     if (!patch) return result;
+     let patched = patch(source);
++    // Observation cannot bypass security or prevent an otherwise healthy login.
++    if (process.env.GENAIE_WHATSAPP_HEALTH_AUDIT !== '0') try {
++      if (socketModule) patched = patchWhatsAppPairingSockets(patched);
++      if (source.includes('var WhatsAppConnectionController = class {')) patched = patchWhatsAppPairingController(patched);
++    } catch { console.warn('[whatsapp-health] pairing socket observer unavailable; review adapter compatibility'); }
+     if (socketModule && process.env.GENAIE_WHATSAPP_WEB_VERSION !== '0') patched = patchWhatsAppWebVersion(patched);
+     if (patch === patchWhatsAppMonitor) patched = patchWhatsAppRecoveryHints(patchWhatsAppHealthAudit(patched));
+     if (patch === patchWhatsAppMonitor && process.env.GENAIE_WHATSAPP_HEALTH_AUDIT !== '0') {
+diff --git a/deploy/railway/whatsapp-pairing-audit.mjs b/deploy/railway/whatsapp-pairing-audit.mjs
+new file mode 100644
+index 0000000..6f22a40
+--- /dev/null
++++ b/deploy/railway/whatsapp-pairing-audit.mjs
+@@ -0,0 +1,71 @@
++// Observes initial login only. Never interprets protocol payloads or retries sockets.
++import { createWhatsAppHealthAudit } from './whatsapp-health-audit.mjs';
++import { whatsAppSecurityStatus } from './whatsapp-security.mjs';
++
++export function createWhatsAppPairingAudit({ accountId, attemptId, now = Date.now,
++  write = createWhatsAppHealthAudit({ accountId, runId: attemptId }),
++  schedule = setTimeout, cancel = clearTimeout } = {}) {
++  const startedAt = now();
++  let generation = 0, ended = false, timer;
++  const observers = new Set();
++  function event(stage, extra = {}) {
++    if (ended) return;
++    try { write({ ...whatsAppSecurityStatus(), adapterVersion: '2026.9.9', event: 'pairing', stage,
++      elapsedMs: Math.max(0, now() - startedAt), socketGeneration: generation, ...extra }); } catch {}
++  }
++  function finish(stage = 'finished') {
++    if (ended) return;
++    event(stage);
++    ended = true;
++    cancel(timer);
++    for (const detach of observers) detach();
++    observers.clear();
++  }
++  event('started');
++  timer = schedule(() => finish('expired'), 180_000);
++  timer?.unref?.();
++  return {
++    event, finish,
++    observe(sock, { version, registered = false } = {}) {
++      if (ended || !sock?.ev?.on) return;
++      // Replacement sockets belong to the same bounded native login attempt.
++      for (const detach of observers) detach();
++      observers.clear();
++      generation++;
++      const socketGeneration = generation;
++      const socketEvent = (stage, extra = {}) => event(stage, { ...extra, socketGeneration });
++      let registrationSeen = registered;
++      const seen = new Set();
++      const once = (stage, extra) => { if (!seen.has(stage)) { seen.add(stage); socketEvent(stage, extra); } };
++      const detach = () => {
++        sock.ev.off?.('connection.update', connection);
++        sock.ev.off?.('creds.update', credentials);
++        observers.delete(detach);
++      };
++      const credentials = update => {
++        if (update?.registered === true && !registrationSeen) {
++          registrationSeen = true;
++          once('registration_confirmed');
++        }
++      };
++      const connection = update => {
++        if (update?.qr) socketEvent('qr_received');
++        if (update?.connection === 'connecting') once('connecting');
++        if (update?.connection === 'open') once('socket_open');
++        if (update?.connection === 'close') {
++          const error = update.lastDisconnect?.error;
++          const statusCode = error?.output?.statusCode ?? error?.statusCode;
++          socketEvent('socket_closed', { statusCode: Number.isInteger(statusCode) ? statusCode : null });
++          detach();
++        }
++      };
++      try {
++        sock.ev.on('connection.update', connection);
++        sock.ev.on('creds.update', credentials);
++        observers.add(detach);
++        socketEvent('socket_created', { webVersion: Array.isArray(version) ? version.join('.') : null });
++        return { event: socketEvent };
++      } catch { detach(); }
++    },
++  };
++}
+diff --git a/deploy/railway/whatsapp-pairing-audit.test.mjs b/deploy/railway/whatsapp-pairing-audit.test.mjs
+new file mode 100644
+index 0000000..e01a330
+--- /dev/null
++++ b/deploy/railway/whatsapp-pairing-audit.test.mjs
+@@ -0,0 +1,168 @@
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import { EventEmitter } from 'node:events';
++import test from 'node:test';
++import { createWhatsAppPairingAudit } from './whatsapp-pairing-audit.mjs';
++import { patchWhatsAppPairingLogin, patchWhatsAppPairingSockets, patchWhatsAppPairingController,
++  patchWhatsAppConnectionRecovery, patchWhatsAppSocketSecurity, patchWhatsAppWebVersion } from './whatsapp-lid-loader.mjs';
++
++const fixture = name => fs.readFileSync(new URL(`./fixtures/whatsapp-${name}-2026.9.9.js`, import.meta.url), 'utf8');
++function journal() {
++  const records = []; let time = 1000, timeout, cancelled = false;
++  const audit = createWhatsAppPairingAudit({ accountId: 'ads', attemptId: 'attempt-1',
++    now: () => time, write: record => records.push(record),
++    schedule: (fn, delay) => { assert.equal(delay, 180_000); timeout = fn; return 1; },
++    cancel: () => { cancelled = true; } });
++  return { audit, records, advance: ms => { time += ms; }, expire: () => timeout(), cancelled: () => cancelled };
++}
++
++test('native socket observers follow replacements and remove every listener at expiry', () => {
++  const f = journal(), a = { ev: new EventEmitter() }, b = { ev: new EventEmitter() };
++  f.audit.observe(a, { version: [2, 3000, 123456] });
++  a.ev.emit('connection.update', { qr: 'secret QR', connection: 'connecting' });
++  a.ev.emit('creds.update', { registered: true, privateKey: 'secret key' });
++  a.ev.emit('creds.update', { registered: true });
++  f.advance(2000);
++  a.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 515 }, message: 'secret' } } });
++  assert.equal(a.ev.listenerCount('creds.update'), 0);
++  f.audit.observe(b, { version: [2, 3000, 123456], registered: true });
++  b.ev.emit('connection.update', { connection: 'open' });
++  f.expire(); f.audit.finish();
++  assert.equal(b.ev.listenerCount('connection.update'), 0);
++  assert.equal(b.ev.listenerCount('creds.update'), 0);
++  assert.equal(f.records.filter(r => r.stage === 'registration_confirmed').length, 1);
++  assert.equal(f.records.find(r => r.stage === 'socket_closed').statusCode, 515);
++  assert.equal(f.records.find(r => r.stage === 'socket_closed').elapsedMs, 2000);
++  assert.equal(f.records.find(r => r.stage === 'socket_open').socketGeneration, 2);
++  assert.equal(f.records.at(-1).stage, 'expired');
++  assert.doesNotMatch(JSON.stringify(f.records), /secret/);
++  assert.equal(f.cancelled(), true);
++});
++
++test('audit write failures do not interrupt socket lifecycle', () => {
++  const audit = createWhatsAppPairingAudit({ write() { throw Error('unavailable'); } });
++  const sock = { ev: new EventEmitter() };
++  assert.doesNotThrow(() => {
++    audit.observe(sock); sock.ev.emit('creds.update', { registered: true });
++    sock.ev.emit('connection.update', { connection: 'close' }); audit.finish();
++  });
++  assert.equal(sock.ev.eventNames().length, 0);
++});
++
++test('pinned audit patches compose with security, version and recovery patches and reject drift', () => {
++  for (const [name, patch] of [['login-qr', patchWhatsAppPairingLogin], ['pairing-socket', patchWhatsAppPairingSockets], ['controller', patchWhatsAppPairingController]]) {
++    const patched = patch(fixture(name));
++    assert.equal(patch(patched), patched);
++    assert.throws(() => patch('changed upstream contract'), /contract changed/);
++    if (name === 'login-qr') new Function(patched.replace(/^import .*;$/m, ''));
++  }
++  const socket = patchWhatsAppWebVersion(patchWhatsAppSocketSecurity(patchWhatsAppPairingSockets(fixture('pairing-socket'))));
++  assert.match(socket, /genaieSecureWhatsAppSocketOptions/);
++  assert.match(socket, /genaieResolveWhatsAppWebVersion/);
++  assert.match(socket, /genaiePairingAudit\?\.observe/);
++  assert.match(patchWhatsAppPairingController(patchWhatsAppConnectionRecovery(fixture('controller'))), /genaiePairingAudit: params.genaiePairingAudit/);
++});
++
++function nativeLogin(f, outcome) {
++  const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
++  const dependencies = {
++    createDeferred: deferred, randomUUID: () => 'native-attempt', getRuntimeConfig: () => ({}),
++    resolveWhatsAppAccount: () => ({ accountId: 'ads', authDir: '/not-logged' }),
++    resolveWhatsAppSocketTiming: () => ({}), readWebAuthExistsForDecision: async () => ({ exists: false }),
++    resolveTimerTimeoutMs: (value, fallback) => value ?? fallback,
++    createWaSocket: async (_print, _verbose, opts) => { const sock = { ev: new EventEmitter() };
++      assert.equal(opts.genaiePairingAudit, f.audit); opts.genaiePairingAudit.observe(sock);
++      queueMicrotask(() => opts.onQr('private QR')); return sock; },
++    waitForWhatsAppLoginResult: async params => { assert.equal(params.genaiePairingAudit, f.audit); return await outcome; },
++    renderQrPngDataUrl: async () => 'data:image/png;base64,YQ==', closeWaSocket: () => {},
++    genaieCreateWhatsAppPairingAudit: () => f.audit,
++    defaultRuntime: { log() {} }, info: x => x, success: x => x, danger: x => x, logInfo() {},
++    readWebSelfId: () => ({}), formatError: () => 'sanitized failure', setImmediate: () => Promise.resolve(),
++    WHATSAPP_LOGGED_OUT_QR_MESSAGE: 'auth required',
++  };
++  const source = patchWhatsAppPairingLogin(fixture('login-qr')).replace(/^import .*;$/m, '');
++  return new Function(...Object.keys(dependencies), source + '\nreturn {startWebLoginWithQr,waitForWebLogin};')(...Object.values(dependencies));
++}
++
++test('actual native QR functions retain the attempt observer through success and detach on reset', async () => {
++  const f = journal(); let complete;
++  const native = nativeLogin(f, new Promise(resolve => { complete = resolve; }));
++  assert.match((await native.startWebLoginWithQr()).qrDataUrl, /^data:/);
++  complete({ outcome: 'connected', sock: {} });
++  await new Promise(resolve => setImmediate(resolve));
++  assert.equal((await native.waitForWebLogin()).connected, true);
++  assert.deepEqual(f.records.slice(-2).map(r => r.stage), ['login_confirmed', 'finished']);
++});
++
++test('actual native QR functions record numeric failures without copying native error messages', async () => {
++  const f = journal(); let complete;
++  const native = nativeLogin(f, new Promise(resolve => { complete = resolve; }));
++  await native.startWebLoginWithQr();
++  complete({ outcome: 'failed', statusCode: 408, message: 'private upstream text' });
++  await new Promise(resolve => setImmediate(resolve));
++  assert.equal((await native.waitForWebLogin()).connected, false);
++  assert.equal(f.records.find(r => r.stage === 'failed').statusCode, 408);
++  assert.doesNotMatch(JSON.stringify(f.records), /private upstream/);
++});
++
++test('audit contracts match the installed pinned WhatsApp adapter', { skip: !process.env.GENAIE_WHATSAPP_ROOT }, () => {
++  const root = `${process.env.GENAIE_WHATSAPP_ROOT}/dist/.setup`;
++  const sources = fs.readdirSync(root).filter(name => name.endsWith('.mjs')).map(name => fs.readFileSync(`${root}/${name}`, 'utf8'));
++  for (const [anchor, patch] of [['async function startWebLoginWithQr(opts = {})', patchWhatsAppPairingLogin],
++    ['async function createWaSocketInternal(', patchWhatsAppPairingSockets],
++    ['var WhatsAppConnectionController = class {', patchWhatsAppPairingController]]) {
++    const matching = sources.filter(source => source.includes(anchor));
++    assert.equal(matching.length, 1);
++    assert.equal(patch(patch(matching[0])), patch(matching[0]));
++  }
++});
++
++test('actual native restart forwards the same audit and does not add retries', async () => {
++  const f = journal(); let attempts = 0, replacements = 0;
++  const scope = { getStatusCode: error => error?.output?.statusCode, info: x => x,
++    readWebAuthExistsForDecision: async () => ({ outcome: 'stable', exists: true }), formatError: () => 'fixture' };
++  const source = patchWhatsAppPairingController(fixture('controller'));
++  const wait = new Function(...Object.keys(scope), source + ';return waitForWhatsAppLoginResult;')(...Object.values(scope));
++  const result = await wait({ sock: { end() {} }, authDir: '/private-not-logged', genaiePairingAudit: f.audit,
++    runtime: { log() {} }, waitForConnection: async () => { if (++attempts === 1) throw { output: { statusCode: 515 } }; },
++    createSocket: async (_print, _verbose, opts) => { replacements++; assert.equal(opts.genaiePairingAudit, f.audit); return { end() {} }; } });
++  assert.equal(result.outcome, 'connected');
++  assert.equal(replacements, 1);
++  assert.equal(attempts, 2);
++  f.audit.finish();
++});
++
++test('actual socket save hooks distinguish successful persistence from storage failure', async () => {
++  for (const fail of [false, true]) {
++    const f = journal(), sock = { ev: new EventEmitter() }; let saved;
++    const scope = {
++      getChildLogger: () => ({ warn() {}, error() {} }), toPinoLikeLogger: () => ({}), resolveUserPath: x => x,
++      resolveDefaultWebAuthDir: () => '/not-logged', rejectUnsafeWebCredsPath: async () => {}, ensureDir: async () => {},
++      waitForCredsSaveQueueWithTimeout: async () => 'saved', restoreCredsFromBackupIfNeeded: async () => {},
++      useMultiFileAuthState: async () => ({ state: { creds: { registered: true }, keys: {} } }),
++      writeCredsJsonAtomically: async () => { if (fail) throw Error('private storage error'); },
++      fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 123] }), resolveWaWebSocketUrl: () => null,
++      resolveEnvWaWebSocketUrl: () => null, createNodeProxyAgent: () => undefined, resolveEnvProxyAgent: () => undefined,
++      WHATSAPP_WEBSOCKET_PROXY_TARGET: 'fixture', DEFAULT_WHATSAPP_SOCKET_TIMING: {},
++      makeCacheableSignalKeyStore: keys => keys, makeWASocket: () => sock, VERSION: '2026.9.9',
++      safeSaveCreds: params => params.saveCreds(), enqueueCredsSave: (_dir, work, failed) => { saved = Promise.resolve().then(work).catch(failed); },
++      abortSocketAfterCredentialPersistenceFailure() {},
++    };
++    const source = patchWhatsAppPairingSockets(fixture('pairing-socket'));
++    const create = new Function(...Object.keys(scope), source + ';return createWaSocketInternal;')(...Object.values(scope));
++    await create(false, false, { genaiePairingAudit: f.audit }, 'inbox');
++    sock.ev.emit('creds.update', {}); await saved;
++    assert.equal(f.records.some(r => r.stage === (fail ? 'persistence_failed' : 'credentials_persisted')), true);
++    assert.doesNotMatch(JSON.stringify(f.records), /private storage/);
++    f.audit.finish();
++  }
++});
++
++test('a delayed credential save retains its original socket generation after replacement', () => {
++  const f = journal();
++  const first = f.audit.observe({ ev: new EventEmitter() });
++  f.audit.observe({ ev: new EventEmitter() });
++  first.event('credentials_persisted');
++  assert.equal(f.records.at(-1).socketGeneration, 1);
++  f.audit.finish();
++});
 diff --git a/deploy/test_console_accounts.py b/deploy/test_console_accounts.py
 index 167bc00..d8aa9f1 100644
 --- a/deploy/test_console_accounts.py
@@ -147,8 +1216,83 @@ index 167bc00..d8aa9f1 100644
      def test_only_deletion_badges_are_cached_and_actions_invalidate_them(self):
          bridge = MODULE.AccountControls()
          bridge.exchange = Mock(side_effect=lambda request: {"accounts": [{"id": "line", "connected": bridge.exchange.call_count % 2 == 1}]})
+diff --git a/deploy/test_console_api.py b/deploy/test_console_api.py
+index 0f97eb6..44e5d93 100644
+--- a/deploy/test_console_api.py
++++ b/deploy/test_console_api.py
+@@ -104,6 +104,70 @@ class ConsoleApiTests(unittest.TestCase):
+             with error:
+                 return error.code, error.read(), dict(error.headers)
+ 
++    def test_pairing_conditional_reads_are_private_and_reauthorize_before_304(self):
++        base = self.serve()
++        endpoint = base + "/accounts/link-sessions/11111111-2222-3333-4444-555555555555"
++        snapshot = {"id": "11111111-2222-3333-4444-555555555555", "accountId": "sales",
++                    "state": "waiting", "qrDataUrl": "data:image/png;base64,AAAA",
++                    "expiresAt": "2026-12-29T12:00:00Z"}
++        def read(tag=None, token=TOKEN):
++            request = urllib.request.Request(endpoint, headers={"Authorization": "Bearer " + token,
++                **({"If-None-Match": tag} if tag else {})})
++            try:
++                response = urllib.request.urlopen(request, timeout=10)
++            except urllib.error.HTTPError as error:
++                response = error
++            with response:
++                return response.code, response.read(), response.headers
++        controls = self.server.console["accounts"]
++        with unittest.mock.patch.object(controls, "run") as run:
++            run.return_value = (200, json.dumps(snapshot).encode())
++            code, body, headers = read()
++            self.assertEqual(code, 200)
++            self.assertEqual(json.loads(body), snapshot)
++            tag = headers["ETag"]
++            self.assertEqual(headers["Cache-Control"], "private, no-store")
++            self.assertEqual(read(tag)[:2], (304, b""))
++            run.reset_mock()
++            self.assertEqual(read(tag, "wrong")[0], 401)
++            run.assert_not_called()
++            self.assertEqual(read("invalid")[0], 200)
++            for change in ({"qrDataUrl": "data:image/png;base64,BBBB"},
++                           {"qrDataUrl": None, "expiresAt": "2026-12-29T12:05:00Z"},
++                           {"state": "connected", "qrDataUrl": None},
++                           {"state": "expired", "qrDataUrl": None}):
++                run.return_value = (200, json.dumps({**snapshot, **change}).encode())
++                code, body, headers = read(tag)
++                self.assertEqual(code, 200)
++                self.assertNotEqual(headers["ETag"], tag)
++                self.assertEqual(json.loads(body), {**snapshot, **change})
++            run.return_value = (404, b'{"error":"expired"}')
++            self.assertEqual(read(tag)[0], 404)
++
++    def test_pairing_42_reads_and_six_qrs_reduce_response_body_bytes_by_80_percent(self):
++        base = self.serve()
++        endpoint = base + "/accounts/link-sessions/11111111-2222-3333-4444-555555555555"
++        original_bytes = optimized_bytes = 0
++        tag = None
++        with unittest.mock.patch.object(self.server.console["accounts"], "run") as run:
++            for index in range(42):
++                body = json.dumps({"id": "11111111-2222-3333-4444-555555555555", "accountId": "sales",
++                    "state": "waiting", "qrDataUrl": "data:image/png;base64," + "A" * 8800 + str(index // 7),
++                    "expiresAt": "2026-12-29T12:00:00Z"}).encode()
++                original_bytes += len(body)
++                run.return_value = (200, body)
++                request = urllib.request.Request(endpoint, headers={"Authorization": "Bearer " + TOKEN,
++                    **({"If-None-Match": tag} if tag else {})})
++                try:
++                    response = urllib.request.urlopen(request, timeout=10)
++                except urllib.error.HTTPError as error:
++                    response = error
++                with response:
++                    optimized_bytes += len(response.read())
++                    tag = response.headers["ETag"]
++            self.assertLess(optimized_bytes, original_bytes * 0.2)
++            self.assertEqual(run.call_count, 42)  # snapshots are still read fresh
++
+     def test_channel_account_lists_use_the_shared_display_index(self):
+         base = self.serve()
+         view = unittest.mock.Mock()
 diff --git a/workspace/lib/console_accounts.mjs b/workspace/lib/console_accounts.mjs
-index dc4bb5f..8afe71e 100644
+index dc4bb5f..124db42 100644
 --- a/workspace/lib/console_accounts.mjs
 +++ b/workspace/lib/console_accounts.mjs
 @@ -15,6 +15,9 @@ const METHODS = new Set(['config.get', 'config.set', 'channels.status', 'channel
@@ -167,7 +1311,7 @@ index dc4bb5f..8afe71e 100644
  export function createAccountController(gateway, { now = Date.now, killSwitch = false, readIdentity = readAccountIdentity,
 -  publishRoster = publishRosterControl, recoveryStatus = publicWhatsAppRecovery, retryRecovery = requestWhatsAppRecovery } = {}) {
 +  publishRoster = publishRosterControl, recoveryStatus = publicWhatsAppRecovery, retryRecovery = requestWhatsAppRecovery,
-+  schedule = setTimeout, cancel = clearTimeout } = {}) {
++  schedule = setTimeout, cancel = clearTimeout, createPairingAudit = () => () => {} } = {}) {
    const sessions = new Map();
 +  let closed = false;
 +  let operation = null;
@@ -203,7 +1347,7 @@ index dc4bb5f..8afe71e 100644
        if (applied.config.channels?.whatsapp?.accounts?.[accountId]?.enabled === enabled &&
            isApplied(applied)) return;
        await delay(200);
-@@ -217,11 +235,69 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+@@ -217,11 +235,74 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
    function expireSessions() {
      for (const [id, session] of sessions) {
        if (now() >= session.expiresAt && !terminal.has(session.state)) {
@@ -213,7 +1357,11 @@ index dc4bb5f..8afe71e 100644
        if (now() >= session.expiresAt + 60_000) sessions.delete(id);
      }
    }
++  function auditPairing(session, stage) {
++    try { session.audit?.({ event: 'pairing', stage, elapsedMs: Math.max(0, now() - session.startedAt) }); } catch {}
++  }
 +  function endSession(session, state) {
++    auditPairing(session, state === 'connected' ? 'activation_confirmed' : state);
 +    session.state = state;
 +    session.qrDataUrl = null;
 +    cancel(session.timer);
@@ -225,6 +1373,7 @@ index dc4bb5f..8afe71e 100644
 +  }
 +  function confirmLogin(session) {
 +    if (!session.loginConfirmed) {
++      auditPairing(session, 'login_confirmed');
 +      session.loginConfirmed = true;
 +      session.expiresAt = now() + ACTIVATION_LIFETIME_MS;
 +    }
@@ -274,7 +1423,12 @@ index dc4bb5f..8afe71e 100644
    function activeSession(accountId) {
      expireSessions();
      return [...sessions.values()].find((s) => s.accountId === accountId && !terminal.has(s.state));
-@@ -237,40 +313,31 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+@@ -233,44 +314,37 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+   function updateQr(session, result) {
+     if (result.sessionKey) session.gatewaySessionKey = result.sessionKey;
+     if (result.qrDataUrl && QR.test(result.qrDataUrl) && result.qrDataUrl.length <= 16384) {
++      if (session.qrDataUrl !== result.qrDataUrl) auditPairing(session, 'qr_received');
+       session.qrDataUrl = result.qrDataUrl;
      }
    }
    async function finishLink(session) {
@@ -288,6 +1442,7 @@ index dc4bb5f..8afe71e 100644
 +    // before activation, so a slow reload/read cannot send us back to QR login.
 +    if (!currentSession(session)) return;
 +    if (!session.activationEnabled) {
++      auditPairing(session, 'activation_started');
 +      await setEnabled(session.accountId, true, { guard: () => currentSession(session) });
 +      if (!currentSession(session)) return;
 +      session.activationEnabled = true;
@@ -337,13 +1492,15 @@ index dc4bb5f..8afe71e 100644
        if (typeof accountId !== 'string' || !ACCOUNT_ID.test(accountId)) throw new ControlError(400, 'Use an account ID of 1–64 lowercase letters, digits, underscores or hyphens.');
        if (['delete-check', 'delete-unlink', 'forget'].includes(action)) {
          const snap = await snapshot();
-@@ -353,15 +420,18 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+@@ -353,15 +427,20 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
          else requireAccount(snap.config, accountId);
          const current = input.create ? undefined : (await status()).accounts.find(a => a.id === accountId);
          if (current?.connected !== true) await publishRoster(accountId, 'starting', await readIdentity(snap.config, accountId));
 -        const session = { id: randomUUID(), accountId, state: 'waiting', qrDataUrl: null, expiresAt: now() + 180_000 };
-+        const session = { id: randomUUID(), accountId, state: 'waiting', qrDataUrl: null, expiresAt: now() + QR_LIFETIME_MS };
++        const session = { id: randomUUID(), accountId, state: 'waiting', qrDataUrl: null, startedAt: now(), expiresAt: now() + QR_LIFETIME_MS };
++        try { session.audit = createPairingAudit({ accountId, runId: session.id }); } catch {}
          sessions.set(session.id, session);
++        auditPairing(session, 'started');
          try {
            const result = await gateway.request('web.login.start', { ...params(accountId), force: false, timeoutMs: 10_000 });
            updateQr(session, result);
@@ -359,7 +1516,7 @@ index dc4bb5f..8afe71e 100644
        }
        requireAccount(snap.config, accountId);
        if (action === 'start' || action === 'recover') checkStart(snap.config, accountId);
-@@ -421,6 +491,23 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
+@@ -421,6 +500,26 @@ export function createAccountController(gateway, { now = Date.now, killSwitch =
          throw new ControlError(502, 'Account operation is not confirmed yet. Refresh status before retrying.');
        }
        return current;
@@ -377,13 +1534,29 @@ index dc4bb5f..8afe71e 100644
 +    },
 +    async close() {
 +      closed = true;
-+      for (const session of sessions.values()) { cancel(session.timer); session.timer = null; }
++      for (const session of sessions.values()) {
++        if (!terminal.has(session.state)) auditPairing(session, 'finished');
++        cancel(session.timer); session.timer = null;
++      }
 +      await operation?.catch(() => {});
 +      sessions.clear();
      },
    };
  }
-@@ -443,7 +530,7 @@ async function main() {
+@@ -431,7 +530,11 @@ async function main() {
+   const gateway = createControlTransport(Client, { token: process.env.GATEWAY_AUTH_TOKEN,
+     port: process.env.OPENCLAW_GATEWAY_PORT || '18789' });
+   const killSwitch = /^(1|true|yes|on)$/i.test((process.env.REPLIES_DISABLED ?? '').trim().replace(/^["']|["']$/g, ''));
+-  const controller = createAccountController(gateway, { killSwitch });
++  // The image owns the shared bounded audit writer. Local/older installations
++  // without it still work, and audit failures never change account operations.
++  let createPairingAudit;
++  try { ({ createWhatsAppHealthAudit: createPairingAudit } = await import('/usr/local/lib/genaie/whatsapp-health-audit.mjs')); } catch {}
++  const controller = createAccountController(gateway, { killSwitch, createPairingAudit });
+   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+   try {
+     for await (const line of lines) {
+@@ -443,7 +546,7 @@ async function main() {
            error: error instanceof ControlError ? error.message : 'Account control failed. Refresh status before retrying.' }) + '\n');
        }
      }
@@ -393,7 +1566,7 @@ index dc4bb5f..8afe71e 100644
  if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
    main().catch(() => { process.stderr.write('Account control bridge unavailable.\n'); process.exitCode = 1; });
 diff --git a/workspace/lib/console_accounts.test.mjs b/workspace/lib/console_accounts.test.mjs
-index 60aa5a7..49975c5 100644
+index 60aa5a7..f9e8f21 100644
 --- a/workspace/lib/console_accounts.test.mjs
 +++ b/workspace/lib/console_accounts.test.mjs
 @@ -15,6 +15,7 @@ function fixture(options = {}) {
@@ -719,3 +1892,27 @@ index 60aa5a7..49975c5 100644
  test('kill switch blocks Start and Link for default without changing configuration', async () => {
    const f = fixture({ killSwitch: true });
    for (const action of ['start', 'link']) await assert.rejects(f.controller.dispatch({ action, accountId: 'default' }), /REPLIES_DISABLED/);
+@@ -363,3 +638,23 @@ test('authentication, kill switch and surviving native pairing block recovery',
+   await assert.rejects(f.controller.dispatch({ action: 'recover', accountId: 'ads' }), /pairing is still active/);
+   assert.equal(f.calls.some(c => c.method === 'channels.stop'), false);
+ });
++
++test('pairing audit covers activation without exposing native QR data', async () => {
++  const records = [], identities = [];
++  const f = fixture({ createPairingAudit: context => { identities.push(context); return record => records.push(record); } });
++  await f.controller.dispatch({ action: 'pause', accountId: 'ads' });
++  const session = await f.controller.dispatch({ action: 'link', accountId: 'ads' });
++  assert.equal((await f.poll(session.id)).state, 'connected');
++  assert.deepEqual(identities, [{ accountId: 'ads', runId: session.id }]);
++  assert.deepEqual(records.map(r => r.stage), ['started', 'qr_received', 'login_confirmed', 'activation_started', 'activation_confirmed']);
++  assert.doesNotMatch(JSON.stringify(records), /data:image|263123456789/);
++  await f.controller.close();
++});
++
++test('unavailable pairing audit never changes account outcomes', async () => {
++  const f = fixture({ createPairingAudit: () => () => { throw Error('audit storage unavailable'); } });
++  await f.controller.dispatch({ action: 'pause', accountId: 'ads' });
++  const session = await f.controller.dispatch({ action: 'link', accountId: 'ads' });
++  assert.equal((await f.poll(session.id)).state, 'connected');
++  await f.controller.close();
++});
