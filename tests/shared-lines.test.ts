@@ -9,9 +9,10 @@ import { firestoreFake } from "./fixtures/firestore";
 const fake = firestoreFake();
 vi.mock("@/src/lib/firebase-admin", () => ({ firestoreAdmin: () => fake.db }));
 const mockRequest = vi.hoisted(() => vi.fn());
+const mockSessionRead = vi.hoisted(() => vi.fn());
 vi.mock("@/src/config", async (original) => ({ ...await original<typeof import("@/src/config")>(), ACCOUNT_WRITES_ENABLED: true }));
 vi.mock("@/src/lib/account-client", async (original) => ({
-  ...await original<typeof import("@/src/lib/account-client")>(), accountRequest: mockRequest,
+  ...await original<typeof import("@/src/lib/account-client")>(), accountRequest: mockRequest, readLinkSession: mockSessionRead,
 }));
 
 import { apiOperator } from "@/src/lib/auth";
@@ -43,12 +44,13 @@ function workspace(): Workspace {
 const as = (who: typeof OWNER) => vi.mocked(apiOperator).mockResolvedValue(who);
 
 beforeEach(() => {
+  mockSessionRead.mockImplementation(async (id: string) => ({ session: await mockRequest(`/link-sessions/${id}`), etag: null }));
   fake.reset();
   fake.put("workspaces/w-shared01", { ownerUid: OWNER.uid, bot: { baseUrl: "https://bot.example" } });
   vi.mocked(getWorkspace).mockImplementation(async () => workspace());
   vi.mocked(loadWorkspace).mockImplementation(async () => workspace());
 });
-afterEach(() => { mockRequest.mockReset(); vi.useRealTimers(); });
+afterEach(() => { mockRequest.mockReset(); mockSessionRead.mockReset(); vi.useRealTimers(); });
 
 describe("pairing a line in a shared workspace", () => {
   it('reserves the creator through late activation even when their browser stops polling', async () => {
@@ -180,4 +182,23 @@ describe("pairing a line in a shared workspace", () => {
 it("reads an unrecorded workspace's lines as nobody's", () => {
   expect(parseLineRegistry(undefined, undefined)).toEqual({ linkedBy: {}, sessions: {} });
   expect(parseLineRegistry({ __proto__: { uid: "x" }, sales: { uid: 3 } }, { "not-a-uuid": { uid: "x" } })).toEqual({ linkedBy: {}, sessions: {} });
+});
+
+it('rechecks creator ownership before every unchanged response', async () => {
+  as(BOB);
+  mockRequest.mockResolvedValueOnce(session());
+  await post([], { id: 'sales' });
+  const etag = `"pairing-${'a'.repeat(64)}"`;
+  mockSessionRead.mockResolvedValue({ session: null, etag });
+  const read = () => GET(new Request('http://localhost:3000/api/accounts', { headers: { 'if-none-match': etag } }), context(['link-sessions', SID]));
+  const unchanged = await read();
+  expect(unchanged.status).toBe(304);
+  expect(await unchanged.text()).toBe('');
+  expect(unchanged.headers.get('etag')).toBe(etag);
+  expect(unchanged.headers.get('cache-control')).toBe('private, no-store');
+  expect(mockSessionRead).toHaveBeenCalledWith(SID, etag);
+  mockSessionRead.mockClear();
+  as(OWNER);
+  expect((await read()).status).toBe(403);
+  expect(mockSessionRead).not.toHaveBeenCalled();
 });

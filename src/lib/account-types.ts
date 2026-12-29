@@ -46,4 +46,7 @@ export type LinkSession = {
   /** QR deadline; becomes the fixed activation deadline once pairing is accepted. */
   expiresAt: string;
 };
+/** Opaque validator for private pairing snapshots; never includes QR contents. */
+export const PAIRING_ETAG = /^"pairing-[a-f0-9]{64}"$/;
+export type PairingStatusRead = { session: LinkSession | null; etag: string | null };
 export const ACCOUNT_ID = /^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9_-]{0,63}$/;

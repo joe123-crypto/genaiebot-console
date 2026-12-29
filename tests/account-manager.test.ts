@@ -554,3 +554,30 @@ it('requires restriction review before sending the recovery request', async () =
   expect(JSON.parse(String(post?.[1]?.body))).toEqual({ reviewed: true });
   expect(accounts[0].enabled).toBe(false);
 });
+
+it('retains its QR across unchanged reads and clears it when activation begins', async () => {
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  const tag = `"pairing-${'a'.repeat(64)}"`;
+  const activationTag = `"pairing-${'b'.repeat(64)}"`;
+  let mode = 'qr';
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (!String(input).includes('/link-sessions/')) return original(input, init);
+    const sent = new Headers(init?.headers).get('if-none-match');
+    if (mode === 'qr' && sent === tag || mode === 'activation' && sent === activationTag)
+      return new Response(null, { status: 304, headers: { ETag: mode === 'qr' ? tag : activationTag } });
+    return Response.json({ id: sessionId, accountId: 'sales', state: mode === 'done' ? 'connected' : 'waiting',
+      qrDataUrl: mode === 'qr' ? 'data:image/png;base64,YQ==' : null, expiresAt: '2026-11-06T00:07:00Z' },
+      { headers: { ETag: mode === 'qr' ? tag : activationTag } });
+  });
+  render(createElement(AccountManager, { writesEnabled: true })); await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Add line' }));
+  fireEvent.change(screen.getByLabelText('Line name'), { target: { value: 'sales' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Generate QR code' })); await settle();
+  await advance(2000); await advance(2000);
+  expect(screen.getByRole('img', { name: /pairing QR code for sales/ })).toBeTruthy();
+  mode = 'activation'; await advance(2000); await advance(2000);
+  expect(screen.queryByRole('img')).toBeNull();
+  mode = 'done'; await advance(2000);
+  expect(screen.getByText('WhatsApp linked and the account is active.')).toBeTruthy();
+  expect(mutations()).toEqual(['/api/accounts']);
+});

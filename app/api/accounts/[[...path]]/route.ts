@@ -2,7 +2,7 @@ import { apiOperator, auditActor } from "@/src/lib/auth";
 import { apiWriteDenial } from "@/src/lib/workspace-guard";
 import { getWorkspace, loadWorkspace } from "@/src/lib/workspace";
 import { accountsFor, maySeeSession, othersOpenSession, recordDeleted, recordLinked, recordSession, recordUnlinked } from "@/src/lib/line-registry";
-import { AccountApiError, accountRequest, checkAccounts, checkLineDeletion, checkLinkSession } from '@/src/lib/account-client';
+import { AccountApiError, accountRequest, checkAccounts, checkLineDeletion, checkLinkSession, readLinkSession } from '@/src/lib/account-client';
 import { revalidatePath } from 'next/cache';
 import { ACCOUNT_WRITES_ENABLED, WRITES_ENABLED } from '@/src/config';
 import { ACCOUNT_ID } from '@/src/lib/account-types';
@@ -14,7 +14,7 @@ const json = (value: unknown, status = 200) => Response.json(value, { status, he
 function failure(error: unknown) {
   return error instanceof AccountApiError ? json({ error: error.message }, error.status) : json({ error: 'Account controls are unavailable. Refresh status before retrying.' }, 502);
 }
-export async function GET(_request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   const operator = await apiOperator();
   if (operator instanceof Response) return operator;
   const parts = (await context.params).path ?? [];
@@ -29,9 +29,11 @@ export async function GET(_request: Request, context: Context) {
       if (!maySeeSession(workspace, parts[1], operator.uid)) {
         return json({ error: 'Someone else in your workspace started this pairing attempt, so only they can see its QR code.' }, 403);
       }
-      const session = checkLinkSession(await accountRequest(`/${parts.join('/')}`));
+      const { session, etag } = await readLinkSession(parts[1], request.headers.get('if-none-match'));
+      const headers = { 'Cache-Control': 'private, no-store', ...(etag ? { ETag: etag } : {}) };
+      if (!session) return new Response(null, { status: 304, headers });
       await recordLinked(operator, workspace, session);
-      return json(session);
+      return Response.json(session, { headers });
     }
     const [value, workspace] = await Promise.all([accountRequest(''), getWorkspace()]);
     const accounts = checkAccounts(value);

@@ -17,6 +17,21 @@ the QR lifetime. Temporary worker failures retry after four, eight, then fifteen
 seconds; success restores two seconds. Completion, failure, expiry, and controller
 shutdown cancel scheduled work. Gateway transport settings remain unchanged.
 
+The patch also adds private conditional status reads: an unchanged snapshot
+returns bodyless HTTP 304 with the same opaque ETag after authentication. Every
+QR, activation-deadline or terminal-state change still returns the complete
+session. Older consoles receive HTTP 200 as before. The updated console retains
+its current QR in memory and independently rechecks fresh creator ownership.
+The 42-read/six-QR HTTP regression verifies over 80% fewer response-body bytes.
+
+Initial native QR login now has bounded, sanitized stage diagnostics, numeric
+close codes, effective Web/transport versions and replacement socket generations.
+The console bridge adds activation diagnostics. Audit records use the existing
+fourteen-day retention and daily cap and never contain QR contents or credentials.
+The pinned adapter already disables full-history sync; transport settings and
+native retry limits remain unchanged. A coordinated +263 scan after an authorized
+rollout is required to identify the remaining login failure and validate its fix.
+
 Deploy this bot change before releasing the console update. The public session
 shape is unchanged: `waiting` with a null QR means activation is finishing.
 `expiresAt` then reports the activation deadline. The console reserves session
@@ -28,6 +43,8 @@ git apply --check /path/to/genaiebot_console/integrations/genaebot-whatsapp-slow
 git apply /path/to/genaiebot_console/integrations/genaebot-whatsapp-slow-network.patch
 node --test workspace/lib/console_accounts.test.mjs
 python3 deploy/test_console_accounts.py
+node --test deploy/railway/whatsapp-pairing-audit.test.mjs
+python3 deploy/test_console_api.py
 ```
 
 Regression tests cover late scans, fixed deadlines, temporary failures, delayed

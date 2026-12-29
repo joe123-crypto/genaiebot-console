@@ -1,5 +1,6 @@
 import { authFetch } from "@/src/lib/auth-browser";
 import { batchRead, batchingEnabled, LiveBatchError } from "@/app/_components/live-batch";
+import { PAIRING_ETAG, type PairingStatusRead } from '@/src/lib/account-types';
 
 /** A refused account call, with the status the console's account API answered. */
 export class AccountRequestError extends Error {
@@ -26,6 +27,24 @@ export async function request<T>(url: string, body?: Record<string, unknown>): P
 }
 
 export const message = (error: unknown) => error instanceof Error ? error.message : 'Account controls are unavailable.';
+
+/** Conditional reads keep QR images in component memory, never browser storage. */
+export async function requestPairingStatus(sessionId: string, validator: string | null): Promise<PairingStatusRead> {
+  const etag = validator && PAIRING_ETAG.test(validator) ? validator : null;
+  const response = await authFetch(`/api/accounts/link-sessions/${sessionId}`, {
+    cache: 'no-store', signal: AbortSignal.timeout(65_000),
+    ...(etag ? { headers: { 'if-none-match': etag } } : {}),
+  });
+  const received = response.headers.get('etag');
+  if (response.status === 304) {
+    if (!etag || received !== etag) throw new AccountRequestError(502, 'Pairing status could not be confirmed. Refresh status before retrying.');
+    return { session: null, etag };
+  }
+  const value = await response.json();
+  if (!response.ok) throw new AccountRequestError(response.status, value.error || 'Pairing status is unavailable.');
+  if (value?.id !== sessionId) throw new AccountRequestError(502, 'Pairing status could not be confirmed.');
+  return { session: value, etag: received && PAIRING_ETAG.test(received) ? received : null };
+}
 
 /** Retry reads of the same attempt after transport failures; never replay Link. */
 export function pairingReadFailure(error: unknown, expiresAt: string, awaitingScan = false) {

@@ -1,7 +1,7 @@
 import { BotUnavailableError } from './bot-errors';
 import { botTarget, type BotTarget } from './workspace';
 import type { AccountsPayload, LinkSession } from './account-types';
-import { RECOVERY_STATES } from './account-types';
+import { RECOVERY_STATES, PAIRING_ETAG, type PairingStatusRead } from './account-types';
 
 export class AccountApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -14,7 +14,7 @@ export class AccountApiError extends Error {
  * and the workspace token itself. Every other caller leaves it out and gets the
  * signed-in user's own bot.
  */
-export async function accountRequest(route = '', body?: Record<string, unknown>, explicit?: BotTarget): Promise<unknown> {
+async function accountResponse(route = '', body?: Record<string, unknown>, explicit?: BotTarget, headers?: Record<string, string>): Promise<Response> {
   let target: BotTarget;
   try { target = explicit ?? await botTarget(); }
   catch (error) {
@@ -26,6 +26,7 @@ export async function accountRequest(route = '', body?: Record<string, unknown>,
     response = await fetch(`${target.baseUrl}/internal/console/accounts${route}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { accept: 'application/json', authorization: `Bearer ${target.token}`,
+        ...headers,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store', signal: AbortSignal.timeout(60_000),
@@ -33,6 +34,10 @@ export async function accountRequest(route = '', body?: Record<string, unknown>,
   } catch {
     throw new AccountApiError(503, 'Could not reach account controls. The gateway may be in overnight standby (until 05:45 Africa/Algiers). Refresh status before retrying an action.');
   }
+  return response;
+}
+
+async function decodeAccountResponse(response: Response, route: string): Promise<unknown> {
   let value: unknown;
   try { value = await response.json(); }
   catch { throw new AccountApiError(502, 'The account API returned an invalid response.'); }
@@ -49,6 +54,24 @@ export async function accountRequest(route = '', body?: Record<string, unknown>,
     throw new AccountApiError([400, 404, 409, 502, 503, 504].includes(response.status) ? response.status : 502, message);
   }
   return value;
+}
+
+export async function accountRequest(route = '', body?: Record<string, unknown>, explicit?: BotTarget): Promise<unknown> {
+  return decodeAccountResponse(await accountResponse(route, body, explicit), route);
+}
+
+export async function readLinkSession(sessionId: string, validator: string | null): Promise<PairingStatusRead> {
+  const route = `/link-sessions/${sessionId}`;
+  const etag = validator && PAIRING_ETAG.test(validator) ? validator : null;
+  const response = await accountResponse(route, undefined, undefined, etag ? { 'if-none-match': etag } : undefined);
+  const received = response.headers.get('etag');
+  if (response.status === 304) {
+    if (!etag || received !== etag) throw new AccountApiError(502, 'The gateway returned an invalid pairing validator.');
+    return { session: null, etag };
+  }
+  const session = checkLinkSession(await decodeAccountResponse(response, route));
+  if (session.id !== sessionId) throw new AccountApiError(502, 'The gateway returned a different pairing session.');
+  return { session, etag: received && PAIRING_ETAG.test(received) ? received : null };
 }
 
 export function checkAccounts(value: unknown): AccountsPayload {
