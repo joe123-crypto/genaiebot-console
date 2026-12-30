@@ -15,7 +15,7 @@ import { getConfiguration, updateSettings, writeConfig } from "@/src/lib/bot-cli
 import {
   capChange, capDraftProblems, storedSettings, type CapChange, type CapDraft,
 } from "@/src/domains/cap-settings";
-import { canRandomDelivery } from "@/src/lib/write-capabilities";
+import { canRandomDelivery, canBalanceDelivery } from "@/src/lib/write-capabilities";
 import { READ_ONLY_OUTCOME, failedWrite, type WriteOutcome } from "@/src/lib/write-outcome";
 
 /**
@@ -119,23 +119,29 @@ export async function setThemeAction(theme: string): Promise<WriteOutcome> {
 }
 
 /** The bot transaction owns the revision check; a fresh browser read is not a CAS. */
-export async function saveRandomDeliveryAction(enabled: boolean, expectedRevision: string): Promise<WriteOutcome> {
+export async function saveRandomDeliveryAction(enabled: boolean, expectedRevision: string, setting: "mode" | "balance" = "mode"): Promise<WriteOutcome> {
   const operator = await requireOperator();
   if (!WRITES_ENABLED) return READ_ONLY_OUTCOME;
   const denied = await writeDenial(operator, "settings");
   if (denied) return denied;
-  if (typeof enabled !== "boolean" || typeof expectedRevision !== "string" ||
+  if ((setting !== "mode" && setting !== "balance") || typeof enabled !== "boolean" || typeof expectedRevision !== "string" ||
       !/^(?:initial|[a-f0-9]{32})$/.test(expectedRevision)) {
     return { ok: false, detail: "The delivery setting could not be read. Refresh before saving." };
   }
   try {
     const configuration = await getConfiguration({ fresh: true });
-    const gate = canRandomDelivery(WRITES_ENABLED, configuration.writes);
+    const balancing = setting === "balance";
+    const gate = (balancing ? canBalanceDelivery : canRandomDelivery)(WRITES_ENABLED, configuration.writes);
     if (!gate.allowed) return { ok: false, detail: gate.reason };
-    if (!configuration.randomDelivery || configuration.randomDelivery.revision !== expectedRevision) {
+    const delivery = configuration.randomDelivery;
+    if (balancing && (!delivery?.enabled || delivery.effectiveMode !== "random" || delivery.status !== "ready")) {
+      return { ok: false, detail: "Wait for Random delivery to be active before changing workload balancing." };
+    }
+    if ((balancing ? delivery?.balance?.revision : delivery?.revision) !== expectedRevision) {
       return { ok: false, detail: "Delivery settings changed. Refresh before saving." };
     }
-    await writeConfig("settings", "defaults", { fields: { random_delivery_enabled: enabled }, expectedRevision }, { by: auditActor(operator) });
+    const field = balancing ? "random_delivery_balance_enabled" : "random_delivery_enabled";
+    await writeConfig("settings", "defaults", { fields: { [field]: enabled }, expectedRevision }, { by: auditActor(operator) });
   } catch (error) {
     return failedWrite(error);
   }

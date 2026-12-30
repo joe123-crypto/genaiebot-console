@@ -36,3 +36,39 @@ export function randomDeliveryCounts(counts: Record<string, number>) {
   const totals = randomDeliveryTotals(counts);
   return `${totals.confirmed} confirmed · ${totals.pending} pending · ${totals.deferred} deferred · ${totals.uncertain} uncertain${totals.pendingApproval ? ` · ${totals.pendingApproval} awaiting approval` : ""}${totals.failed ? ` · ${totals.failed} failed` : ""}`;
 }
+
+/** Include zero-confirmation accounts in the denominator, with 0 log 0 = 0. */
+export function distributionEvenness(confirmed: number[]): number | null {
+  const total = confirmed.reduce((sum, count) => sum + count, 0);
+  if (confirmed.length < 2 || !total) return null;
+  let entropy = 0;
+  for (const count of confirmed) {
+    if (count > 0) {
+      const share = count / total;
+      entropy -= share * Math.log(share);
+    }
+  }
+  return Math.round(100 * entropy / Math.log(confirmed.length));
+}
+
+export function completionPercent(confirmed: number, assigned: number) {
+  return assigned > 0 ? Math.round(100 * confirmed / assigned) : null;
+}
+
+export function deliveryWorkload(delivery: RandomDelivery) {
+  if (!delivery.workload) return null;
+  const platforms: Record<string, number[]> = { whatsapp: [], facebook: [], telegram: [] };
+  let assigned = 0;
+  let confirmed = 0;
+  for (const [key, account] of Object.entries(delivery.workload)) {
+    if (!account.assigned) continue;
+    const count = delivery.byAccount[key]?.confirmed ?? 0;
+    assigned += account.assigned;
+    confirmed += count;
+    platforms[key.split(":")[0]]?.push(count);
+  }
+  return {
+    assigned, confirmed, progress: completionPercent(confirmed, assigned),
+    evenness: Object.entries(platforms).map(([platform, counts]) => ({ platform, score: distributionEvenness(counts) })),
+  };
+}

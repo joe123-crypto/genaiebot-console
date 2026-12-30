@@ -59,6 +59,27 @@ sockets, lost acknowledgements, concurrency, and shutdown. A process-level bridg
 test verifies completion without browser polls. A real phone on a slow connection is still required
 to verify the reported WhatsApp loading screen end to end.
 
+# Workload balancing
+
+`genaebot-workload-balancing.patch` is the companion bot change based on
+`d17b03b`. Skip the patch when the bot already includes
+[the upstream implementation](https://github.com/joe123-crypto/project_genaebot/pull/270).
+Deploy the bot first and keep its existing SQLite volume. Verify the change offline
+with `python3 deploy/test_random_delivery.py` before rolling out the console.
+
+The switch requires `writes.randomDelivery.balance`, the editable setting
+`random_delivery_balance_enabled` and active Random Delivery. Submit its own
+`balance.revision` as `expectedRevision`. Turning Random Delivery off preserves
+the saved preference. The default is off. The worker reports its last applied
+value as `balance.active` and publishes assigned counts and route availability
+in `workload`, keyed like `byAccount`. Stale route information is unknown.
+Older bots retain the existing dashboard and mode control.
+
+In a test workspace, compare the Accounts tab to queue counts with balancing off,
+then on. Check that a change preserves scheduled opportunities and in-flight claims.
+Disable the preference to restore the original ordering. No migration or extra
+Firestore poll is required.
+
 # Random delivery across platforms
 
 `genaebot-random-delivery.patch` targets companion bot commit

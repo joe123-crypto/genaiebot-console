@@ -1,0 +1,409 @@
+diff --git a/README.md b/README.md
+index a873cf6..52f5c6e 100644
+--- a/README.md
++++ b/README.md
+@@ -2479,6 +2479,14 @@ Individual ads mix across campaigns, WhatsApp, Facebook, Telegram, and accounts.
+ Destinations retain their assigned accounts and supported failover, with a
+ 30-minute destination cooldown in addition to existing channel pacing and caps.
+ 
++Optional `random_delivery_balance_enabled` defaults to false. When enabled,
++three of every four claims favor the account with the lowest processed share.
++The fourth favors the least recently served eligible account. The counter and
++last-served turns survive restarts and reset on a new Harare day. Cancelled
++and skipped work is excluded. Only confirmations count toward the dashboard's
++completion percentage. The report uses existing routes and distinguishes a
++missing or stale availability snapshot from an unavailable route.
++
+ The read-only `run-random-delivery` child is supervised by console-api and reads
+ its shared SQLite config index without starting another Firestore stream. It
+ never inherits console write credentials. Queue claims and uncertain submission
+diff --git a/deploy/railway/README.md b/deploy/railway/README.md
+index 962fced..3b65d31 100644
+--- a/deploy/railway/README.md
++++ b/deploy/railway/README.md
+@@ -2041,6 +2041,14 @@ without carryover. Before rolling backend support back, disable the workspace
+ mode and retain today's submitted/uncertain receipts. Release through the same
+ validated pipeline and quiet-period checks as any other bot change.
+ 
++Check `writes.randomDelivery.balance` and the editable settings field
++`random_delivery_balance_enabled` before offering the optional balance switch.
++Save it independently with `randomDelivery.balance.revision` as `expectedRevision`.
++Its transaction leaves mode ownership and planned dispatch opportunities intact.
++The worker picks up changes from the existing config stream. Verify the active
++flag in a test workspace, then disable the preference to restore legacy ordering.
++Deployment alone leaves balancing off. Keep the SQLite volume during upgrades.
++
+ ### Diagnosing initial WhatsApp pairing
+ 
+ The initial QR path now writes `pairing` lifecycle events to the existing private
+diff --git a/deploy/test_random_delivery.py b/deploy/test_random_delivery.py
+index 07c4109..7a4bf76 100644
+--- a/deploy/test_random_delivery.py
++++ b/deploy/test_random_delivery.py
+@@ -37,6 +37,124 @@ class QueueTests(unittest.TestCase):
+     def status(self, item):
+         with self.store.db() as db:
+             return db.execute("SELECT status FROM tasks WHERE id=?", (item["id"],)).fetchone()[0]
++    def balanced(self, tasks, offline=()):
++        routes = {t["id"]: None if t["account"] in offline else t["account"] for t in tasks}
++        self.store.sync(tasks, "a"*32, routing=routes, balance=True)
++        with self.store.db() as db:
++            db.execute("UPDATE opportunities SET due=?", (self.now,))
++        self.routes = routes
++
++    def process(self):
++        item = self.store.claim("a"*32, lambda t: self.routes[t["id"]])
++        self.assertTrue(self.store.authorize(item, item["account"]))
++        self.store.finish(item, "confirmed")
++        return item
++
++    def test_balancing_simulated_workspaces(self):
++        for count in (1, 3, 10, 50):
++            for unequal in (False, True):
++                with self.subTest(count=count, unequal=unequal):
++                    self.env["GENAIE_WORKSPACE_ID"] = f"wk-{count}-{int(unequal)}"
++                    rd.publish(self.settings, self.env)
++                    self.store = rd.Store(self.env, now=lambda: self.now, rng=random.Random(17))
++                    tasks = [task(i*10+j, platform=rd.CHANNELS[i % 3], account=str(i))
++                             for i in range(count) for j in range(3 + (i % 4 if unequal else 0))]
++                    self.balanced(tasks)
++                    first = [self.process() for _ in range(count)]
++                    self.assertEqual(len({item["account"] for item in first}), count)
++                    sent = first + [self.process() for _ in range(len(tasks) - count)]
++                    self.assertEqual({(t["id"], t["account"]) for t in tasks},
++                                     {(t["id"], t["account"]) for t in sent})
++                    self.assertIsNone(self.claim())
++                    report = self.store.report(self.settings)
++                    self.assertEqual(report["counts"], {"confirmed": len(tasks)})
++                    self.assertEqual(sum(v["assigned"] for v in report["workload"].values()), len(tasks))
++
++    def test_reconnect_fourth_turn_and_restart(self):
++        tasks = [task(i, account="older" if i < 10 else "returning") for i in range(30)]
++        self.balanced(tasks, offline={"returning"})
++        self.assertFalse(self.store.report(self.settings)["workload"]["whatsapp:returning"]["available"])
++        for _ in range(5):
++            self.assertEqual(self.process()["account"], "older")
++        self.balanced(tasks)
++        for _ in range(2):
++            self.assertEqual(self.process()["account"], "returning")
++        self.store = rd.Store(self.env, now=lambda: self.now)
++        self.assertEqual(self.process()["account"], "older")
++        self.assertEqual(self.process()["account"], "returning")
++
++    def test_processed_attempts_are_not_confirmations(self):
++        tasks = [task(i, account="a" if i < 8 else "b") for i in range(12)]
++        self.balanced(tasks)
++        for item, status in zip(tasks, ("failed", "pendingApproval", "queued", "uncertain", "skipped")):
++            self.store.reconcile(item, status)
++        self.store.reconcile(tasks[8], "confirmed")
++        report = self.store.report(self.settings)
++        self.assertEqual(report["workload"]["whatsapp:a"], {"assigned": 7, "available": True})
++        self.assertNotIn("confirmed", report["byAccount"]["whatsapp:a"])
++        self.assertEqual(self.process()["account"], "b")
++        self.now += 91
++        self.assertIsNone(self.store.report(self.settings)["workload"]["whatsapp:a"]["available"])
++
++    def test_balanced_claims_are_atomic_and_keep_existing_restrictions(self):
++        from concurrent.futures import ThreadPoolExecutor
++        tasks = [task(i, account=str(i % 3)) for i in range(12)]
++        self.balanced(tasks, offline={"2"})
++        with ThreadPoolExecutor(max_workers=4) as pool:
++            claims = [x for x in pool.map(lambda _: self.store.claim("a"*32, lambda t: self.routes[t["id"]]), range(4)) if x]
++        self.assertEqual({x["account"] for x in claims}, {"0", "1"})
++        self.assertEqual(len({x["opportunity"] for x in claims}), 2)
++        self.now = at(22)
++        self.store.sync(tasks, "a"*32, balance=True)
++        self.assertIsNone(self.claim())
++        self.assertEqual(self.store.report(self.settings)["counts"], {"deferred": 12})
++
++    def test_workload_tracks_changes_and_preserves_receipts(self):
++        tasks = [task(1),task(2),task(3)]
++        self.balanced(tasks)
++        sent = self.process()
++        remaining = [item for item in tasks if item["id"] != sent["id"]]
++        changed = [dict(remaining[0], account="other"), task(4)]
++        routes = {changed[0]["id"]: "other", changed[1]["id"]: "backup"}
++        self.store.sync(changed, "a"*32, routing=routes, balance=False)
++        report = self.store.report(self.settings)
++        self.assertEqual(report["counts"], {"confirmed": 1, "pending": 2, "cancelled": 1})
++        self.assertEqual(report["workload"], {"whatsapp:other": {"assigned": 1, "available": True},
++                         "whatsapp:backup": {"assigned": 1, "available": True},
++                         "whatsapp:default": {"assigned": 1, "available": False}})
++        self.assertFalse(report["balance"]["active"])
++
++    def test_balance_is_independent_audited_and_preserves_claims(self):
++        config = MemoryStore()
++        field = "random_delivery_balance_enabled"
++        with patch("console_campaigns.Store", return_value=config):
++            def save(value, rev="initial"):
++                return operator_writer.write("settings", "defaults", {field: value}, "operator", self.env, expected_revision=rev)
++            with self.assertRaises(operator_writer.WriteRefused):
++                save(True)
++            settings = rd.write_setting(True, "initial", "operator", self.env, store=config)["after"]
++            epoch = rd.revision(settings)
++            items = [task(1), task(2, account="b")]
++            self.store.sync(items, epoch)
++            self.now = at(21,59)
++            item = self.store.claim(epoch, lambda t: t["account"])
++            with self.store.db() as db:
++                slots = list(db.execute("SELECT * FROM opportunities ORDER BY id"))
++            after = save(True)["after"]
++            self.assertEqual(len(config.commits[-1]), 2)
++            self.assertEqual(rd.revision(after), epoch)
++            with self.assertRaises(operator_writer.WriteRefused):
++                save(False)
++            self.store.sync(items, epoch, balance=True)
++            with self.store.db() as db:
++                self.assertEqual(slots, list(db.execute("SELECT * FROM opportunities ORDER BY id")))
++            self.assertTrue(self.store.authorize(item, item["account"]))
++            self.assertTrue(self.store.report(after)["balance"]["active"])
++            off = rd.write_setting(False, epoch, "operator", self.env, store=config)["after"]
++            self.assertTrue(off[field])
++            rd.write_setting(True, rd.revision(off), "operator", self.env, store=config)
++            self.assertFalse(save(False, rd.balance_revision(after))["after"][field])
++
+     def test_read_does_not_create_state(self):
+         store = rd.Store({"OPENCLAW_STATE_DIR": str(Path(self.env["OPENCLAW_STATE_DIR"]) / "absent")}, now=lambda: self.now)
+         self.assertEqual(store.report(self.settings)["status"], "pending")
+diff --git a/workspace/bin/console-read b/workspace/bin/console-read
+index 265c774..d7e6c4f 100755
+--- a/workspace/bin/console-read
++++ b/workspace/bin/console-read
+@@ -606,7 +606,7 @@ def write_capabilities():
+                        for collection, names in operator_writer.EDITABLE.items()),
+         "delete": list(operator_writer.DELETABLE),
+         "spreadDelivery": {"version": 1, "edit": True},
+-        "randomDelivery": {"version": 1, "edit": os.environ.get("GENAIE_GROUP_ACTIONS") != "0", "channels": ["whatsapp", "facebook", "telegram"]},
++        "randomDelivery": {"version": 1, "balance": True, "edit": os.environ.get("GENAIE_GROUP_ACTIONS") != "0", "channels": ["whatsapp", "facebook", "telegram"]},
+         "campaignDeletion": __import__("campaign_deletion").capability(),
+         "scheduleEditing": {"edit": os.path.isfile(str(Path(__file__).with_name("console-schedule"))),
+                             "entries": os.path.isfile(str(Path(__file__).with_name("run-schedule-entry"))),
+diff --git a/workspace/lib/operator_writer.py b/workspace/lib/operator_writer.py
+index c617e84..91668ca 100644
+--- a/workspace/lib/operator_writer.py
++++ b/workspace/lib/operator_writer.py
+@@ -78,7 +78,7 @@ EDITABLE = {
+     "lines": ("number", "channel", "name", "facebookUserId", "telegramUserId", "phone"),
+     "campaigns": ("enabled", "comment", "weekly_comment", "dir", "captions", "tracking", "trackClicks", "deliveryMode", "failureAlertTo"),
+     "settings": ("activity", "caps_enabled", "rotation_enabled", "contact_account",
+-                 "bands", "random_delivery_enabled"),
++                 "bands", "random_delivery_enabled", "random_delivery_balance_enabled"),
+ }
+ # Collections a patch may bring into existence. A group is discovered on
+ # WhatsApp and a line is linked to it; both exist before the document does.
+@@ -460,11 +460,14 @@ def write(collection, doc_id, patch, actor, env=None, *, opener=None, signer=Non
+     read at all -- a write must never be applied to a guess at the current state.
+     """
+     env = os.environ if env is None else env
+-    if collection == "settings" and "random_delivery_enabled" in patch:
+-        if doc_id != "defaults" or set(patch) != {"random_delivery_enabled"}:
++    delivery_fields = {"random_delivery_enabled", "random_delivery_balance_enabled"}
++    if collection == "settings" and delivery_fields.intersection(patch):
++        if doc_id != "defaults" or len(patch) != 1:
+             raise WriteRefused("Save random delivery separately from other settings.")
+         import random_delivery
+-        return random_delivery.write_setting(patch["random_delivery_enabled"], expected_revision, actor, env, dry_run=dry_run)
++        field = next(iter(patch))
++        return random_delivery.write_setting(patch[field], expected_revision, actor, env, dry_run=dry_run,
++                                             balance=field == "random_delivery_balance_enabled")
+     if expected_revision is not None:
+         raise WriteRefused("A revision is accepted only for random delivery settings.")
+     if collection == "groups":
+diff --git a/workspace/lib/random_delivery.py b/workspace/lib/random_delivery.py
+index 721e116..41afebc 100644
+--- a/workspace/lib/random_delivery.py
++++ b/workspace/lib/random_delivery.py
+@@ -48,6 +48,22 @@ def revision(settings):
+     return settings.get("random_delivery_revision") or "initial"
+ 
+ 
++def balance_revision(settings):
++    return settings.get("random_delivery_balance_revision") or "initial"
++
++
++def assigned(counts):
++    return sum(n for status, n in counts.items() if status not in ("cancelled", "skipped"))
++
++
++def account_counts(db, day):
++    query = "SELECT platform,account,status,count(*) FROM tasks WHERE day=?"
++    result = {}
++    for platform, account, status, count in db.execute(query + " GROUP BY platform,account,status", (day,)):
++        result.setdefault(platform + ":" + account, {})[status] = count
++    return result
++
++
+ def window(now):
+     local = dt.datetime.fromtimestamp(now, ZoneInfo(ZONE))
+     day = local.date()
+@@ -182,13 +198,25 @@ class Store:
+         finally:
+             db.close()
+ 
+-    def sync(self, tasks, epoch):
++    def sync(self, tasks, epoch, *, routing=None, balance=False):
+         day, start, end = window(self.now())
+         with self.db() as db:
+             previous = db.execute("SELECT body FROM metadata WHERE id='worker'").fetchone()
+             if not previous or json.loads(previous[0])["epoch"] != epoch:
+                 db.execute("DELETE FROM opportunities WHERE day=? AND used=0", (day,))
+-            db.execute("INSERT OR REPLACE INTO metadata VALUES('worker',?)", (json.dumps({"epoch": epoch, "at": self.now()}),))
++            # Use the same route snapshot as claim(). Store no contact details.
++            availability = {}
++            if routing is not None:
++                for task in tasks:
++                    if task["day"] != day:
++                        continue
++                    route = routing.get(task["id"])
++                    key = task["platform"] + ":" + task["account"]
++                    availability.setdefault(key, False)
++                    if route:
++                        availability[task["platform"] + ":" + route] = True
++            worker = {"epoch": epoch, "at": self.now(), "day": day, "availability": availability, "balance": balance}
++            db.execute("INSERT OR REPLACE INTO metadata VALUES('worker',?)", (json.dumps(worker),))
+             cutoff = str(dt.date.fromisoformat(day) - dt.timedelta(days=30))
+             db.execute("DELETE FROM tasks WHERE day<?", (cutoff,))
+             db.execute("DELETE FROM opportunities WHERE day<?", (cutoff,))
+@@ -199,7 +227,8 @@ class Store:
+                 if task["day"] != day:
+                     continue
+                 db.execute("INSERT INTO tasks(id,day,campaign,entry_id,platform,destination,account,body,status,epoch) VALUES(?,?,?,?,?,?,?,?,'pending',?) ON CONFLICT(id) DO UPDATE SET account=CASE WHEN tasks.status IN ('pending','cancelled') THEN excluded.account ELSE tasks.account END,body=excluded.body,epoch=CASE WHEN tasks.status IN ('pending','cancelled') THEN excluded.epoch ELSE tasks.epoch END,status=CASE WHEN tasks.status='cancelled' THEN 'pending' ELSE tasks.status END",
+-                           (task["id"], day, task["campaign"], task["entry"], task["platform"], task["destination"], task["account"], json.dumps(task), epoch))
++                           (task["id"], day, task["campaign"], task["entry"], task["platform"], task["destination"],
++                            (routing or {}).get(task["id"]) or task["account"], json.dumps(task), epoch))
+             if self.now() >= end:
+                 db.execute("UPDATE tasks SET status='deferred' WHERE day=? AND status IN ('pending','claimed')", (day,))
+                 db.execute("UPDATE accounts SET task=NULL WHERE task IN (SELECT id FROM tasks WHERE status IN ('cancelled','deferred'))")
+@@ -258,7 +287,32 @@ class Store:
+                 choices.append((score, self.rng.random(), task, account_key))
+             if not choices:
+                 return None
+-            _, _, task, account_key = min(choices, key=lambda item: item[:2])
++            worker = db.execute("SELECT body FROM metadata WHERE id='worker'").fetchone()
++            snapshot = json.loads(worker[0]) if worker else {}
++            if snapshot.get("balance") and snapshot.get("day") == day and snapshot.get("epoch") == epoch:
++                # Progress changes only the order of already eligible claims.
++                # Each fourth turn is reserved for the least recently served account.
++                row = db.execute("SELECT body FROM metadata WHERE id='fairness'").fetchone()
++                state = json.loads(row[0]) if row else {}
++                if state.get("day") != day:
++                    state = {"day": day, "turn": 0, "served": {}}
++                state["turn"] += 1
++                served = state["served"]
++                if state["turn"] % 4 == 0:
++                    priority = served
++                else:
++                    priority = {}
++                    for key, counts in account_counts(db, day).items():
++                        total = assigned(counts)
++                        if total:
++                            # Only pending tasks have yet to consume a turn. Never
++                            # favor failures or replay unconfirmed attempts.
++                            priority[key] = (total - counts.get("pending", 0)) / total
++                _, _, task, account_key = min(choices, key=lambda item: (priority.get(item[3], 0), *item[:2]))
++                served[account_key] = state["turn"]
++                db.execute("INSERT OR REPLACE INTO metadata VALUES('fairness',?)", (json.dumps(state),))
++            else:
++                _, _, task, account_key = min(choices, key=lambda item: item[:2])
+             owner = {"pid": os.getpid(), "start": delivery_receipts.process_start(os.getpid())}
+             db.execute("UPDATE tasks SET status='claimed',claimed=?,owner=?,account=? WHERE id=?", (self.now(), json.dumps(owner), task["account"], task["id"]))
+             db.execute("INSERT INTO accounts(id,task) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET task=excluded.task", (account_key, task["id"]))
+@@ -330,6 +384,8 @@ class Store:
+ 
+     def report(self, settings, campaign=None):
+         result = {"enabled": settings.get("random_delivery_enabled") is True, "revision": revision(settings),
++                  "balance": {"enabled": settings.get("random_delivery_balance_enabled") is True,
++                              "revision": balance_revision(settings), "active": None},
+                   "effectiveMode": "fixed", "status": "pending", "timezone": ZONE,
+                   "windowStart": "05:00", "windowEnd": "22:00", "destinationGapMinutes": 30,
+                   "nextDispatchAt": None, "counts": {}, "byCampaign": {}, "byPlatform": {}, "byAccount": {}}
+@@ -340,9 +396,11 @@ class Store:
+         # uri mode=ro prevents display requests from creating files or migrating schemas.
+         try:
+             with sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True) as db:
++                db.execute("BEGIN")
+                 worker = db.execute("SELECT body FROM metadata WHERE id='worker'").fetchone()
++                snapshot = json.loads(worker[0]) if worker else {}
+                 active = ownership(self.env)
+-                fresh = worker and self.now() - json.loads(worker[0])["at"] < 90
++                fresh = worker and self.now() - snapshot["at"] < 90
+                 result["effectiveMode"] = "random" if active.get("enabled") else "fixed"
+                 result["status"] = "ready" if active.get("epoch") == result["revision"] and active.get("enabled") == result["enabled"] and (fresh or not result["enabled"]) else "pending"
+                 day = window(self.now())[0]
+@@ -353,6 +411,14 @@ class Store:
+                     for dimension, key in (("byCampaign", slug), ("byPlatform", platform), ("byAccount", platform + ":" + account)):
+                         bucket = result[dimension].setdefault(key, {})
+                         bucket[status] = bucket.get(status, 0) + count
++                availability = {}
++                if (fresh and snapshot.get("day") == day and snapshot["epoch"] == result["revision"]
++                        and result["status"] == "ready" and result["enabled"]):
++                    availability = snapshot.get("availability", {})
++                    result["balance"]["active"] = snapshot.get("balance", False)
++                if campaign is None:
++                    result["workload"] = {key: {"assigned": assigned(counts), "available": availability.get(key)}
++                                          for key, counts in result["byAccount"].items() if assigned(counts)}
+                 due = db.execute("SELECT min(due) FROM opportunities WHERE day=? AND used=0", (day,)).fetchone()[0]
+                 if result["enabled"] and due is not None and self.now() < window(self.now())[2] and result["counts"].get("pending"):
+                     result["nextDispatchAt"] = stamp(max(self.now(), due))
+@@ -361,11 +427,14 @@ class Store:
+         return result
+ 
+ 
+-def write_setting(value, expected, actor, env, *, dry_run=False, store=None):
++def write_setting(value, expected, actor, env, *, dry_run=False, store=None, balance=False):
+     import operator_writer
+     from console_campaigns import Store as ConfigStore
+     if type(value) is not bool or not isinstance(expected, str):
+         raise operator_writer.WriteRefused("Choose a boolean random delivery setting and its revision.")
++    field = "random_delivery_balance_enabled" if balance else "random_delivery_enabled"
++    revision_field = "random_delivery_balance_revision" if balance else "random_delivery_revision"
++    current_revision = balance_revision if balance else revision
+     if value and env.get("GENAIE_GROUP_ACTIONS") == "0":
+         raise operator_writer.WriteRefused("Random delivery requires the live WhatsApp action worker.", status=409)
+     store = store or ConfigStore(env)
+@@ -373,19 +442,24 @@ def write_setting(value, expected, actor, env, *, dry_run=False, store=None):
+         store.begin()
+         try:
+             before = store.get("settings", "defaults")
+-            if before is None or revision(before) != expected:
++            if before is None or current_revision(before) != expected:
+                 raise operator_writer.WriteRefused("Delivery settings changed. Refresh before saving.", status=409)
+-            after = {**before, "random_delivery_enabled": value}
+-            if before.get("random_delivery_enabled", False) != value:
+-                after["random_delivery_revision"] = uuid.uuid4().hex
++            if balance and before.get("random_delivery_enabled") is not True:
++                raise operator_writer.WriteRefused("Enable random delivery before changing workload balancing.", status=409)
++            after = {**before, field: value}
++            if before.get(field, False) != value:
++                after[revision_field] = uuid.uuid4().hex
+             audit_id, audit = operator_writer.audit_document(actor, "settings", "defaults", before, after)
+             if not dry_run:
+                 # A timed-out commit may have succeeded remotely. Fence both
+                 # modes until the worker can verify the authoritative setting.
+-                publish(before, env, blocked=True)
++                # Ordering preferences never transfer ownership or invalidate claims.
++                if not balance:
++                    publish(before, env, blocked=True)
+                 store.commit([("settings", "defaults", after, True), ("audit", audit_id, audit, False)])
+-                publish(after, env)
++                if not balance:
++                    publish(after, env)
+             return {"collection": "settings", "id": "defaults", "change": "updated", "before": before,
+-                    "after": after, "fields": ["random_delivery_enabled"], "audit": None if dry_run else audit_id, "warnings": []}
++                    "after": after, "fields": [field], "audit": None if dry_run else audit_id, "warnings": []}
+         finally:
+             store.rollback()
+diff --git a/workspace/lib/random_delivery_runtime.py b/workspace/lib/random_delivery_runtime.py
+index a7d1153..b073fb8 100644
+--- a/workspace/lib/random_delivery_runtime.py
++++ b/workspace/lib/random_delivery_runtime.py
+@@ -225,7 +225,8 @@ def run(stop, source_loader, env=None, *, log=print):
+                                    for account in (group.get("postingAccounts") or [group.get("account") or "default"])}
+                     connectivity = promo_broadcast.account_connectivity(wa_accounts)
+                     routing = {task["id"]: account_for(task, source["membership"], env, connectivity) for task in tasks}
+-                    store.sync(tasks, randoms.revision(settings))
++                    store.sync(tasks, randoms.revision(settings), routing=routing,
++                               balance=settings.get("random_delivery_balance_enabled") is True)
+                     for task in tasks:
+                         previous = suppressed(task, source["membership"]["promos"][task["campaign"]], env)
+                         if previous:

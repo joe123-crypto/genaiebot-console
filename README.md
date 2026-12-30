@@ -147,6 +147,15 @@ saved clock times apply when fixed scheduling resumes. The mode applies
 immediately, enforces a 30-minute destination gap, and defers leftovers at 22:00
 without catch-up. The feature remains off by default.
 
+With the [workload balancing update](integrations/README.md#workload-balancing),
+Today shows workspace completion and account progress. Settings → Delivery →
+**Balance account workloads** is optional and defaults to off. It changes which
+eligible account goes next, keeping each group's sender and supported failover.
+Three turns favor the lowest processed share and the fourth favors the account
+waiting longest. Only confirmations count toward completion. Distribution
+evenness compares confirmed counts within a platform. Different assignments
+can lower the score even when every account finishes its work.
+
 While random delivery is enabled or still effective, Today shows delivery
 totals and tabbed campaign, platform and account breakdowns. The timeline and
 its editing controls appear only in fixed mode; live sync and account warnings

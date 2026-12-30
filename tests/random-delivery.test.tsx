@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { randomDelivery, randomWrites } from "./random-delivery-fixture";
-import { canRandomDelivery } from "@/src/lib/write-capabilities";
+import { randomDelivery, randomWrites, workloadDelivery, workloadWrites } from "./random-delivery-fixture";
+import { canRandomDelivery, canBalanceDelivery } from "@/src/lib/write-capabilities";
 import { RandomDeliveryForm } from "@/app/settings/_components/random-delivery-form";
 import { RandomDeliveryStatus } from "@/app/_components/random-delivery-status";
 import { EntryTimeline } from "@/app/schedule/_components/entry-timeline";
@@ -32,9 +32,9 @@ it("saves a mode switch with a revision and explains the fixed sending clock", a
 it("keeps the draft after a refused or uncertain save", async () => {
   mocks.save.mockResolvedValue({ ok: false, detail: "Settings changed. Refresh." });
   render(<RandomDeliveryForm delivery={{ ...randomDelivery, enabled: false }} gate={{ allowed: true }} />);
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Random delivery" }));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save random delivery" })));
-  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole("checkbox", { name: "Random delivery" }) as HTMLInputElement).checked).toBe(true);
   expect(screen.getByRole("alert").textContent).toContain("Settings changed");
 });
 it("reports channel/account outcomes and transitions without a fixed-run claim", () => {
@@ -55,4 +55,24 @@ it("disables time changes while retaining recurrence actions", () => {
   expect((screen.getByLabelText("Start time") as HTMLInputElement).disabled).toBe(true);
   expect(screen.getByRole("button", { name: /pause/i })).toBeTruthy();
   expect(screen.getByText("Random delivery is active. These are saved recurrence times, not today’s dispatch times.")).toBeTruthy();
+});
+
+it("gates balancing separately, keeps a saved preference in fixed mode and saves its own revision", async () => {
+  const gate = canBalanceDelivery(true, workloadWrites);
+  expect(gate.allowed).toBe(true);
+  for (const writes of [randomWrites, { ...workloadWrites, fields: randomWrites.fields }, { ...workloadWrites, enabled: false }]) {
+    expect(canBalanceDelivery(true, writes).allowed).toBe(false);
+  }
+  const { rerender } = render(<RandomDeliveryForm delivery={randomDelivery} gate={{ allowed: true }} />);
+  const control = () => screen.getByRole("checkbox", { name: "Balance account workloads" }) as HTMLInputElement;
+  expect(control().disabled).toBe(true);
+  rerender(<RandomDeliveryForm delivery={{ ...workloadDelivery, enabled: false, effectiveMode: "fixed",
+    balance: { enabled: true, revision: "b".repeat(32), active: null } }} gate={{ allowed: true }} balanceGate={gate} />);
+  expect(control().checked).toBe(true);
+  expect(control().disabled).toBe(true);
+  rerender(<RandomDeliveryForm delivery={workloadDelivery} gate={{ allowed: true }} balanceGate={gate} />);
+  fireEvent.click(control());
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save workload balancing" })));
+  expect(mocks.save).toHaveBeenCalledWith(true, "initial", "balance");
+  expect(control().disabled).toBe(true);
 });

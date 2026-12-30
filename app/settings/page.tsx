@@ -15,7 +15,7 @@ import { getLiveView } from "@/src/lib/live-client";
 import type { ConfigurationPayload } from "@/src/lib/bot-client";
 import { BotUnavailableError } from "@/src/lib/bot-client";
 import { BOT_TIMEZONE, WRITES_ENABLED } from "@/src/config";
-import { canWrite, canRandomDelivery } from "@/src/lib/write-capabilities";
+import { canWrite, canRandomDelivery, canBalanceDelivery } from "@/src/lib/write-capabilities";
 import { displayTimezone } from "@/src/lib/display-timezone";
 import { displayTheme } from "@/src/lib/display-theme";
 
@@ -76,6 +76,6 @@ export default async function SettingsPage() {
     />
   ) : (
     <Empty>This bot predates cap settings in the console. Deploy a newer genaebot to see and change them here.</Empty>
-  ), true, randomDelivery ? <RandomDeliveryForm delivery={randomDelivery} gate={canRandomDelivery(writable, writes)} />
+  ), true, randomDelivery ? <RandomDeliveryForm delivery={randomDelivery} gate={canRandomDelivery(writable, writes)} balanceGate={canBalanceDelivery(writable, writes)} />
     : <Empty>Deploy the companion bot update to enable random delivery.</Empty>);
 }

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { RandomDeliveryDashboard } from "@/app/schedule/_components/random-delivery-dashboard";
-import { randomDelivery } from "./random-delivery-fixture";
+import { randomDelivery, workloadDelivery } from "./random-delivery-fixture";
 
 afterEach(cleanup);
 const totals = () => within(screen.getByLabelText("Delivery totals"));
@@ -76,4 +76,22 @@ it("shows the next dispatch estimate using the delivery timezone", () => {
   expect(screen.getByText(/Next dispatch estimate/)).toBeTruthy();
   expect(container.querySelector("time")?.getAttribute("datetime")).toBe(randomDelivery.nextDispatchAt);
   expect(container.querySelector("time")?.textContent).toContain("12:30");
+});
+
+it("shows confirmed progress, availability and platform evenness with balancing off", () => {
+  const { rerender } = render(<RandomDeliveryDashboard delivery={workloadDelivery} summary={null} />);
+  expect(screen.getByText("4 of 12 confirmed")).toBeTruthy();
+  expect(screen.getByText("Workload balancing · Off")).toBeTruthy();
+  expect(screen.getByText("100%")).toBeTruthy();
+  expect(screen.getAllByText("N/A")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("tab", { name: "Accounts" }));
+  for (const status of ["Available", "Unavailable", "Availability unknown"]) expect(screen.getByText(status)).toBeTruthy();
+  const progress = screen.getByRole("progressbar", { name: "WhatsApp · a completion" }) as HTMLProgressElement;
+  expect([progress.value, progress.max]).toEqual([2, 5]);
+  expect(screen.getByText("40%")).toBeTruthy();
+  expect(within(screen.getByText("Available").closest("tr")!).getAllByRole("cell").map(c => c.textContent))
+    .toEqual(["40%", "5", "2", "2", "0", "0", "1", "0"]);
+  rerender(<RandomDeliveryDashboard delivery={randomDelivery} summary={null} />);
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.getByRole("rowheader", { name: "WhatsApp · default" })).toBeTruthy();
 });

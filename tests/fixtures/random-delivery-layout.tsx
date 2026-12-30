@@ -14,6 +14,11 @@ import "@/app/globals.css";
 const params = new URLSearchParams(window.location.search);
 const delivery = { ...randomDelivery,
   nextDispatchAt: null,
+  balance: { enabled: true, revision: "initial", active: true },
+  workload: {
+    "whatsapp:default": { assigned: 82, available: true }, "facebook:default": { assigned: 16, available: true },
+    "telegram:default": { assigned: 3, available: false }, "telegram:tg-joe_telegram_1": { assigned: 11, available: null },
+  },
   counts: { confirmed: 15, pending: 0, deferred: 86, uncertain: 0, failed: 11 },
   byCampaign: {
     "borehole-drilling": { confirmed: 6, deferred: 1 },

@@ -212,3 +212,12 @@ export function canRandomDelivery(consoleWrites: boolean, writes: WriteCapabilit
   }
   return gate;
 }
+
+export function canBalanceDelivery(consoleWrites: boolean, writes: WriteCapabilities | undefined): WriteGate {
+  const gate = canRandomDelivery(consoleWrites, writes);
+  if (!gate.allowed) return gate;
+  if (writes?.randomDelivery?.balance !== true) {
+    return { allowed: false, reason: "Update the companion bot to balance account workloads." };
+  }
+  return canWrite(consoleWrites, writes, "settings", "random_delivery_balance_enabled");
+}
