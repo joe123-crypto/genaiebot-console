@@ -58,6 +58,10 @@ for (const theme of ["light", "dark"]) {
         await page.keyboard.press("End");
         assert.equal(await page.getByRole("tab", { name: "Accounts", exact: true }).getAttribute("aria-selected"), "true");
         assert.equal(await page.getByRole("rowheader", { name: "Telegram · tg-joe_telegram_1" }).isVisible(), true);
+        assert.ok(await page.locator(".workload-availability").first().evaluate(e => e.parentElement.clientWidth >= 170));
+        assert.equal(await page.getByRole("progressbar", { name: "Workspace completion" }).getAttribute("max"), "112");
+        assert.equal(await page.getByRole("progressbar", { name: "WhatsApp · default completion" }).getAttribute("value"), "8");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await page.keyboard.press("Home");
         assert.equal(await campaigns.getAttribute("aria-selected"), "true");
 

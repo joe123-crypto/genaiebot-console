@@ -118,6 +118,9 @@ export type AdAssets = {
 };
 
 export type RandomDelivery = {
+  balance?: { enabled: boolean; revision: string; active: boolean | null };
+  /** The worker's current routes, keyed exactly as byAccount. */
+  workload?: Record<string, { assigned: number; available: boolean | null }>;
   enabled: boolean;
   revision: string;
   effectiveMode: "fixed" | "random";
@@ -269,7 +272,7 @@ export type WriteCapabilities = {
   campaignDeletion?: { delete: boolean; reason?: string };
   scheduleEditing?: { edit: boolean; entries?: boolean; weekdays?: boolean; reason?: string };
   spreadDelivery?: { version: 1; edit: boolean };
-  randomDelivery?: { version: 1; edit: boolean; channels: string[] };
+  randomDelivery?: { version: 1; edit: boolean; channels: string[]; balance?: boolean };
   /** Whether the bot's writer will CREATE a `lines` document. Absent from a bot
    *  whose writer still refuses to, which is read as "cannot". */
   lineCreation?: { create: boolean; reason?: string };

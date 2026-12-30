@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { InfoPopover } from "@/app/_components/info-popover";
-import { randomDeliveryTotals, RANDOM_DELIVERY_WINDOW } from "@/src/domains/random-delivery";
+import { completionPercent, deliveryWorkload, randomDeliveryTotals, RANDOM_DELIVERY_WINDOW } from "@/src/domains/random-delivery";
 import { displayStamp } from "@/src/lib/timezone";
 import type { RandomDelivery } from "@/src/lib/types";
 
@@ -31,6 +31,39 @@ function rowName(name: string, grouping: typeof tabs[number]["key"]) {
   return name;
 }
 
+function Progress({ name, confirmed, assigned }: { name: string; confirmed: number; assigned: number }) {
+  const percent = completionPercent(confirmed, assigned);
+  if (percent === null) return <>N/A</>;
+  return <span className="workload-progress">
+    <progress aria-label={`${name} completion`} value={confirmed} max={assigned} />{percent}%
+  </span>;
+}
+
+function WorkloadOverview({ delivery }: { delivery: RandomDelivery }) {
+  const workload = deliveryWorkload(delivery);
+  if (!workload) return null;
+  const { assigned, confirmed, evenness } = workload;
+  const balance = delivery.balance;
+  const state = balance?.active == null ? "Status unavailable" : balance.active !== balance.enabled
+    ? "Applying change" : balance.active ? "On" : "Off";
+  return <div className="workload-overview">
+    <div className="workload-heading">
+      <strong>Workspace completion</strong>
+      {balance && <span>Workload balancing · {state}</span>}
+    </div>
+    {assigned ? <div className="workload-completion">
+      <Progress name="Workspace" confirmed={confirmed} assigned={assigned} />
+      <span>{formatCount.format(confirmed)} of {formatCount.format(assigned)} confirmed</span>
+    </div> : <p className="card-note">No assigned work today.</p>}
+    <div className="workload-evenness">
+      <span className="heading-with-info">Distribution evenness
+        <InfoPopover label="Distribution evenness">This compares confirmed post counts across accounts with assigned work on each platform. Unequal assignments can naturally lower the score. A score needs at least two accounts and one confirmation.</InfoPopover>
+      </span>
+      {evenness.map(({ platform, score }) => <span key={platform}>{platformNames[platform]} <strong>{score === null ? "N/A" : `${score}%`}</strong></span>)}
+    </div>
+  </div>;
+}
+
 /** Today owns the breakdown tabs; campaign detail keeps its existing summary. */
 export function RandomDeliveryDashboard({ delivery, summary, action }: { delivery: RandomDelivery; summary: ReactNode; action?: ReactNode }) {
   const id = useId();
@@ -38,7 +71,8 @@ export function RandomDeliveryDashboard({ delivery, summary, action }: { deliver
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const totals = randomDeliveryTotals(delivery.counts);
   const tab = tabs[selected];
-  const rows = Object.entries(delivery[tab.key]);
+  const accounts = tab.key === "byAccount" ? delivery.workload : undefined;
+  const rows = Object.entries(delivery[tab.key]).filter(([key]) => !accounts || accounts[key]?.assigned > 0);
   const columns = statuses.filter(status => status.key !== "pendingApproval" || totals.pendingApproval > 0 || rows.some(([, counts]) => (counts.pendingApproval ?? 0) > 0));
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -76,6 +110,7 @@ export function RandomDeliveryDashboard({ delivery, summary, action }: { deliver
           <dt>{status.label}</dt><dd className={`delivery-count-${status.key}`}>{formatCount.format(totals[status.key])}</dd>
         </div>)}
       </dl>
+      <WorkloadOverview delivery={delivery} />
     </section>
     <section className="card random-delivery-details" aria-labelledby={`${id}-details`}>
       <div className="card-head"><h2 className="card-title" id={`${id}-details`}>Delivery details</h2></div>
@@ -87,11 +122,20 @@ export function RandomDeliveryDashboard({ delivery, summary, action }: { deliver
       {tabs.map((item, index) => <div key={item.key} role="tabpanel" id={`${id}-${item.key}-panel`}
         aria-labelledby={`${id}-${item.key}-tab`} hidden={selected !== index} tabIndex={0} className="random-delivery-panel">
         {selected === index ? rows.length ? <div className="random-delivery-table-scroll" role="region" aria-label={`${item.label} delivery counts`} tabIndex={0}>
+          {accounts && <p className="card-note workload-note">Available accounts can post to at least one assigned destination. Pending includes in-flight claims. Totals exclude cancelled and skipped posts.</p>}
           <table className="data random-delivery-table">
-            <thead><tr><th scope="col">{item.singular}</th>{columns.map(status => <th scope="col" key={status.key}>{status.label}</th>)}</tr></thead>
+            <thead><tr><th scope="col">{item.singular}</th>
+              {accounts && <><th scope="col">Progress</th><th scope="col">Assigned</th></>}
+              {columns.map(status => <th scope="col" key={status.key}>{status.label}</th>)}</tr></thead>
             <tbody>{rows.map(([name, counts]) => {
               const values = randomDeliveryTotals(counts);
-              return <tr key={name}><th scope="row">{rowName(name, item.key)}</th>
+              const account = accounts?.[name];
+              const label = rowName(name, item.key);
+              return <tr key={name}><th scope="row">{label}
+                {account && <span className="workload-availability">{account.available == null ? "Availability unknown" : account.available ? "Available" : "Unavailable"}</span>}
+              </th>
+                {account && <><td><Progress name={label} confirmed={values.confirmed} assigned={account.assigned} /></td>
+                  <td>{formatCount.format(account.assigned)}</td></>}
                 {columns.map(status => <td key={status.key} className={values[status.key] ? `delivery-count-${status.key}` : "delivery-count-zero"}>{formatCount.format(values[status.key])}</td>)}
               </tr>;
             })}</tbody>

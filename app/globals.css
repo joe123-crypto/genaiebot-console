@@ -450,6 +450,19 @@ a { color: inherit; text-decoration: none; }
 .random-runner-status-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .random-runner-dialog .campaign-group-options { max-height: min(300px, 32dvh); }
 .random-runner-dialog .modal-input + .modal-label { margin-top: 12px; }
+.workload-overview { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 13px; font-variant-numeric: tabular-nums; }
+.workload-heading, .workload-completion, .workload-evenness { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.workload-heading { justify-content: space-between; }
+.workload-heading span, .workload-evenness, .workload-availability { color: var(--text-muted); font-size: 12px; }
+.workload-completion { margin-top: 10px; }
+.workload-progress { display: inline-flex; align-items: center; gap: 9px; min-width: 108px; font-weight: 600; }
+.workload-completion .workload-progress { flex: 1 1 180px; }
+.workload-progress progress { flex: 1; width: 64px; height: 10px; accent-color: var(--primary); }
+.workload-evenness { margin-top: 14px; }
+.workload-evenness strong { margin-left: 3px; color: var(--text); }
+.workload-availability { display: block; margin-top: 3px; font-weight: 400; }
+.workload-note.card-note { margin: 12px 20px; }
+table.data.random-delivery-table tbody th:has(.workload-availability) { min-width: 176px; }
 .random-delivery-window.card-note { margin: 5px 0 0; }
 .random-delivery-estimate { margin: 0; color: var(--text-muted); font-size: 12px; }
 .random-delivery-estimate time { display: block; margin-top: 4px; color: var(--text); }
