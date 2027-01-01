@@ -116,9 +116,12 @@ export type FleetBot = {
  * is never touched, the same rule account deletion follows.
  */
 export async function listFleetBots(): Promise<FleetBot[]> {
-  const adminUid = await adminAccountUid();
   const snapshot = await firestoreAdmin().collection("workspaces")
-    .where("provisioning.outcome", "==", "ready").get();
+    .where("provisioning.outcome", "==", "ready")
+    .select("provisioning", "bot", "ownerUid", "subscription", "onboarding", "name", "release", "deletingAt")
+    .get();
+  if (snapshot.empty) return [];
+  const adminUid = await adminAccountUid();
   const bots: FleetBot[] = [];
   for (const document of snapshot.docs) {
     const data = document.data() ?? {};

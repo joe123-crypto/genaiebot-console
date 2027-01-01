@@ -193,6 +193,19 @@ describe("sweeping", () => {
     expect(bot.connectedAccounts).not.toHaveBeenCalled();
   });
 
+  it("skips subscription-managed records, including invalid records, before legacy cleanup", async () => {
+    workspace("wmanaged1", { subscription: { status: "expired" } }, CAP_MS * 3);
+    workspace("wmanaged2", { subscription: null }, CAP_MS * 3);
+    workspace("wlegacy01", {}, CAP_MS * 3);
+    const summary = await sweep();
+    expect(summary.checked).toBe(1);
+    expect(summary.removed.map((entry) => entry.workspace)).toEqual(["wlegacy01"]);
+    expect(fake.has("workspaces/wmanaged1/settings/defaults")).toBe(true);
+    expect(fake.has("workspaces/wmanaged2/settings/defaults")).toBe(true);
+    expect(railway.services.map((service) => service.id)).toEqual(["svc-template", "svc-wmanaged1", "svc-wmanaged2"]);
+    expect(pictures.deleteWorkspacePictures).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps for good a workspace that set up from the pages: a campaign and a connected line", async () => {
     workspace("wpages001", { onboarding: { status: "skipped", at: "x" } });
     fake.put("workspaces/wpages001/campaigns/spring", { name: "Spring" });
