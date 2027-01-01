@@ -1,5 +1,6 @@
 import "server-only";
 import { abandonment, activated, consoleRun, type AbandonReason } from "@/src/domains/abandoned-bot";
+import { subscriptionManaged } from "@/src/domains/subscription.mjs";
 import { connectedAccounts } from "./account-client";
 import { removeProvisionedBot, teardownUpstream } from "./bot-teardown";
 import { firestoreAdmin } from "./firebase-admin";
@@ -30,7 +31,7 @@ import { deleteWorkspacePictures } from "./workspace-pictures";
  */
 
 export type SweepSummary = {
-  /** Workspaces with a console-built bot that is not yet activated. */
+  /** Legacy workspaces with a console-built bot that is not yet activated. */
   checked: number;
   removed: { workspace: string; reason: AbandonReason; services: string[]; volumes: string[] }[];
   /** Found to have finished setting up from the pages, and kept for good. */
@@ -93,11 +94,18 @@ async function resetWorkspace(id: string, now: number, noticed: boolean): Promis
 
 export async function sweepAbandonedBots({ now = Date.now(), perCall = 1 } = {}): Promise<SweepSummary> {
   const summary: SweepSummary = { checked: 0, removed: [], activated: [], waiting: [], failed: [] };
-  const snapshot = await firestoreAdmin().collection("workspaces").where("provisioning.outcome", "in", OUTCOMES).get();
+  // Do not deserialize workspace membership, campaign/UI settings, or other
+  // unrelated fields on every scheduled sweep. Missing subscription fields
+  // remain missing (legacy workspaces); existing records, even malformed,
+  // still protect subscription-managed workspaces.
+  const snapshot = await firestoreAdmin().collection("workspaces")
+    .where("provisioning.outcome", "in", OUTCOMES)
+    .select("subscription", "onboarding", "activatedAt", "lastSeenAt", "provisioning", "bot")
+    .get();
   const due: { id: string; data: Record<string, unknown>; reason: AbandonReason }[] = [];
   for (const document of snapshot.docs) {
     const data = document.data() ?? {};
-    if (activated(data) || !consoleRun(data)) continue;
+    if (subscriptionManaged(data) || activated(data) || !consoleRun(data)) continue;
     summary.checked++;
     const reason = abandonment(data, now);
     if (reason) due.push({ id: document.id, data, reason });

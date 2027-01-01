@@ -107,18 +107,25 @@ export function firestoreFake() {
   function where(name: string, path: string, op: string, expected: unknown) {
     if (op !== "==" && op !== "in") throw new Error(`the fake supports == and in only, not ${op}`);
     const matches = (value: unknown) => op === "in" ? (expected as unknown[]).includes(value) : value === expected;
-    return {
+    type Query = { select: (...selected: string[]) => Query; get: () => Promise<{ docs: { id: string; data: () => Doc; get: (field: string) => unknown }[]; size: number; empty: boolean }> };
+    const query = (fields?: string[]): Query => ({
+      select: (...selected: string[]) => query(selected),
       async get() {
         state.reads++;
         if (state.failing) throw new Error("firestore down");
         const docs = [...store.entries()]
           .filter(([key, data]) => key.startsWith(`${name}/`) && !key.slice(name.length + 1).includes("/")
             && matches(fieldAt(data, path)))
-          .map(([key, data]) => ({ id: key.slice(name.length + 1), data: () => ({ ...data }),
-                                   get: (field: string) => fieldAt(data, field) }));
+          .map(([key, data]) => {
+            const selected = fields ? Object.fromEntries(fields.filter((field) => Object.hasOwn(data, field))
+              .map((field) => [field, data[field]])) : { ...data };
+            return { id: key.slice(name.length + 1), data: () => ({ ...selected }),
+                     get: (field: string) => fieldAt(selected, field) };
+          });
         return { docs, size: docs.length, empty: docs.length === 0 };
       },
-    };
+    });
+    return query();
   }
 
   const db = {

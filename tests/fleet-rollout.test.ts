@@ -158,6 +158,32 @@ describe("starting a bot on a new release", () => {
     expect(mutations()).toEqual([]);
   });
 
+  it("does not write a lease when no bots need a release, and notices a new bot on the next tick", async () => {
+    bot("wbotone1", B);
+    fake.put("workspaces/wbotone1", { ...fake.read("workspaces/wbotone1"), release: { image: B, settingsGeneration: 0 } });
+    const { advanceFleet } = await rollout();
+    expect(await advanceFleet(NOW)).toMatchObject({ upToDate: 1, behind: 0 });
+    expect(fake.counts().writes).toBe(0);
+    expect(fleetDoc()?.tickLease).toBeUndefined();
+    bot("wbottwo2", A);
+    expect((await advanceFleet(NOW + MINUTE)).started).toBe("wbottwo2");
+    expect(mutations()).toEqual([`setImage:svc-wbottwo2:${B.slice(-4)}`, "deploy:svc-wbottwo2"]);
+  });
+
+  it("does not write a lease for an idle paused fleet but still moves an in-flight bot", async () => {
+    bot("wbotone1", A);
+    const { advanceFleet } = await rollout();
+    const pause = { at: new Date(NOW).toISOString(), reason: "operator paused" };
+    fake.put("consoleFleet/release", { ...fleetDoc(), paused: pause });
+    expect(await advanceFleet(NOW)).toMatchObject({ paused: pause, behind: 1 });
+    expect(fake.counts().writes).toBe(0);
+    fake.put("consoleFleet/release", { ...fleetDoc(), paused: null });
+    expect((await advanceFleet(NOW + MINUTE)).started).toBe("wbotone1");
+    fake.put("consoleFleet/release", { ...fleetDoc(), paused: pause });
+    railway.statuses["dep-1"] = "SUCCESS";
+    expect((await advanceFleet(NOW + 2 * MINUTE)).inFlight).toEqual({ workspace: "wbotone1", stage: "verifying" });
+  });
+
   it("changes nothing while another tick holds the fleet", async () => {
     bot("wbotone1", A);
     fake.put("consoleFleet/release", { ...fleetDoc(),

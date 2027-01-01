@@ -18,6 +18,14 @@ export const maxDuration = 60;
  * `failed`, and the next call after its fence expires tries again.
  */
 
+// Both cron sources can call the same function within minutes. A successful
+// scan with no legacy candidates can suppress a duplicate on this warm
+// instance. Keep the window shorter than the normal five-minute interval;
+// fresh instances always scan. Never skip after a nonempty or failed sweep.
+const EMPTY_SWEEP_TTL_MS = 4 * 60_000;
+let emptySweepAt: number | undefined;
+let sweepGeneration = 0;
+
 const json = (body: unknown, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
@@ -27,8 +35,18 @@ export async function POST(request: Request) {
   if (!RAILWAY_PROVISIONING) {
     return json({ error: "This console does not create bots, so it has none to take back." }, 503);
   }
+  const now = Date.now();
+  const age = emptySweepAt === undefined ? Infinity : now - emptySweepAt;
+  if (age >= 0 && age < EMPTY_SWEEP_TTL_MS && new URL(request.url).searchParams.get("force") !== "1") {
+    return json({ checked: 0, removed: [], activated: [], waiting: [], failed: [], skipped: "recent-empty-sweep" });
+  }
+  emptySweepAt = undefined;
+  const generation = ++sweepGeneration;
   try {
-    return json(await sweepAbandonedBots());
+    const summary = await sweepAbandonedBots();
+    if (generation === sweepGeneration && summary.checked === 0 && !summary.removed.length && !summary.activated.length &&
+        !summary.waiting.length && !summary.failed.length) emptySweepAt = now;
+    return json(summary);
   } catch (error) {
     console.error("[abandoned-bots] sweep failed", { error: error instanceof Error ? error.message : "unknown" });
     return json({ error: "The sweep could not run. The next call tries again." }, 503);

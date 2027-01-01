@@ -5,6 +5,7 @@ import {
   deployed,
   failed,
   inFlight,
+  leaseHeld,
   pastDeadline,
   settled,
   startAttempt,
@@ -95,11 +96,23 @@ function said(error: unknown): string {
 }
 
 export async function advanceFleet(now = Date.now()): Promise<FleetSummary> {
+  // Idle ticks need neither a write transaction nor a lease release. Inspect
+  // read-only first; only a possible deployment/verification takes the lease.
+  // Never act on this preflight snapshot: a concurrent tick or promotion can
+  // change it, so the mutating path reads the fleet and bots again under lease.
+  const current = await readFleet();
+  const idle = { target: null, paused: null, waiting: [], upToDate: 0, behind: 0 };
+  if (!current) return idle;
+  if (leaseHeld(current.tickLease, now)) return { ...idle, busy: true };
+  const available = await eligibleBots(now);
+  const preflight = summarize(current, available);
+  if (!available.some((bot) => inFlight(bot.release)) && (current.paused || preflight.behind === 0)) {
+    return preflight;
+  }
   const claim = await claimTick(now);
   if (!claim) {
     // Either no release has been promoted yet, or another tick holds the
     // fleet. Only the second is "busy"; the first is simply nothing to do.
-    const idle = { target: null, paused: null, waiting: [], upToDate: 0, behind: 0 };
     return (await readFleet()) ? { ...idle, busy: true } : idle;
   }
   try {
@@ -109,14 +122,23 @@ export async function advanceFleet(now = Date.now()): Promise<FleetSummary> {
   }
 }
 
-async function tick(fleet: FleetRelease, now: number): Promise<FleetSummary> {
-  const bots = (await listFleetBots()).filter((bot) => !deletionFenced(bot.deletingAt, now) && workspaceSubscriptionState(bot.workspace, now).allowed);
-  const summary: FleetSummary = {
+async function eligibleBots(now: number): Promise<FleetBot[]> {
+  return (await listFleetBots()).filter((bot) => !deletionFenced(bot.deletingAt, now)
+    && workspaceSubscriptionState(bot.workspace, now).allowed);
+}
+
+function summarize(fleet: FleetRelease, bots: FleetBot[]): FleetSummary {
+  return {
     target: fleet.image, paused: fleet.paused ?? null, waiting: [],
     upToDate: bots.filter((bot) => !inFlight(bot.release) && !behind(bot.release, fleet)
       && bot.release.image === fleet.image).length,
     behind: bots.filter((bot) => behind(bot.release, fleet)).length,
   };
+}
+
+async function tick(fleet: FleetRelease, now: number): Promise<FleetSummary> {
+  const bots = await eligibleBots(now);
+  const summary = summarize(fleet, bots);
 
   // One bot at a time, fleet-wide: a bot already in flight is the only one moved.
   const flying = bots.find((bot) => inFlight(bot.release));
